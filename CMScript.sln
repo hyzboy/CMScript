@@ -1,0 +1,47 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.5.2.0
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{827E0CD3-B72D-47B6-A68D-7590B98EB39B}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "WasmVM", "WasmVM", "{BD4BA162-8E99-CB03-BF06-D7602BBF8068}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "wasm-micro-runtime", "wasm-micro-runtime", "{2DA5026D-B01F-1E93-A47F-516485B25E9A}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "samples", "samples", "{BDBEF1F1-D0B5-1E66-71BF-998969BE4D76}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "sgx-ra", "sgx-ra", "{6923FAF7-272C-FE74-9FBD-558C7C973BB4}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "non-sgx-verify", "non-sgx-verify", "{F00D6589-6FEF-BD00-C8A7-6A67CEF98D04}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "csharp", "csharp", "{3CF47427-1590-9BAC-C449-5C153BE4B6E0}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VerifyEvidence", "src\WasmVM\wasm-micro-runtime\samples\sgx-ra\non-sgx-verify\csharp\VerifyEvidence.csproj", "{1ED35647-6969-6822-96DC-C30B9685EDB9}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{1ED35647-6969-6822-96DC-C30B9685EDB9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{1ED35647-6969-6822-96DC-C30B9685EDB9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{1ED35647-6969-6822-96DC-C30B9685EDB9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{1ED35647-6969-6822-96DC-C30B9685EDB9}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{BD4BA162-8E99-CB03-BF06-D7602BBF8068} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{2DA5026D-B01F-1E93-A47F-516485B25E9A} = {BD4BA162-8E99-CB03-BF06-D7602BBF8068}
+		{BDBEF1F1-D0B5-1E66-71BF-998969BE4D76} = {2DA5026D-B01F-1E93-A47F-516485B25E9A}
+		{6923FAF7-272C-FE74-9FBD-558C7C973BB4} = {BDBEF1F1-D0B5-1E66-71BF-998969BE4D76}
+		{F00D6589-6FEF-BD00-C8A7-6A67CEF98D04} = {6923FAF7-272C-FE74-9FBD-558C7C973BB4}
+		{3CF47427-1590-9BAC-C449-5C153BE4B6E0} = {F00D6589-6FEF-BD00-C8A7-6A67CEF98D04}
+		{1ED35647-6969-6822-96DC-C30B9685EDB9} = {3CF47427-1590-9BAC-C449-5C153BE4B6E0}
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {2DD541F3-AC40-462B-B822-B8FDDEB41E92}
+	EndGlobalSection
+EndGlobal
