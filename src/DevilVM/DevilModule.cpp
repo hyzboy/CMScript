@@ -195,10 +195,7 @@ namespace devil
     }
 
     /**
-    * 添加脚本并编译
-    * @param source 脚本
-    * @param source_length 脚本长度，-1表示自动检测
-    * @return 是否添加并编译成功
+    * 注册已解析的脚本函数（接管所有权；仅登记，字节码由 BuildBytecode 统一生成）
     */
     bool Module::RegisterScriptFunc(Func *func)
     {
@@ -213,19 +210,6 @@ namespace devil
         }
 
         script_func.emplace(func->func_name,func);
-
-        if(use_bytecode)
-        {
-            bytecode_module.SetHostModule(this);
-            BytecodeBuilder builder(this,&bytecode_module);
-            if(!builder.BuildAndAdd(func))
-            {
-                LogError("%s",("编译字节码失败: "+builder.GetError()).c_str());
-                script_func.erase(func->func_name);
-                delete func;
-                return(false);
-            }
-        }
 
         return(true);
     }

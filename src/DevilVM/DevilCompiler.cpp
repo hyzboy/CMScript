@@ -146,7 +146,6 @@ namespace hgl::devil
         }
 
         auto module=std::make_unique<Module>();
-        module->SetUseBytecode(false);   // 两段式：AddSource 只解析收集，Build 再发射字节码
 
         if(!ParseScript(module.get(),src,len))
         {

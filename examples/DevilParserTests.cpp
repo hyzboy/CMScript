@@ -44,7 +44,6 @@ namespace
 
         Module module;
         module.MapFunc("print_int",&PrintInt);
-        module.SetUseBytecode(false);       //仅解析；执行前统一 BuildBytecode
 
         if(!module.AddScript(script,-1))
         {
@@ -88,7 +87,6 @@ namespace
     void ExpectRejectRaw(const char *name,const char *script)
     {
         Module module;
-        module.SetUseBytecode(false);
 
         if(module.AddScript(script,-1))
         {

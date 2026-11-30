@@ -6,62 +6,23 @@
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <unordered_map>
 #include <utility>
-#include <variant>
 #include <vector>
 
 namespace hgl::devil
 {
-    class Module;
-    class Func;
-
-    struct ExecContext
-    {
-        Module *module=nullptr;
-        Func *func=nullptr;
-        std::unordered_map<std::string,AstValue> locals;
-        SourceLocation current_loc;
-        std::string error;
-    };
-
-    enum class ExecFlow
-    {
-        Normal,
-        Return,
-        Goto,
-        Break,
-        Continue,
-        Error
-    };
-
-    struct ExecResult
-    {
-        ExecFlow flow=ExecFlow::Normal;
-        AstValue value=AstValue::MakeVoid();
-        std::string label;
-        std::string error;
-
-        static ExecResult Normal();
-        static ExecResult Return(AstValue v);
-        static ExecResult Goto(const std::string &label);
-        static ExecResult Break();
-        static ExecResult Continue();
-        static ExecResult Error(const std::string &message);
-    };
-
+    // AST 节点仅承载语法结构：解析器构建、BytecodeBuilder 遍历发射字节码。
+    // 执行一律走纯字节码 VM（阶段7 已删除 AST 解释器）。
     class Expr
     {
     public:
         virtual ~Expr()=default;
-        virtual AstValue Eval(ExecContext &) const=0;
     };
 
     class Stmt
     {
     public:
         virtual ~Stmt()=default;
-        virtual ExecResult Exec(ExecContext &) const=0;
     };
 
     class LiteralExpr final:public Expr
@@ -71,7 +32,6 @@ namespace hgl::devil
     public:
         explicit LiteralExpr(AstValue v):value(std::move(v)){}
         const AstValue &GetValue() const{return value;}
-        AstValue Eval(ExecContext &) const override{return value;}
     };
 
     class EnumValueExpr final:public Expr
@@ -90,7 +50,6 @@ namespace hgl::devil
         void SetPackage(std::string p){package=std::move(p);}
         const AstValue &GetValue() const{return value;}
         void SetValue(AstValue v){value=std::move(v);}
-        AstValue Eval(ExecContext &) const override{return value;}
     };
 
     class IdentifierExpr final:public Expr
@@ -103,7 +62,6 @@ namespace hgl::devil
         const std::string &GetName() const{return name;}
         const std::string &GetPackage() const{return package;}
         void SetPackage(std::string p){package=std::move(p);}
-        AstValue Eval(ExecContext &) const override;
     };
 
     class UnaryExpr final:public Expr
@@ -116,7 +74,6 @@ namespace hgl::devil
             : op(o), expr(std::move(e)){}
         TokenType GetOp() const{return op;}
         const Expr *GetExpr() const{return expr.get();}
-        AstValue Eval(ExecContext &) const override;
     };
 
     class BinaryExpr final:public Expr
@@ -131,7 +88,6 @@ namespace hgl::devil
         TokenType GetOp() const{return op;}
         const Expr *GetLeft() const{return left.get();}
         const Expr *GetRight() const{return right.get();}
-        AstValue Eval(ExecContext &) const override;
     };
 
     class AssignExpr final:public Expr
@@ -145,7 +101,6 @@ namespace hgl::devil
         const std::string &GetName() const{return name;}
         const Expr *GetValue() const{return value.get();}
         std::unique_ptr<Expr> ReleaseValue(){return std::move(value);}
-        AstValue Eval(ExecContext &) const override;
     };
 
     class CastExpr final:public Expr
@@ -158,7 +113,6 @@ namespace hgl::devil
             : target_type(type), value(std::move(v)){}
         TokenType GetTargetType() const{return target_type;}
         const Expr *GetValue() const{return value.get();}
-        AstValue Eval(ExecContext &) const override;
     };
 
     class CallExpr final:public Expr
@@ -174,7 +128,6 @@ namespace hgl::devil
         const std::string &GetPackage() const{return package;}
         void SetPackage(std::string p){package=std::move(p);}
         const std::vector<std::unique_ptr<Expr>> &GetArgs() const{return args;}
-        AstValue Eval(ExecContext &) const override;
     };
 
     class BlockStmt;
@@ -191,7 +144,6 @@ namespace hgl::devil
         const std::string &GetName() const{return name;}
         const Expr *GetInit() const{return init.get();}
         bool HasInit() const{return static_cast<bool>(init);}
-        ExecResult Exec(ExecContext &) const override;
     };
 
     class AssignStmt final:public Stmt
@@ -204,7 +156,6 @@ namespace hgl::devil
             : name(std::move(n)), value(std::move(v)){}
         const std::string &GetName() const{return name;}
         const Expr *GetValue() const{return value.get();}
-        ExecResult Exec(ExecContext &) const override;
     };
 
     class ExprStmt final:public Stmt
@@ -214,7 +165,6 @@ namespace hgl::devil
     public:
         explicit ExprStmt(std::unique_ptr<Expr> e):expr(std::move(e)){}
         const Expr *GetExpr() const{return expr.get();}
-        ExecResult Exec(ExecContext &) const override;
     };
 
     class ReturnStmt final:public Stmt
@@ -225,7 +175,6 @@ namespace hgl::devil
         explicit ReturnStmt(std::unique_ptr<Expr> e):expr(std::move(e)){}
         const Expr *GetExpr() const{return expr.get();}
         bool HasExpr() const{return static_cast<bool>(expr);}
-        ExecResult Exec(ExecContext &) const override;
     };
 
     class GotoStmt final:public Stmt
@@ -235,7 +184,6 @@ namespace hgl::devil
     public:
         explicit GotoStmt(std::string l):label(std::move(l)){}
         const std::string &GetLabel() const{return label;}
-        ExecResult Exec(ExecContext &) const override;
     };
 
     class LabelStmt final:public Stmt
@@ -245,7 +193,6 @@ namespace hgl::devil
     public:
         explicit LabelStmt(std::string l):label(std::move(l)){}
         const std::string &GetLabel() const{return label;}
-        ExecResult Exec(ExecContext &) const override;
     };
 
     class IfStmt final:public Stmt
@@ -260,7 +207,6 @@ namespace hgl::devil
         const Expr *GetCond() const{return cond.get();}
         const BlockStmt *GetThen() const{return then_block.get();}
         const BlockStmt *GetElse() const{return else_block.get();}
-        ExecResult Exec(ExecContext &) const override;
     };
 
     class WhileStmt final:public Stmt
@@ -273,7 +219,6 @@ namespace hgl::devil
             : cond(std::move(c)), body(std::move(b)){}
         const Expr *GetCond() const{return cond.get();}
         const BlockStmt *GetBody() const{return body.get();}
-        ExecResult Exec(ExecContext &) const override;
     };
 
     class DoWhileStmt final:public Stmt
@@ -286,7 +231,6 @@ namespace hgl::devil
             : body(std::move(b)), cond(std::move(c)){}
         const BlockStmt *GetBody() const{return body.get();}
         const Expr *GetCond() const{return cond.get();}
-        ExecResult Exec(ExecContext &) const override;
     };
 
     class ForStmt final:public Stmt
@@ -303,7 +247,6 @@ namespace hgl::devil
         const Expr *GetCond() const{return cond.get();}
         const Expr *GetPost() const{return post.get();}
         const BlockStmt *GetBody() const{return body.get();}
-        ExecResult Exec(ExecContext &) const override;
     };
 
     struct SwitchCase
@@ -325,25 +268,18 @@ namespace hgl::devil
         const Expr *GetExpr() const{return expr.get();}
         const std::vector<SwitchCase> &GetCases() const{return cases;}
         const BlockStmt *GetDefault() const{return default_block.get();}
-        ExecResult Exec(ExecContext &) const override;
     };
 
     class BreakStmt final:public Stmt
     {
-    public:
-        ExecResult Exec(ExecContext &) const override;
     };
 
     class ContinueStmt final:public Stmt
     {
-    public:
-        ExecResult Exec(ExecContext &) const override;
     };
 
     class EnumDeclStmt final:public Stmt
     {
-    public:
-        ExecResult Exec(ExecContext &) const override;
     };
 
     class BlockStmt final:public Stmt
@@ -360,7 +296,6 @@ namespace hgl::devil
 
         const std::vector<std::unique_ptr<Stmt>> &GetStatements() const{return statements;}
         const std::vector<SourceLocation> &GetLocations() const{return statement_locations;}
-        ExecResult Exec(ExecContext &) const override;
     };
 }
 

@@ -94,7 +94,6 @@ namespace hgl::devil
         ankerl::unordered_dense::map<std::string,EnumDef *>       enum_map;       //枚举映射表
         ankerl::unordered_dense::map<std::string,ScriptEnum>      script_enums;   //脚本枚举表
         BytecodeModule                                            bytecode_module;
-        bool                                                      use_bytecode=true;
 
         // ── 包模型（阶段 1：单包；跨包符号表在后续阶段建立）──────────
         std::string                                               package_name;
@@ -139,8 +138,6 @@ namespace hgl::devil
         FuncMap *GetFuncMap(const std::string &);
         PropertyMap *GetPropertyMap(const std::string &);
         BytecodeModule *GetBytecodeModule(){return &bytecode_module;}
-        void SetUseBytecode(bool value){use_bytecode=value;}
-        bool IsBytecodeEnabled() const{return use_bytecode;}
 
         // ── 包 / 导入 / native 声明 ───────────────────────────────────
         void SetPackageName(const std::string &name){package_name=name;}
@@ -188,8 +185,8 @@ namespace hgl::devil
             return _MapFuncTyped(name,const_cast<C *>(instance),func_ptr,detail::BindTypeOf<R>(),{detail::BindTypeOf<Args>()...});
         }
 
-        virtual bool AddScript(const char *,int=-1);                           ///<添加脚本并编译
-        bool RegisterScriptFunc(Func *func);                                 ///<注册已解析的脚本函数（接管所有权；启用字节码时同步编译）
+        virtual bool AddScript(const char *,int=-1);                           ///<添加脚本（仅解析）
+        bool RegisterScriptFunc(Func *func);                                 ///<注册已解析的脚本函数（接管所有权；仅登记，字节码由 BuildBytecode 统一生成）
         virtual bool BuildBytecode();                                          ///<从现有脚本函数生成字节码
 
         virtual bool AddEnum(const char *,EnumDef *);
