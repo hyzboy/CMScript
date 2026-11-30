@@ -18,5 +18,6 @@ cm_example_project("" DevilVM_Hello hello_devilvm.cpp)
 cm_example_project("" DevilVM_Goto goto_devilvm.cpp)
 cm_example_project("" DevilSyntaxTests DevilSyntaxTests.cpp)
 cm_example_project("" DevilBytecodeTests DevilBytecodeTests.cpp)
+cm_example_project("" DevilParserTests DevilParserTests.cpp)
 
 add_subdirectory(WasmCScript)

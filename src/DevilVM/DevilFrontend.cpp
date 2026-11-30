@@ -310,7 +310,8 @@ namespace hgl::devil
 
         if(spec.kind==0)
         {
-            if(enum_next<0 || (is_uint && enum_next>0xFFFFFFFFll) || (!is_uint && enum_next>INT32_MAX))
+            if(is_uint ? (enum_next<0 || enum_next>0xFFFFFFFFll)
+                       : (enum_next<INT32_MIN || enum_next>INT32_MAX))
             {
                 Error(loc,"enum value out of range: "+name);
                 return false;
