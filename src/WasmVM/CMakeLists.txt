@@ -66,7 +66,51 @@ source_group("WasmVM\\Public" FILES ${WASM_VM_PUBLIC_HEADERS})
 source_group("WasmVM\\Core" FILES ${WASM_VM_CORE_FILES})
 source_group("WasmVM\\WAMR" FILES ${WAMR_SOURCES})
 
+# 让 wasm-micro-runtime 子目录中创建的 vmlib 目标能看到本目录设置的 GENERATED 源属性
+set(CMAKE_POLICY_DEFAULT_CMP0118 NEW)
 add_subdirectory(wasm-micro-runtime)
+
+# x64 MSVC 下 vmlib 会把 invokeNative_em64*.asm 作为 ASM_MASM 源文件交给生成器，
+# 而 VS2026 的 masm.targets 生成的临时命令带 UTF-8 BOM，导致 'ml64.exe' 无法识别。
+# 与 DevilVM 相同：把 .asm 从 vmlib 源列表摘除，改为自定义命令直接调用 ml64 汇编成 .obj
+# （ml64 路径由 enable_language(ASM_MASM) 从 MSVC 工具链自动定位）。
+if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND TARGET vmlib)
+	enable_language(ASM_MASM)
+	get_target_property(_vmlib_sources vmlib SOURCES)
+	set(_vmlib_asm_files "")
+	foreach(_src IN LISTS _vmlib_sources)
+		if(_src MATCHES "\\.asm$")
+			list(APPEND _vmlib_asm_files "${_src}")
+		endif()
+	endforeach()
+	if(_vmlib_asm_files)
+		list(FILTER _vmlib_sources EXCLUDE REGEX "\\.asm$")
+		set_target_properties(vmlib PROPERTIES SOURCES "${_vmlib_sources}")
+		set(_vmlib_asm_objs "")
+		foreach(_asm IN LISTS _vmlib_asm_files)
+			get_filename_component(_asm_name "${_asm}" NAME_WE)
+			set(_asm_obj "${CMAKE_CURRENT_BINARY_DIR}/vmlib_asm/${_asm_name}.obj")
+			# MASM 只接受反斜杠原生路径
+			file(TO_NATIVE_PATH "${_asm}" _asm_native)
+			file(TO_NATIVE_PATH "${_asm_obj}" _asm_obj_native)
+			add_custom_command(
+				OUTPUT ${_asm_obj}
+				COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/vmlib_asm"
+				COMMAND ${CMAKE_ASM_MASM_COMPILER} /c /nologo /Zi /Fo${_asm_obj_native} /Ta${_asm_native}
+				DEPENDS ${_asm}
+				COMMENT "Assembling ${_asm_name}.asm with ml64"
+				VERBATIM
+			)
+			list(APPEND _vmlib_asm_objs ${_asm_obj})
+		endforeach()
+		# 跨目录使用生成器：显式标记为已生成，并用自定义目标保证构建顺序
+		# （CMP0118 默认值已在 add_subdirectory 前设为 NEW）
+		set_source_files_properties(${_vmlib_asm_objs} PROPERTIES GENERATED TRUE)
+		add_custom_target(WAMRVmlibAsm DEPENDS ${_vmlib_asm_objs})
+		add_dependencies(vmlib WAMRVmlibAsm)
+		target_sources(vmlib PRIVATE ${_vmlib_asm_objs})
+	endif()
+endif()
 
 # Build a standalone static library target for the WASM VM implementation
 add_library(wasmvm STATIC ${WASM_VM_SOURCES})
