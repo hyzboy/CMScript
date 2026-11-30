@@ -95,6 +95,8 @@ namespace hgl::devil
             case OpCode::CallNative: return "CallNative";
             case OpCode::CallFunc: return "CallFunc";
             case OpCode::Ret: return "Ret";
+            case OpCode::LoadGlobal: return "LoadGlobal";
+            case OpCode::StoreGlobal: return "StoreGlobal";
             default: return "Unknown";
         }
     }
@@ -121,6 +123,8 @@ namespace hgl::devil
             case OpCode::StoreLocal:
             case OpCode::Jump:
             case OpCode::JumpIfFalse:
+            case OpCode::LoadGlobal:
+            case OpCode::StoreGlobal:
                 out<<" "<<ins.a;
                 break;
             case OpCode::AddLocalConst:

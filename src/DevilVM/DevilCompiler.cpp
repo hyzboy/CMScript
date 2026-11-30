@@ -112,6 +112,20 @@ namespace hgl::devil
         bytecode.Clear();
     }
 
+    // 制品序列化即 v3 字节码（段表已在 BuildProgram 组装）。
+    bool Program::Serialize(std::vector<uint8_t> &out) const
+    {
+        return bytecode.Serialize(out);
+    }
+
+    // 反序列化为运行时制品：填充 bytecode 段表与函数表。
+    // 编译器侧 packages 不重建（运行期派发/可见性走 bytecode 符号表）。
+    bool Program::Deserialize(const std::vector<uint8_t> &data)
+    {
+        Clear();
+        return bytecode.Deserialize(data);
+    }
+
     Compiler::Compiler()=default;
     Compiler::~Compiler()=default;
 
@@ -358,6 +372,87 @@ namespace hgl::devil
                 if(!out.bytecode.AddFunction(std::move(bf)))
                     add_diag("duplicate bytecode function '"+pkg+"::"+kv.first+"'",pkg,pkg+"::"+kv.first,kv.second->loc);
             }
+        }
+
+        // ── 4. 组装 v3 段表（包/符号/native 导入/枚举；全局表阶段9 填充）──
+        // 函数表序号与 Serialize 的按名排序一致，供 SymbolEntry.index 引用。
+        std::vector<std::string> func_order;
+        func_order.reserve(out.bytecode.GetFunctions().size());
+        for(const auto &kv:out.bytecode.GetFunctions())
+            func_order.push_back(kv.first);
+        std::sort(func_order.begin(),func_order.end());
+        ankerl::unordered_dense::map<std::string,int32_t> func_index;
+        for(size_t i=0;i<func_order.size();++i)
+            func_index.emplace(func_order[i],static_cast<int32_t>(i));
+
+        auto &bpkgs=out.bytecode.GetPackages();
+        auto &bsyms=out.bytecode.GetSymbols();
+        auto &bnatives=out.bytecode.GetNativeImports();
+        auto &benums=out.bytecode.GetEnums();
+
+        for(size_t pi=0;pi<out.packages.size();++pi)
+        {
+            const Package &P=out.packages[pi];
+            PackageEntry pe;
+            pe.name=P.name;
+            pe.symbol_begin=static_cast<uint32_t>(bsyms.size());
+
+            auto add_sym=[&](const Symbol &s,SymbolKind kind,int32_t index)
+            {
+                SymbolEntry se;
+                se.qualified_name=s.qualified_name;
+                se.kind=kind;
+                se.is_public=s.is_public;
+                se.package_idx=static_cast<uint32_t>(pi);
+                se.result_type=s.result_type;
+                se.param_types=s.param_types;
+                se.index=index;
+                bsyms.push_back(std::move(se));
+            };
+
+            // 按名排序遍历，保证段表布局与序列化字节确定（与哈希迭代顺序无关）。
+            std::vector<std::string> callable_names;
+            callable_names.reserve(P.callables.size());
+            for(const auto &kv:P.callables) callable_names.push_back(kv.first);
+            std::sort(callable_names.begin(),callable_names.end());
+            for(const auto &nm:callable_names)
+            {
+                const Symbol &s=P.callables.at(nm);
+                if(s.kind==Symbol::Kind::Native)
+                {
+                    NativeImport ni;
+                    ni.qualified_name=s.qualified_name;
+                    ni.result_type=s.result_type;
+                    ni.param_types=s.param_types;
+                    const int32_t slot=static_cast<int32_t>(bnatives.size());
+                    bnatives.push_back(std::move(ni));
+                    add_sym(s,SymbolKind::Native,slot);
+                }
+                else
+                {
+                    auto fi=func_index.find(s.qualified_name);
+                    add_sym(s,SymbolKind::Func,fi!=func_index.end()?fi->second:-1);
+                }
+            }
+
+            std::vector<std::string> enum_names;
+            enum_names.reserve(P.enums.size());
+            for(const auto &kv:P.enums) enum_names.push_back(kv.first);
+            std::sort(enum_names.begin(),enum_names.end());
+            for(const auto &nm:enum_names)
+            {
+                const Symbol &s=P.enums.at(nm);
+                EnumDef ed;
+                ed.qualified_name=s.qualified_name;
+                ed.underlying=s.result_type;
+                for(const auto &mv:s.enum_members)
+                    ed.members.emplace_back(mv.first,mv.second);
+                benums.push_back(std::move(ed));
+                add_sym(s,SymbolKind::Enum,-1);
+            }
+
+            pe.symbol_end=static_cast<uint32_t>(bsyms.size());
+            bpkgs.push_back(std::move(pe));
         }
 
         return ok;

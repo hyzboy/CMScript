@@ -230,6 +230,142 @@ int main()
         {"package a; import b; public int main(){ return b::E.Y; }",
          "package b; public enum E:int{ X=7 };"},false,"unknown enum member");
 
+    // ═══ 阶段4：DBCM v3 段布局 + 加载校验器 ═══
+
+    // 正例：多包制品 v3 往返（函数体 + 段表 + 字节一致）
+    {
+        Compiler c; Program p;
+        c.AddSource("package app; import lib; public native int print_int(int x); public int main(){ print_int(7); return lib::add(1,2) + lib::Color.Red; }");
+        c.AddSource("package lib; public int add(int a,int b){ return a+b; } public enum Color:int{ Red=1, Green=2 };");
+        const bool built=c.BuildProgram(p);
+        Report(built,"v3","multi-package build");
+        if(built)
+        {
+            Report(p.bytecode.GetPackages().size()==2,"v3","package table = 2");
+            Report(p.bytecode.GetNativeImports().size()==1,"v3","native import table = 1");
+            Report(p.bytecode.GetEnums().size()==1,"v3","enum table = 1");
+            Report(p.bytecode.GetFunctions().size()==2,"v3","function table = 2");
+            const SymbolEntry *se=p.bytecode.FindSymbol("app::print_int");
+            Report(se && se->kind==SymbolKind::Native,"v3","symbol native kind");
+            const SymbolEntry *sf=p.bytecode.FindSymbol("lib::add");
+            Report(sf && sf->kind==SymbolKind::Func && sf->index>=0,"v3","symbol func index");
+
+            std::vector<uint8_t> bytes;
+            Report(p.Serialize(bytes),"v3","serialize");
+            Program p2;
+            Report(p2.Deserialize(bytes),"v3","deserialize");
+            bool fn_match=p2.bytecode.GetFunctions().size()==p.bytecode.GetFunctions().size();
+            if(fn_match)
+                for(const auto &kv:p.bytecode.GetFunctions())
+                {
+                    const BytecodeFunction *g=p2.bytecode.GetFunction(kv.first);
+                    const BytecodeFunction &f=kv.second;
+                    if(!g || g->local_count!=f.local_count || g->param_count!=f.param_count
+                       || g->constants.size()!=f.constants.size() || g->code.size()!=f.code.size()){ fn_match=false; break; }
+                    for(size_t i=0;i<f.code.size();++i)
+                        if(g->code[i].op!=f.code[i].op || g->code[i].a!=f.code[i].a
+                           || g->code[i].b!=f.code[i].b || g->code[i].c!=f.code[i].c){ fn_match=false; break; }
+                    if(!fn_match) break;
+                }
+            Report(fn_match,"v3","function bodies roundtrip");
+            Report(p2.bytecode.GetPackages().size()==2 && p2.bytecode.GetNativeImports().size()==1
+                   && p2.bytecode.GetEnums().size()==1,"v3","tables roundtrip");
+            std::vector<uint8_t> bytes2;
+            Report(p2.Serialize(bytes2) && bytes2==bytes,"v3","roundtrip byte-identical");
+        }
+    }
+
+    // 正例：确定性序列化（同源两次构建字节一致）
+    {
+        const char *src="package det; public int f(int x){ return x+1; } public int main(){ return f(2); }";
+        Compiler c1,c2; Program p1,p2;
+        c1.AddSource(src); c2.AddSource(src);
+        const bool b1=c1.BuildProgram(p1), b2=c2.BuildProgram(p2);
+        std::vector<uint8_t> x,y;
+        Report(b1&&b2&&p1.Serialize(x)&&p2.Serialize(y)&&x==y,"v3","deterministic bytes");
+    }
+
+    // 正例：反汇编 LoadGlobal/StoreGlobal
+    {
+        BytecodeFunction f;
+        f.name="g";
+        f.code.push_back(Instruction(OpCode::LoadGlobal,3,0,0));
+        f.code.push_back(Instruction(OpCode::StoreGlobal,4,0,0));
+        const std::string d=DisassembleFunction(f);
+        Report(d.find("LoadGlobal 3")!=std::string::npos && d.find("StoreGlobal 4")!=std::string::npos,
+               "v3","disasm global ops");
+    }
+
+    // 反例：坏 magic
+    {
+        Compiler c; Program p;
+        c.AddSource("package m; public int main(){ return 0; }");
+        c.BuildProgram(p);
+        std::vector<uint8_t> bytes; p.Serialize(bytes);
+        bytes[0]^=0xFF;
+        Program p2;
+        Report(!p2.Deserialize(bytes),"v3","reject bad magic");
+    }
+
+    // 反例：v2 拒绝
+    {
+        Compiler c; Program p;
+        c.AddSource("package m; public int main(){ return 0; }");
+        c.BuildProgram(p);
+        std::vector<uint8_t> bytes; p.Serialize(bytes);
+        bytes[4]=2; bytes[5]=0; bytes[6]=0; bytes[7]=0;
+        Program p2;
+        Report(!p2.Deserialize(bytes),"v3","reject version 2");
+    }
+
+    // 反例：截断
+    {
+        Compiler c; Program p;
+        c.AddSource("package m; public int main(){ return 0; }");
+        c.BuildProgram(p);
+        std::vector<uint8_t> bytes; p.Serialize(bytes);
+        bytes.resize(bytes.size()/2);
+        Program p2;
+        Report(!p2.Deserialize(bytes),"v3","reject truncated");
+    }
+
+    // 反例：非法跳转目标
+    {
+        BytecodeModule mod;
+        BytecodeFunction f;
+        f.name="m::main";
+        f.code.push_back(Instruction(OpCode::Jump,99,0,0));
+        f.code.push_back(Instruction(OpCode::Ret,0,0,0));
+        mod.AddFunction(std::move(f));
+        std::string err;
+        Report(!mod.Verify(err),"v3","reject bad jump target");
+    }
+
+    // 反例：未声明调用目标
+    {
+        BytecodeModule mod;
+        BytecodeFunction f;
+        f.name="m::main";
+        f.constants.push_back(AstValue::MakeString("m::ghost"));
+        f.code.push_back(Instruction(OpCode::CallFunc,0,0,0));
+        f.code.push_back(Instruction(OpCode::Ret,0,0,0));
+        mod.AddFunction(std::move(f));
+        std::string err;
+        Report(!mod.Verify(err),"v3","reject undeclared call target");
+    }
+
+    // 反例：常量索引越界
+    {
+        BytecodeModule mod;
+        BytecodeFunction f;
+        f.name="m::main";
+        f.code.push_back(Instruction(OpCode::PushConst,5,0,0));
+        f.code.push_back(Instruction(OpCode::Ret,0,0,0));
+        mod.AddFunction(std::move(f));
+        std::string err;
+        Report(!mod.Verify(err),"v3","reject out-of-range const index");
+    }
+
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;
     return g_fail==0?0:1;
 }

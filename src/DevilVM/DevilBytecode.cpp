@@ -181,6 +181,11 @@ namespace hgl::devil
     void BytecodeModule::Clear()
     {
         functions.clear();
+        packages.clear();
+        symbols.clear();
+        native_imports.clear();
+        globals.clear();
+        enums.clear();
     }
 
     BytecodeFunction *BytecodeModule::GetFunction(const std::string &name)
@@ -189,6 +194,22 @@ namespace hgl::devil
         if(it==functions.end())
             return nullptr;
         return &it->second;
+    }
+
+    const SymbolEntry *BytecodeModule::FindSymbol(const std::string &qualified_name) const
+    {
+        for(const SymbolEntry &s:symbols)
+            if(s.qualified_name==qualified_name)
+                return &s;
+        return nullptr;
+    }
+
+    const NativeImport *BytecodeModule::FindNativeImport(const std::string &qualified_name) const
+    {
+        for(const NativeImport &n:native_imports)
+            if(n.qualified_name==qualified_name)
+                return &n;
+        return nullptr;
     }
 
     bool BytecodeVM::Execute(const std::string &func_name,const std::vector<AstValue> &args)

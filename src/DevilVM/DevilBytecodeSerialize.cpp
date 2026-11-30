@@ -1,5 +1,6 @@
 ﻿#include <hgl/devil/DevilBytecode.h>
 #include <cstring>
+#include <algorithm>
 
 namespace hgl::devil
 {
@@ -354,71 +355,35 @@ namespace hgl::devil
                     return false;
             }
         }
-    }
 
-    bool BytecodeModule::Serialize(std::vector<uint8_t> &out_data) const
-    {
-        out_data.clear();
-        const uint32_t magic=0x4D434244; // DBCM
-        const uint32_t version=2;
-        WriteBytes(out_data,&magic,sizeof(magic));
-        WriteBytes(out_data,&version,sizeof(version));
-
-        const uint32_t func_count=static_cast<uint32_t>(functions.size());
-        WriteBytes(out_data,&func_count,sizeof(func_count));
-
-        for(const auto &kv:functions)
+        // 函数体编码（v2 沿用）：name/local_count/param_count/constants/code。
+        void WriteFunctionBody(std::vector<uint8_t> &out,const BytecodeFunction &func)
         {
-            const BytecodeFunction &func=kv.second;
-            WriteString(out_data,func.name);
-            WriteBytes(out_data,&func.local_count,sizeof(func.local_count));
-            WriteBytes(out_data,&func.param_count,sizeof(func.param_count));
+            WriteString(out,func.name);
+            WriteBytes(out,&func.local_count,sizeof(func.local_count));
+            WriteBytes(out,&func.param_count,sizeof(func.param_count));
 
             const uint32_t const_count=static_cast<uint32_t>(func.constants.size());
-            WriteBytes(out_data,&const_count,sizeof(const_count));
+            WriteBytes(out,&const_count,sizeof(const_count));
             for(const AstValue &v:func.constants)
-                if(!WriteValue(out_data,v))
-                    return false;
+                WriteValue(out,v);
 
             const uint32_t code_count=static_cast<uint32_t>(func.code.size());
-            WriteBytes(out_data,&code_count,sizeof(code_count));
+            WriteBytes(out,&code_count,sizeof(code_count));
             for(const Instruction &ins:func.code)
             {
                 const uint8_t op=static_cast<uint8_t>(ins.op);
-                WriteBytes(out_data,&op,sizeof(op));
-                WriteBytes(out_data,&ins.a,sizeof(ins.a));
-                WriteBytes(out_data,&ins.b,sizeof(ins.b));
-                WriteBytes(out_data,&ins.c,sizeof(ins.c));
+                WriteBytes(out,&op,sizeof(op));
+                WriteBytes(out,&ins.a,sizeof(ins.a));
+                WriteBytes(out,&ins.b,sizeof(ins.b));
+                WriteBytes(out,&ins.c,sizeof(ins.c));
             }
         }
 
-        return true;
-    }
-
-    bool BytecodeModule::Deserialize(const std::vector<uint8_t> &data)
-    {
-        size_t offset=0;
-        uint32_t magic=0;
-        uint32_t version=0;
-
-        if(!ReadBytes(data,offset,&magic,sizeof(magic)))
-            return false;
-        if(!ReadBytes(data,offset,&version,sizeof(version)))
-            return false;
-        if(magic!=0x4D434244 || (version!=1 && version!=2))
-            return false;
-
-        uint32_t func_count=0;
-        if(!ReadBytes(data,offset,&func_count,sizeof(func_count)))
-            return false;
-
-        functions.clear();
-        for(uint32_t i=0;i<func_count;++i)
+        bool ReadFunctionBody(const std::vector<uint8_t> &data,size_t &offset,BytecodeFunction &func)
         {
-            BytecodeFunction func;
             if(!ReadString(data,offset,func.name))
                 return false;
-
             if(!ReadBytes(data,offset,&func.local_count,sizeof(func.local_count)))
                 return false;
             if(!ReadBytes(data,offset,&func.param_count,sizeof(func.param_count)))
@@ -455,12 +420,427 @@ namespace hgl::devil
                     return false;
                 func.code.push_back(ins);
             }
+            return true;
+        }
 
+        void WriteType(std::vector<uint8_t> &out,TokenType t)
+        {
+            const int32_t v=static_cast<int32_t>(t);
+            WriteBytes(out,&v,sizeof(v));
+        }
+
+        bool ReadType(const std::vector<uint8_t> &data,size_t &offset,TokenType &t)
+        {
+            int32_t v=0;
+            if(!ReadBytes(data,offset,&v,sizeof(v)))
+                return false;
+            t=static_cast<TokenType>(v);
+            return true;
+        }
+    }
+
+    bool BytecodeModule::Serialize(std::vector<uint8_t> &out_data) const
+    {
+        out_data.clear();
+        const uint32_t magic=0x4D434244; // DBCM
+        const uint32_t version=3;
+        const uint32_t flags=native_imports.empty()?0u:1u; // bit0=含 native 导入
+        WriteBytes(out_data,&magic,sizeof(magic));
+        WriteBytes(out_data,&version,sizeof(version));
+        WriteBytes(out_data,&flags,sizeof(flags));
+
+        // [1] package_table
+        const uint32_t pkg_count=static_cast<uint32_t>(packages.size());
+        WriteBytes(out_data,&pkg_count,sizeof(pkg_count));
+        for(const PackageEntry &p:packages)
+        {
+            WriteString(out_data,p.name);
+            WriteBytes(out_data,&p.symbol_begin,sizeof(p.symbol_begin));
+            WriteBytes(out_data,&p.symbol_end,sizeof(p.symbol_end));
+        }
+
+        // [2] symbol_table
+        const uint32_t sym_count=static_cast<uint32_t>(symbols.size());
+        WriteBytes(out_data,&sym_count,sizeof(sym_count));
+        for(const SymbolEntry &s:symbols)
+        {
+            WriteString(out_data,s.qualified_name);
+            const uint8_t kind=static_cast<uint8_t>(s.kind);
+            WriteBytes(out_data,&kind,sizeof(kind));
+            const uint8_t pub=s.is_public?1u:0u;
+            WriteBytes(out_data,&pub,sizeof(pub));
+            WriteBytes(out_data,&s.package_idx,sizeof(s.package_idx));
+            WriteType(out_data,s.result_type);
+            const uint32_t pc=static_cast<uint32_t>(s.param_types.size());
+            WriteBytes(out_data,&pc,sizeof(pc));
+            for(TokenType t:s.param_types)
+                WriteType(out_data,t);
+            WriteBytes(out_data,&s.index,sizeof(s.index));
+        }
+
+        // [3] native_imports（签名槽；加载时实现为 null）
+        const uint32_t ni_count=static_cast<uint32_t>(native_imports.size());
+        WriteBytes(out_data,&ni_count,sizeof(ni_count));
+        for(const NativeImport &n:native_imports)
+        {
+            WriteString(out_data,n.qualified_name);
+            WriteType(out_data,n.result_type);
+            const uint32_t pc=static_cast<uint32_t>(n.param_types.size());
+            WriteBytes(out_data,&pc,sizeof(pc));
+            for(TokenType t:n.param_types)
+                WriteType(out_data,t);
+        }
+
+        // [4] global_table
+        const uint32_t gl_count=static_cast<uint32_t>(globals.size());
+        WriteBytes(out_data,&gl_count,sizeof(gl_count));
+        for(const GlobalDef &g:globals)
+        {
+            WriteString(out_data,g.qualified_name);
+            WriteType(out_data,g.type);
+            if(!WriteValue(out_data,g.init_value))
+                return false;
+        }
+
+        // [5] enum_table
+        const uint32_t en_count=static_cast<uint32_t>(enums.size());
+        WriteBytes(out_data,&en_count,sizeof(en_count));
+        for(const EnumDef &e:enums)
+        {
+            WriteString(out_data,e.qualified_name);
+            WriteType(out_data,e.underlying);
+            const uint32_t mc=static_cast<uint32_t>(e.members.size());
+            WriteBytes(out_data,&mc,sizeof(mc));
+            for(const auto &mv:e.members)
+            {
+                WriteString(out_data,mv.first);
+                if(!WriteValue(out_data,mv.second))
+                    return false;
+            }
+        }
+
+        // [6] function_table（按名排序，保证确定性序列化；函数体沿用 v2 编码）
+        std::vector<const BytecodeFunction *> ordered;
+        ordered.reserve(functions.size());
+        for(const auto &kv:functions)
+            ordered.push_back(&kv.second);
+        std::sort(ordered.begin(),ordered.end(),
+                  [](const BytecodeFunction *a,const BytecodeFunction *b){return a->name<b->name;});
+
+        const uint32_t func_count=static_cast<uint32_t>(ordered.size());
+        WriteBytes(out_data,&func_count,sizeof(func_count));
+        for(const BytecodeFunction *func:ordered)
+            WriteFunctionBody(out_data,*func);
+
+        return true;
+    }
+
+    bool BytecodeModule::Deserialize(const std::vector<uint8_t> &data)
+    {
+        size_t offset=0;
+        uint32_t magic=0;
+        uint32_t version=0;
+        uint32_t flags=0;
+
+        if(!ReadBytes(data,offset,&magic,sizeof(magic)))
+            return false;
+        if(!ReadBytes(data,offset,&version,sizeof(version)))
+            return false;
+        if(magic!=0x4D434244 || version!=3)   // 拒绝旧 v1/v2（不兼容）
+            return false;
+        if(!ReadBytes(data,offset,&flags,sizeof(flags)))
+            return false;
+
+        Clear();
+
+        // [1] package_table
+        uint32_t pkg_count=0;
+        if(!ReadBytes(data,offset,&pkg_count,sizeof(pkg_count)))
+            return false;
+        packages.reserve(pkg_count);
+        for(uint32_t i=0;i<pkg_count;++i)
+        {
+            PackageEntry p;
+            if(!ReadString(data,offset,p.name))
+                return false;
+            if(!ReadBytes(data,offset,&p.symbol_begin,sizeof(p.symbol_begin)))
+                return false;
+            if(!ReadBytes(data,offset,&p.symbol_end,sizeof(p.symbol_end)))
+                return false;
+            packages.push_back(std::move(p));
+        }
+
+        // [2] symbol_table
+        uint32_t sym_count=0;
+        if(!ReadBytes(data,offset,&sym_count,sizeof(sym_count)))
+            return false;
+        symbols.reserve(sym_count);
+        for(uint32_t i=0;i<sym_count;++i)
+        {
+            SymbolEntry s;
+            if(!ReadString(data,offset,s.qualified_name))
+                return false;
+            uint8_t kind=0;
+            if(!ReadBytes(data,offset,&kind,sizeof(kind)))
+                return false;
+            if(kind>static_cast<uint8_t>(SymbolKind::Enum))
+                return false;
+            s.kind=static_cast<SymbolKind>(kind);
+            uint8_t pub=0;
+            if(!ReadBytes(data,offset,&pub,sizeof(pub)))
+                return false;
+            s.is_public=pub!=0;
+            if(!ReadBytes(data,offset,&s.package_idx,sizeof(s.package_idx)))
+                return false;
+            if(!ReadType(data,offset,s.result_type))
+                return false;
+            uint32_t pc=0;
+            if(!ReadBytes(data,offset,&pc,sizeof(pc)))
+                return false;
+            s.param_types.reserve(pc);
+            for(uint32_t k=0;k<pc;++k)
+            {
+                TokenType t;
+                if(!ReadType(data,offset,t))
+                    return false;
+                s.param_types.push_back(t);
+            }
+            if(!ReadBytes(data,offset,&s.index,sizeof(s.index)))
+                return false;
+            symbols.push_back(std::move(s));
+        }
+
+        // [3] native_imports
+        uint32_t ni_count=0;
+        if(!ReadBytes(data,offset,&ni_count,sizeof(ni_count)))
+            return false;
+        native_imports.reserve(ni_count);
+        for(uint32_t i=0;i<ni_count;++i)
+        {
+            NativeImport n;
+            if(!ReadString(data,offset,n.qualified_name))
+                return false;
+            if(!ReadType(data,offset,n.result_type))
+                return false;
+            uint32_t pc=0;
+            if(!ReadBytes(data,offset,&pc,sizeof(pc)))
+                return false;
+            n.param_types.reserve(pc);
+            for(uint32_t k=0;k<pc;++k)
+            {
+                TokenType t;
+                if(!ReadType(data,offset,t))
+                    return false;
+                n.param_types.push_back(t);
+            }
+            native_imports.push_back(std::move(n));
+        }
+
+        // [4] global_table
+        uint32_t gl_count=0;
+        if(!ReadBytes(data,offset,&gl_count,sizeof(gl_count)))
+            return false;
+        globals.reserve(gl_count);
+        for(uint32_t i=0;i<gl_count;++i)
+        {
+            GlobalDef g;
+            if(!ReadString(data,offset,g.qualified_name))
+                return false;
+            if(!ReadType(data,offset,g.type))
+                return false;
+            if(!ReadValue(data,offset,g.init_value))
+                return false;
+            globals.push_back(std::move(g));
+        }
+
+        // [5] enum_table
+        uint32_t en_count=0;
+        if(!ReadBytes(data,offset,&en_count,sizeof(en_count)))
+            return false;
+        enums.reserve(en_count);
+        for(uint32_t i=0;i<en_count;++i)
+        {
+            EnumDef e;
+            if(!ReadString(data,offset,e.qualified_name))
+                return false;
+            if(!ReadType(data,offset,e.underlying))
+                return false;
+            uint32_t mc=0;
+            if(!ReadBytes(data,offset,&mc,sizeof(mc)))
+                return false;
+            e.members.reserve(mc);
+            for(uint32_t k=0;k<mc;++k)
+            {
+                std::string name;
+                if(!ReadString(data,offset,name))
+                    return false;
+                AstValue v;
+                if(!ReadValue(data,offset,v))
+                    return false;
+                e.members.emplace_back(std::move(name),std::move(v));
+            }
+            enums.push_back(std::move(e));
+        }
+
+        // [6] function_table
+        uint32_t func_count=0;
+        if(!ReadBytes(data,offset,&func_count,sizeof(func_count)))
+            return false;
+        for(uint32_t i=0;i<func_count;++i)
+        {
+            BytecodeFunction func;
+            if(!ReadFunctionBody(data,offset,func))
+                return false;
             func.fast_int=ComputeFastInt(func);
             func.fast_float=ComputeFastFloat(func);
+            if(func.name.empty() || functions.find(func.name)!=functions.end())
+                return false;
             functions.emplace(func.name,std::move(func));
         }
 
+        if(offset!=data.size())   // 尾部多余字节视为损坏
+            return false;
+
+        std::string verr;
+        if(!Verify(verr))
+            return false;
+
+        return true;
+    }
+
+    bool BytecodeModule::Verify(std::string &error) const
+    {
+        auto fail=[&](const std::string &fn,const std::string &msg)->bool
+        {
+            error="verify '"+fn+"': "+msg;
+            return false;
+        };
+
+        // 包区间合法性
+        for(const PackageEntry &p:packages)
+            if(p.symbol_begin>p.symbol_end || p.symbol_end>symbols.size())
+                return fail(p.name,"invalid symbol range");
+        for(const SymbolEntry &s:symbols)
+            if(s.package_idx>=packages.size() && !packages.empty())
+                return fail(s.qualified_name,"package_idx out of range");
+
+        // 调用目标声明集合：函数表 ∪ native 导入 ∪ 符号表。
+        auto call_target_known=[&](const std::string &name)->bool
+        {
+            if(functions.find(name)!=functions.end())
+                return true;
+            if(FindNativeImport(name))
+                return true;
+            if(FindSymbol(name))
+                return true;
+            return false;
+        };
+
+        for(const auto &kv:functions)
+        {
+            const BytecodeFunction &f=kv.second;
+            const int32_t nc=static_cast<int32_t>(f.constants.size());
+            const int32_t cc=static_cast<int32_t>(f.code.size());
+            const int32_t lc=f.local_count;
+
+            auto const_ok=[&](int32_t idx)->bool{return idx>=0 && idx<nc;};
+            auto local_ok=[&](int32_t idx)->bool{return idx>=0 && idx<lc;};
+            auto jump_ok=[&](int32_t idx)->bool{return idx>=0 && idx<cc;};
+
+            for(int32_t i=0;i<cc;++i)
+            {
+                const Instruction &ins=f.code[static_cast<size_t>(i)];
+                switch(ins.op)
+                {
+                    case OpCode::PushConst:
+                        if(!const_ok(ins.a))
+                            return fail(f.name,"PushConst const index out of range");
+                        break;
+                    case OpCode::LoadLocal:
+                    case OpCode::StoreLocal:
+                        if(!local_ok(ins.a))
+                            return fail(f.name,"local index out of range");
+                        break;
+                    case OpCode::Jump:
+                    case OpCode::JumpIfFalse:
+                        if(!jump_ok(ins.a))
+                            return fail(f.name,"jump target out of range");
+                        break;
+                    case OpCode::AddLocalConst:
+                    case OpCode::SubLocalConst:
+                    case OpCode::MulLocalConst:
+                    case OpCode::DivLocalConst:
+                    case OpCode::ModLocalConst:
+                    case OpCode::BitAndLocalConst:
+                    case OpCode::BitOrLocalConst:
+                    case OpCode::BitXorLocalConst:
+                    case OpCode::ShlLocalConst:
+                    case OpCode::ShrLocalConst:
+                        if(!local_ok(ins.a) || !const_ok(ins.b))
+                            return fail(f.name,"local/const index out of range");
+                        break;
+                    case OpCode::AddLocalLocal:
+                    case OpCode::SubLocalLocal:
+                    case OpCode::MulLocalLocal:
+                    case OpCode::DivLocalLocal:
+                    case OpCode::ModLocalLocal:
+                    case OpCode::BitAndLocalLocal:
+                    case OpCode::BitOrLocalLocal:
+                    case OpCode::BitXorLocalLocal:
+                    case OpCode::ShlLocalLocal:
+                    case OpCode::ShrLocalLocal:
+                        if(!local_ok(ins.a) || !local_ok(ins.b))
+                            return fail(f.name,"local index out of range");
+                        break;
+                    case OpCode::JumpIfLocalGeConst:
+                    case OpCode::JumpIfLocalGtConst:
+                    case OpCode::JumpIfLocalLeConst:
+                    case OpCode::JumpIfLocalLtConst:
+                    case OpCode::JumpIfLocalEqConst:
+                    case OpCode::JumpIfLocalNeConst:
+                        if(!local_ok(ins.a) || !const_ok(ins.b) || !jump_ok(ins.c))
+                            return fail(f.name,"local/const/jump out of range");
+                        break;
+                    case OpCode::JumpIfLocalGeLocal:
+                    case OpCode::JumpIfLocalGtLocal:
+                    case OpCode::JumpIfLocalLeLocal:
+                    case OpCode::JumpIfLocalLtLocal:
+                    case OpCode::JumpIfLocalEqLocal:
+                    case OpCode::JumpIfLocalNeLocal:
+                        if(!local_ok(ins.a) || !local_ok(ins.b) || !jump_ok(ins.c))
+                            return fail(f.name,"local/jump out of range");
+                        break;
+                    case OpCode::CallNative:
+                    case OpCode::CallFunc:
+                    {
+                        if(!const_ok(ins.a))
+                            return fail(f.name,"call name const index out of range");
+                        const AstValue &nv=f.constants[static_cast<size_t>(ins.a)];
+                        if(nv.type!=TokenType::String)
+                            return fail(f.name,"call name const is not a string");
+                        if(ins.b<0)
+                            return fail(f.name,"negative call arg count");
+                        const std::string target=nv.ToString();
+                        if(!call_target_known(target))
+                            return fail(f.name,"call to undeclared target '"+target+"'");
+                        break;
+                    }
+                    case OpCode::LoadGlobal:
+                    case OpCode::StoreGlobal:
+                        if(ins.a<0 || static_cast<size_t>(ins.a)>=globals.size())
+                            return fail(f.name,"global index out of range");
+                        break;
+                    case OpCode::Cast:
+                        if(ins.a<0)
+                            return fail(f.name,"invalid cast type");
+                        break;
+                    default:
+                        break;  // 其余栈算术/比较/逻辑/Nop/Pop/Ret 无下标操作数
+                }
+            }
+        }
+
+        error.clear();
         return true;
     }
 }

@@ -61,7 +61,7 @@ namespace hgl::devil
         const Symbol *FindEnum(const std::string &name) const;
     };
 
-    // 编译产物（内存态）。阶段 2 沿用 v2 函数体编码，阶段 4 升级 v3 段布局。
+    // 编译产物（内存态）。DBCM v3 段布局：包/符号/native 导入/全局/枚举/函数表。
     class Program
     {
     public:
@@ -71,6 +71,10 @@ namespace hgl::devil
         const Package *FindPackage(const std::string &name) const;
         const Symbol *FindSymbol(const std::string &pkg,const std::string &name) const;
         void Clear();
+
+        // DBCM v3 制品读写（段表 + 函数表）。Deserialize 后运行期信息在 bytecode。
+        bool Serialize(std::vector<uint8_t> &out) const;
+        bool Deserialize(const std::vector<uint8_t> &data);
     };
 
     class Compiler

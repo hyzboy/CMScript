@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <utility>
 #include <ankerl/unordered_dense.h>
 #include <hgl/devil/DevilValue.h>
 
@@ -75,7 +76,9 @@ namespace hgl::devil
         JumpIfFalse,
         CallNative,
         CallFunc,
-        Ret
+        Ret,
+        LoadGlobal,     // a=global_idx（阶段9 启用执行）
+        StoreGlobal     // a=global_idx（阶段9 启用执行）
     };
 
     struct Instruction
@@ -100,10 +103,60 @@ namespace hgl::devil
         bool fast_double=false;
     };
 
+    // ── DBCM v3 运行时表（VM 侧；与编译器 Package/Symbol 解耦，阶段11 拆库后仍属 devil_vm）──
+    enum class SymbolKind : uint8_t { Func=0, Native=1, Global=2, Enum=3 };
+
+    struct PackageEntry
+    {
+        std::string name;             // 点分包名
+        uint32_t symbol_begin=0;      // symbol_table 区间 [begin,end)
+        uint32_t symbol_end=0;
+    };
+
+    struct SymbolEntry
+    {
+        std::string qualified_name;   // pkg::name
+        SymbolKind kind=SymbolKind::Func;
+        bool is_public=false;
+        uint32_t package_idx=0;
+        TokenType result_type=TokenType::Void;
+        std::vector<TokenType> param_types;
+        int32_t index=-1;             // Func=函数表序号；Native=native 槽；Global=全局槽
+    };
+
+    struct NativeImport
+    {
+        std::string qualified_name;
+        TokenType result_type=TokenType::Void;
+        std::vector<TokenType> param_types;
+        // 实现槽由宿主 BindNative 填充（阶段5）；加载时为 null。
+    };
+
+    struct GlobalDef
+    {
+        std::string qualified_name;
+        TokenType type=TokenType::Void;
+        AstValue init_value=AstValue::MakeVoid();
+    };
+
+    struct EnumDef
+    {
+        std::string qualified_name;
+        TokenType underlying=TokenType::Int;
+        std::vector<std::pair<std::string,AstValue>> members;
+    };
+
     class BytecodeModule
     {
         Module *host_module=nullptr;
         ankerl::unordered_dense::map<std::string,BytecodeFunction> functions;
+
+        // v3 段表（旧引擎仅用 functions，其余为空；序列化仍写空段）。
+        std::vector<PackageEntry> packages;
+        std::vector<SymbolEntry> symbols;
+        std::vector<NativeImport> native_imports;
+        std::vector<GlobalDef> globals;
+        std::vector<EnumDef> enums;
 
     public:
         void SetHostModule(Module *module){host_module=module;}
@@ -113,6 +166,23 @@ namespace hgl::devil
         BytecodeFunction *GetFunction(const std::string &name);
         void Clear();
         const ankerl::unordered_dense::map<std::string,BytecodeFunction> &GetFunctions() const{return functions;}
+
+        std::vector<PackageEntry> &GetPackages(){return packages;}
+        const std::vector<PackageEntry> &GetPackages() const{return packages;}
+        std::vector<SymbolEntry> &GetSymbols(){return symbols;}
+        const std::vector<SymbolEntry> &GetSymbols() const{return symbols;}
+        std::vector<NativeImport> &GetNativeImports(){return native_imports;}
+        const std::vector<NativeImport> &GetNativeImports() const{return native_imports;}
+        std::vector<GlobalDef> &GetGlobals(){return globals;}
+        const std::vector<GlobalDef> &GetGlobals() const{return globals;}
+        std::vector<EnumDef> &GetEnums(){return enums;}
+        const std::vector<EnumDef> &GetEnums() const{return enums;}
+
+        const SymbolEntry *FindSymbol(const std::string &qualified_name) const;
+        const NativeImport *FindNativeImport(const std::string &qualified_name) const;
+
+        // 加载期校验（常量下标/跳转目标/局部下标/调用目标声明/参数计数）。
+        bool Verify(std::string &error) const;
 
         bool Serialize(std::vector<uint8_t> &out_data) const;
         bool Deserialize(const std::vector<uint8_t> &data);
