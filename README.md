@@ -4,11 +4,14 @@ CMScript is a multi-backend scripting system supporting multiple virtual machine
 
 ## Features
 
-### DevilVM
+### DevilVM (DevilScript)
 Custom scripting virtual machine with:
-- Dynamic scripting language
-- Native function mapping
-- Context-based execution
+- C-like language with mandatory `package` headers, `import`, and `public` visibility
+- Two-phase compilation (`Compiler.AddSource` → `BuildProgram`), pure-bytecode execution
+- Compiler/VM build separation (`devil_compiler` / `devil_vm`) and the `devilc` CLI (`.ds` → `.dbc`)
+- Typed native function binding, host global mapping, and VM state save/restore
+
+See [DevilScript Language & Runtime Reference](docs/DevilScript.md).
 
 ### WASM VM (New!)
 WebAssembly virtual machine support with unified interface:
@@ -73,15 +76,27 @@ cmake -DCMSCRIPT_ENABLE_WAMR=ON -DCMSCRIPT_ENABLE_WASMEDGE=OFF ..
 ### DevilVM Example
 
 ```cpp
-#include <hgl/devil/DevilVM.h>
+#include <hgl/devil/DevilRuntime.h>
 
-hgl::devil::Module module;
-module.MapFunc("print", &PrintFunction);
-module.AddScript("func main(){ print(\"Hello!\"); }");
+// Compile: package game; public int add(int a,int b){ return a+b; }
+hgl::devil::Compiler compiler;
+compiler.AddSource(src, len, "game.ds");
+hgl::devil::Program program;
+compiler.BuildProgram(program);
 
-hgl::devil::Context context(&module);
-context.Start("main");
+// Run (pure bytecode)
+hgl::devil::VM vm;
+vm.Load(program);
+hgl::devil::Context *ctx = vm.CreateContext();
+auto r = ctx->Call("game::add", {
+    hgl::devil::AstValue::MakeInt(1),
+    hgl::devil::AstValue::MakeInt(2),
+});
+delete ctx;
 ```
+
+Compile offline with `devilc -o game.dbc game.ds`, then load the `.dbc` in a VM-only
+program (link `devil_vm` only). See `examples/DevilVMOnlyLoad.cpp`.
 
 ### WASM VM Example
 
@@ -104,6 +119,7 @@ See `examples/` directory for more examples.
 
 ## Documentation
 
+- [DevilScript Language & Runtime Reference](docs/DevilScript.md) - language, bytecode/state formats, C++ API, devilc, build targets
 - [WASM VM Documentation](src/WasmVM/README.md)
 - [WASI-SDK Usage Guide](docs/WASI_SDK_GUIDE.md) - Complete guide for compiling C/C++ to .wasm and .aot
 - [WASI-SDK Quick Reference](docs/WASI_SDK_QUICK_REFERENCE.md) - Quick commands and examples
