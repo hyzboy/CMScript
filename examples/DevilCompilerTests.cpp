@@ -51,6 +51,22 @@ namespace
         if(ok && !expect_ok && diag_substr) ok=HasDiag(c,diag_substr);
         Report(ok,"build",name,built?"built=true":"built=false");
     }
+
+    bool HasStringConst(const BytecodeFunction *f,const char *s)
+    {
+        if(!f) return false;
+        for(const auto &c:f->constants)
+            if(c.type==TokenType::String && c.s==s) return true;
+        return false;
+    }
+
+    bool HasIntConst(const BytecodeFunction *f,int32_t v)
+    {
+        if(!f) return false;
+        for(const auto &c:f->constants)
+            if(c.type==TokenType::Int && c.data.i==v) return true;
+        return false;
+    }
 }//namespace
 
 int main()
@@ -146,6 +162,73 @@ int main()
         const bool added=c.AddSource("package app; import app; int main(){ return 0; }");
         Report(!added && !c.GetDiagnostics().empty(),"negative","self import rejected");
     }
+
+    // ── 阶段3：跨包前向引用（a 先加入，引用后加入的 b::f；解析顺序无关）──
+    ExpectBuild("cross-package forward reference",
+        {"package a; import b; public int main(){ return b::f(); }",
+         "package b; public int f(){ return 5; }"},true);
+    {
+        Compiler c; Program p;
+        c.AddSource("package a; import b; public int main(){ return b::f(); }");
+        c.AddSource("package b; public int f(){ return 5; }");
+        const bool built=c.BuildProgram(p);
+        Report(built && HasStringConst(p.bytecode.GetFunction("a::main"),"b::f"),
+               "bytecode","qualified call operand b::f");
+    }
+
+    // ── 阶段3：循环 import 允许（import 是门禁而非排序）──
+    ExpectBuild("circular import",
+        {"package a; import b; public int f(){ return b::g(); }",
+         "package b; import a; public int g(){ return a::f(); }"},true);
+
+    // ── 阶段3：跨包同名函数共存（限定名为键）──
+    ExpectBuild("cross-package same name",
+        {"package a; import b; public int main(){ return b::f(); } int f(){ return 1; }",
+         "package b; public int f(){ return 2; }"},true);
+    {
+        Compiler c; Program p;
+        c.AddSource("package a; import b; public int main(){ return b::f(); } int f(){ return 1; }");
+        c.AddSource("package b; public int f(){ return 2; }");
+        const bool built=c.BuildProgram(p);
+        Report(built && p.bytecode.GetFunction("a::f") && p.bytecode.GetFunction("b::f"),
+               "bytecode","same-name funcs keyed by package");
+    }
+
+    // ── 阶段3：跨包枚举 public+import，成员值链接期解析 ──
+    {
+        Compiler c; Program p;
+        c.AddSource("package a; import b; public int main(){ return b::E.X; }");
+        c.AddSource("package b; public enum E:int{ X=7 };");
+        const bool built=c.BuildProgram(p);
+        Report(built,"build","cross-package enum");
+        Report(built && HasIntConst(p.bytecode.GetFunction("a::main"),7),
+               "bytecode","cross-package enum member resolved to 7");
+    }
+
+    // ── 阶段3 反例：跨包非 public ──
+    ExpectBuild("cross-package non-public call",
+        {"package a; import b; public int main(){ return b::f(); }",
+         "package b; int f(){ return 5; }"},false,"not public");
+
+    // ── 阶段3 反例：public 但未 import ──
+    ExpectBuild("cross-package missing import",
+        {"package a; public int main(){ return b::f(); }",
+         "package b; public int f(){ return 5; }"},false,"not imported");
+
+    // ── 阶段3 反例：未知包 ──
+    ExpectBuild("cross-package unknown package",
+        {"package a; import b; public int main(){ return c::f(); }",
+         "package b; public int f(){ return 5; }"},false,"unknown package");
+
+    // ── 阶段3 反例：跨包枚举非 public ──
+    ExpectBuild("cross-package non-public enum",
+        {"package a; import b; public int main(){ return b::E.X; }",
+         "package b; enum E:int{ X=7 };"},false,"not public");
+
+    // ── 阶段3 反例：跨包枚举未知成员 ──
+    ExpectBuild("cross-package unknown enum member",
+        {"package a; import b; public int main(){ return b::E.Y; }",
+         "package b; public enum E:int{ X=7 };"},false,"unknown enum member");
 
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;
     return g_fail==0?0:1;

@@ -10,43 +10,58 @@ namespace hgl::devil
 {
     namespace
     {
-        // ── AST 引用收集：遍历函数体，取出所有 CallExpr（阶段 2 单包解析）──
-        void CollectCalls(const Expr *e,std::vector<const CallExpr *> &out)
+        // ── AST 引用收集：遍历函数体，取出调用与枚举成员引用（阶段 3 跨包解析）──
+        // 编译器持有模块的可变所有权，链接期需回写限定名/枚举成员值，故用 const_cast 取可变节点。
+        struct Refs
+        {
+            std::vector<CallExpr *> calls;
+            std::vector<EnumValueExpr *> enums;
+        };
+
+        void CollectRefs(Expr *e,Refs &out)
         {
             if(!e) return;
-            if(auto c=dynamic_cast<const CallExpr *>(e))
+            if(auto c=dynamic_cast<CallExpr *>(e))
             {
-                out.push_back(c);
-                for(const auto &a:c->GetArgs()) CollectCalls(a.get(),out);
+                out.calls.push_back(c);
+                for(const auto &a:c->GetArgs()) CollectRefs(const_cast<Expr *>(a.get()),out);
                 return;
             }
-            if(auto u=dynamic_cast<const UnaryExpr *>(e)){ CollectCalls(u->GetExpr(),out); return; }
-            if(auto b=dynamic_cast<const BinaryExpr *>(e)){ CollectCalls(b->GetLeft(),out); CollectCalls(b->GetRight(),out); return; }
-            if(auto a=dynamic_cast<const AssignExpr *>(e)){ CollectCalls(a->GetValue(),out); return; }
-            if(auto c=dynamic_cast<const CastExpr *>(e)){ CollectCalls(c->GetValue(),out); return; }
-            // Literal / EnumValue / Identifier：无调用子节点
+            if(auto ev=dynamic_cast<EnumValueExpr *>(e)){ out.enums.push_back(ev); return; }
+            if(auto u=dynamic_cast<UnaryExpr *>(e)){ CollectRefs(const_cast<Expr *>(u->GetExpr()),out); return; }
+            if(auto b=dynamic_cast<BinaryExpr *>(e)){ CollectRefs(const_cast<Expr *>(b->GetLeft()),out); CollectRefs(const_cast<Expr *>(b->GetRight()),out); return; }
+            if(auto a=dynamic_cast<AssignExpr *>(e)){ CollectRefs(const_cast<Expr *>(a->GetValue()),out); return; }
+            if(auto c=dynamic_cast<CastExpr *>(e)){ CollectRefs(const_cast<Expr *>(c->GetValue()),out); return; }
+            // Literal / Identifier：无跨包引用子节点（全局标识符阶段9处理）
         }
 
-        void CollectCalls(const Stmt *s,std::vector<const CallExpr *> &out)
+        void CollectRefs(Stmt *s,Refs &out)
         {
             if(!s) return;
-            if(auto b=dynamic_cast<const BlockStmt *>(s)){ for(const auto &st:b->GetStatements()) CollectCalls(st.get(),out); return; }
-            if(auto v=dynamic_cast<const VarDeclStmt *>(s)){ if(v->HasInit()) CollectCalls(v->GetInit(),out); return; }
-            if(auto a=dynamic_cast<const AssignStmt *>(s)){ CollectCalls(a->GetValue(),out); return; }
-            if(auto e=dynamic_cast<const ExprStmt *>(s)){ CollectCalls(e->GetExpr(),out); return; }
-            if(auto r=dynamic_cast<const ReturnStmt *>(s)){ if(r->HasExpr()) CollectCalls(r->GetExpr(),out); return; }
-            if(auto i=dynamic_cast<const IfStmt *>(s)){ CollectCalls(i->GetCond(),out); CollectCalls(i->GetThen(),out); CollectCalls(i->GetElse(),out); return; }
-            if(auto w=dynamic_cast<const WhileStmt *>(s)){ CollectCalls(w->GetCond(),out); CollectCalls(w->GetBody(),out); return; }
-            if(auto d=dynamic_cast<const DoWhileStmt *>(s)){ CollectCalls(d->GetBody(),out); CollectCalls(d->GetCond(),out); return; }
-            if(auto f=dynamic_cast<const ForStmt *>(s)){ CollectCalls(f->GetInit(),out); CollectCalls(f->GetCond(),out); CollectCalls(f->GetPost(),out); CollectCalls(f->GetBody(),out); return; }
-            if(auto sw=dynamic_cast<const SwitchStmt *>(s))
+            if(auto b=dynamic_cast<BlockStmt *>(s)){ for(const auto &st:b->GetStatements()) CollectRefs(st.get(),out); return; }
+            if(auto v=dynamic_cast<VarDeclStmt *>(s)){ if(v->HasInit()) CollectRefs(const_cast<Expr *>(v->GetInit()),out); return; }
+            if(auto a=dynamic_cast<AssignStmt *>(s)){ CollectRefs(const_cast<Expr *>(a->GetValue()),out); return; }
+            if(auto e=dynamic_cast<ExprStmt *>(s)){ CollectRefs(const_cast<Expr *>(e->GetExpr()),out); return; }
+            if(auto r=dynamic_cast<ReturnStmt *>(s)){ if(r->HasExpr()) CollectRefs(const_cast<Expr *>(r->GetExpr()),out); return; }
+            if(auto i=dynamic_cast<IfStmt *>(s)){ CollectRefs(const_cast<Expr *>(i->GetCond()),out); CollectRefs(const_cast<BlockStmt *>(i->GetThen()),out); CollectRefs(const_cast<BlockStmt *>(i->GetElse()),out); return; }
+            if(auto w=dynamic_cast<WhileStmt *>(s)){ CollectRefs(const_cast<Expr *>(w->GetCond()),out); CollectRefs(const_cast<BlockStmt *>(w->GetBody()),out); return; }
+            if(auto d=dynamic_cast<DoWhileStmt *>(s)){ CollectRefs(const_cast<BlockStmt *>(d->GetBody()),out); CollectRefs(const_cast<Expr *>(d->GetCond()),out); return; }
+            if(auto f=dynamic_cast<ForStmt *>(s)){ CollectRefs(const_cast<Stmt *>(f->GetInit()),out); CollectRefs(const_cast<Expr *>(f->GetCond()),out); CollectRefs(const_cast<Expr *>(f->GetPost()),out); CollectRefs(const_cast<BlockStmt *>(f->GetBody()),out); return; }
+            if(auto sw=dynamic_cast<SwitchStmt *>(s))
             {
-                CollectCalls(sw->GetExpr(),out);
-                for(const auto &c:sw->GetCases()){ CollectCalls(c.expr.get(),out); CollectCalls(c.block.get(),out); }
-                CollectCalls(sw->GetDefault(),out);
+                CollectRefs(const_cast<Expr *>(sw->GetExpr()),out);
+                for(const auto &c:sw->GetCases()){ CollectRefs(const_cast<Expr *>(c.expr.get()),out); CollectRefs(c.block.get(),out); }
+                CollectRefs(const_cast<BlockStmt *>(sw->GetDefault()),out);
                 return;
             }
-            // Goto / Label / Break / Continue / EnumDecl：无调用子节点
+            // Goto / Label / Break / Continue / EnumDecl：无引用子节点
+        }
+
+        bool HasImport(const Package *p,const std::string &pkg)
+        {
+            for(const auto &i:p->imports)
+                if(i==pkg) return true;
+            return false;
         }
 
         const char *KindName(Symbol::Kind k)
@@ -235,12 +250,30 @@ namespace hgl::devil
                 s.is_public=e.is_public;
                 s.result_type=e.underlying;
                 s.loc=e.loc;
+                for(const auto &mv:e.values) s.enum_members.emplace(mv.first,mv.second);
                 add_symbol(P.enums,std::move(s));
             }
         }
 
-        // ── 2. 引用解析：函数体内每个调用目标须在本包可调用命名空间内 ──
-        // （跨包 public+import 门禁与限定名补全在阶段 3 接入；此阶段为单包语义。）
+        // ── 2. 引用解析 + 跨包门禁：裸名补全为本包；跨包要求 import + public + 存在 ──
+        // 解析顺序无关（先合并全部符号），故支持多包前向引用与循环 import。
+        auto resolve_pkg=[&](const Package *P,const std::string &pkg,const std::string &sym,
+                             const SourceLocation &loc)->const Package *
+        {
+            const Package *target=out.FindPackage(pkg);
+            if(!target)
+            {
+                add_diag("unknown package '"+pkg+"'",P->name,sym,loc);
+                return nullptr;
+            }
+            if(pkg!=P->name && !HasImport(P,pkg))
+            {
+                add_diag("package '"+pkg+"' is not imported by '"+P->name+"'",P->name,sym,loc);
+                return nullptr;
+            }
+            return target;
+        };
+
         for(size_t si=0;si<sources_.size();++si)
         {
             Module *m=sources_[si].get();
@@ -251,13 +284,54 @@ namespace hgl::devil
             for(const auto &kv:m->GetScriptFuncs())
             {
                 Func *f=kv.second;
-                std::vector<const CallExpr *> calls;
-                CollectCalls(f->body.get(),calls);
-                for(const CallExpr *c:calls)
+                Refs refs;
+                CollectRefs(f->body.get(),refs);
+
+                for(CallExpr *c:refs.calls)
                 {
-                    const std::string &target=c->GetName();
-                    if(!P->FindCallable(target))
-                        add_diag("unresolved reference '"+pkg+"::"+target+"'",pkg,pkg+"::"+target,f->loc);
+                    std::string tpkg=c->GetPackage().empty()?pkg:c->GetPackage();
+                    const std::string qn=tpkg+"::"+c->GetName();
+                    const Package *target=resolve_pkg(P,tpkg,qn,f->loc);
+                    if(!target) continue;
+                    const Symbol *s=target->FindCallable(c->GetName());
+                    if(!s)
+                    {
+                        add_diag("unresolved reference '"+qn+"'",pkg,qn,f->loc);
+                        continue;
+                    }
+                    if(tpkg!=pkg && !s->is_public)
+                    {
+                        add_diag("'"+qn+"' is not public",pkg,qn,f->loc);
+                        continue;
+                    }
+                    c->SetPackage(tpkg);   // 限定名补全，供发射
+                }
+
+                for(EnumValueExpr *e:refs.enums)
+                {
+                    std::string tpkg=e->GetPackage().empty()?pkg:e->GetPackage();
+                    const std::string qn=tpkg+"::"+e->GetEnumName();
+                    const Package *target=resolve_pkg(P,tpkg,qn,f->loc);
+                    if(!target) continue;
+                    const Symbol *s=target->FindEnum(e->GetEnumName());
+                    if(!s)
+                    {
+                        add_diag("unresolved enum '"+qn+"'",pkg,qn,f->loc);
+                        continue;
+                    }
+                    if(tpkg!=pkg && !s->is_public)
+                    {
+                        add_diag("'"+qn+"' is not public",pkg,qn,f->loc);
+                        continue;
+                    }
+                    auto mv=s->enum_members.find(e->GetValueName());
+                    if(mv==s->enum_members.end())
+                    {
+                        add_diag("unknown enum member '"+qn+"."+e->GetValueName()+"'",pkg,qn,f->loc);
+                        continue;
+                    }
+                    e->SetPackage(tpkg);
+                    e->SetValue(mv->second);   // 链接期定值（含本包，幂等）
                 }
             }
         }
@@ -265,15 +339,15 @@ namespace hgl::devil
         if(!ok)
             return false;   // 语义错误：不发射字节码
 
-        // ── 3. 发射字节码（沿用既有 v2 函数体编码）──
+        // ── 3. 发射字节码（函数体沿用 v2 编码；函数表键与调用操作数均用限定名 pkg::name）──
         for(size_t si=0;si<sources_.size();++si)
         {
             Module *m=sources_[si].get();
             const std::string pkg=m->GetPackageName();
             BytecodeBuilder builder(m,&out.bytecode);
+            builder.SetQualifyCalls(true);
             for(const auto &kv:m->GetScriptFuncs())
             {
-                // 函数表以限定名 pkg::name 为键，避免跨包同名碰撞（调用操作数的限定化在阶段 5）。
                 BytecodeFunction bf;
                 if(!builder.BuildFunction(kv.second,bf))
                 {

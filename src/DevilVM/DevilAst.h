@@ -80,6 +80,7 @@ namespace hgl::devil
     {
         std::string enum_name;
         std::string value_name;
+        std::string package;   // 限定包前缀（空=本包）；跨包成员值在链接期解析
         AstValue value;
 
     public:
@@ -87,17 +88,23 @@ namespace hgl::devil
             : enum_name(std::move(e)), value_name(std::move(v)), value(std::move(av)){}
         const std::string &GetEnumName() const{return enum_name;}
         const std::string &GetValueName() const{return value_name;}
+        const std::string &GetPackage() const{return package;}
+        void SetPackage(std::string p){package=std::move(p);}
         const AstValue &GetValue() const{return value;}
+        void SetValue(AstValue v){value=std::move(v);}
         AstValue Eval(ExecContext &) const override{return value;}
     };
 
     class IdentifierExpr final:public Expr
     {
         std::string name;
+        std::string package;   // 限定包前缀（空=本包）；跨包全局在阶段9解析
 
     public:
         explicit IdentifierExpr(std::string n):name(std::move(n)){}
         const std::string &GetName() const{return name;}
+        const std::string &GetPackage() const{return package;}
+        void SetPackage(std::string p){package=std::move(p);}
         AstValue Eval(ExecContext &) const override;
     };
 
@@ -159,12 +166,15 @@ namespace hgl::devil
     class CallExpr final:public Expr
     {
         std::string name;
+        std::string package;   // 限定包前缀（空=本包）；跨包 public+import 门禁在链接期校验
         std::vector<std::unique_ptr<Expr>> args;
 
     public:
         CallExpr(std::string n,std::vector<std::unique_ptr<Expr>> a)
             : name(std::move(n)), args(std::move(a)){}
         const std::string &GetName() const{return name;}
+        const std::string &GetPackage() const{return package;}
+        void SetPackage(std::string p){package=std::move(p);}
         const std::vector<std::unique_ptr<Expr>> &GetArgs() const{return args;}
         AstValue Eval(ExecContext &) const override;
     };

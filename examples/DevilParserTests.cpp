@@ -182,8 +182,11 @@ int main(int,char **)
     ExpectRejectRaw("self_import",          R"(package test; import test; int main(){ return 0; })");
     ExpectRejectRaw("import_wildcard",      R"(package test; import other.*; int main(){ return 0; })");
     ExpectRejectRaw("private_top_rejected", R"(package test; private int main(){ return 0; })");
-    ExpectRejectRaw("old_enum_scope",       R"(package test; enum E:int{A}; int main(){ return E::A; })");
-    ExpectRejectRaw("unknown_package_qual", R"(package test; int main(){ return other::f(); } int f(){ return 0; })");
+    // 阶段3：`E::A` 不再是枚举作用域，而是包限定标识符（pkg::global，阶段9）；解析期接受，链接期解析。
+    // 枚举成员访问统一用 `E.A`（见 enum_paren/qualified_enum）。
+    ExpectAcceptRaw("qualified_ident_parse", R"(package test; enum E:int{A}; int main(){ return E::A; })",false);
+    // 阶段3：跨包限定名解析期接受（存在性/import/public 门禁移到 BuildProgram 链接期，见 CompilerTests）。
+    ExpectAcceptRaw("qualified_other_package_parse", R"(package test; int main(){ return other::f(); } int f(){ return 0; })",false);
     ExpectRejectRaw("native_dup",           R"(package test; native int f(); native int f(); int main(){ return 0; })");
     ExpectRejectRaw("enum_three_seg",       R"(package test; enum E:int{A}; int main(){ return E.A.B; })");
     ExpectRejectRaw("bare_enum_value",      R"(package test; enum E:int{A}; int main(){ return E; })");

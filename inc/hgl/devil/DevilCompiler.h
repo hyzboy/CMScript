@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <ankerl/unordered_dense.h>
 #include <hgl/devil/DevilToken.h>
+#include <hgl/devil/DevilValue.h>
 #include <hgl/devil/DevilSourceLocation.h>
 #include <hgl/devil/DevilBytecode.h>
 
@@ -44,6 +45,7 @@ namespace hgl::devil
         TokenType result_type=TokenType::Void;
         std::vector<TokenType> param_types;
         SourceLocation loc;
+        ankerl::unordered_dense::map<std::string,AstValue> enum_members; // 仅 Enum：成员名→值（跨包解析）
     };
 
     // 包 = 命名空间。可调用(func/native)、枚举、全局各自独立命名空间。

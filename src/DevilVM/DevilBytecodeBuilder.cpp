@@ -508,10 +508,23 @@ namespace hgl::devil
                     return false;
             }
 
-            const int32_t name_index=AddConst(func,AstValue::MakeString(call->GetName()));
+            std::string call_name=call->GetName();
+            if(qualify_calls)
+            {
+                std::string pkg=call->GetPackage();
+                if(pkg.empty() && host_module)
+                    pkg=host_module->GetPackageName();
+                call_name=pkg+"::"+call->GetName();
+            }
+
+            const int32_t name_index=AddConst(func,AstValue::MakeString(call_name));
             const int32_t argc=static_cast<int32_t>(args.size());
 
-            if(host_module && host_module->GetFuncMap(call->GetName()))
+            bool is_native=host_module && host_module->GetFuncMap(call->GetName());
+            if(qualify_calls && host_module && !is_native)
+                is_native=host_module->FindNativeDecl(call->GetName())!=nullptr;
+
+            if(is_native)
                 Emit(func,OpCode::CallNative,name_index,argc);
             else
                 Emit(func,OpCode::CallFunc,name_index,argc);

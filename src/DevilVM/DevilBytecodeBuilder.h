@@ -38,6 +38,7 @@ namespace hgl::devil
 
         std::vector<LoopContext> loop_stack;
         bool switch_auto_break=false;
+        bool qualify_calls=false;   // 编译器产物：调用操作数用限定名 pkg::name（默认旧引擎裸名）
 
         int32_t AddLocal(const std::string &name);
         int32_t GetLocal(const std::string &name) const;
@@ -57,6 +58,7 @@ namespace hgl::devil
         void SetHostModule(Module *module){host_module=module;}
         void SetOutput(BytecodeModule *out){bytecode_module=out;}
         void SetSwitchAutoBreak(bool value){switch_auto_break=value;}
+        void SetQualifyCalls(bool value){qualify_calls=value;}
         const std::string &GetError() const{return error;}
 
         bool BuildFunction(const Func *func,BytecodeFunction &out_func);

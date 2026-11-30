@@ -227,11 +227,10 @@ namespace hgl::devil
 
     bool DevilParseDriver::CheckPackagePrefix(const location_type &loc,const std::string &pkg)
     {
-        // 阶段 1：单包模型，限定名前缀只能是当前包；跨包解析在后续阶段实现。
-        if(pkg==package_name)
-            return true;
-        Error(loc,"unknown package: "+pkg);
-        return false;
+        // 阶段 3：解析期接受任意合法包前缀；存在性/public/import 门禁延迟到 BuildProgram 链接期，
+        // 以支持多包前向引用与循环 import，并把跨包诊断聚合到编译器。
+        (void)loc;
+        return !pkg.empty();
     }
 
     bool DevilParseDriver::DeclareNative(const location_type &loc,const TypeSpec &ret,const std::string &name,ParamList params)
@@ -700,21 +699,30 @@ namespace hgl::devil
     {
         if(!CheckPackagePrefix(loc,pkg))
             return nullptr;
-        return MakeCallExpr(loc,name,std::move(args));
+        auto e=MakeCallExpr(loc,name,std::move(args));
+        if(e) static_cast<CallExpr *>(e.get())->SetPackage(pkg);
+        return e;
     }
 
     std::unique_ptr<Expr> DevilParseDriver::MakeQualifiedEnumRefExpr(const location_type &loc,const std::string &pkg,const std::string &enum_name,const std::string &value_name)
     {
         if(!CheckPackagePrefix(loc,pkg))
             return nullptr;
-        return MakeEnumRefExpr(loc,enum_name,value_name);
+        if(pkg==package_name)
+            return MakeEnumRefExpr(loc,enum_name,value_name);   // 本包：解析期定值
+        // 跨包枚举成员：解析期占位，链接期从目标包枚举符号解析成员值。
+        auto e=std::make_unique<EnumValueExpr>(enum_name,value_name,AstValue::MakeVoid());
+        e->SetPackage(pkg);
+        return e;
     }
 
     std::unique_ptr<Expr> DevilParseDriver::MakeQualifiedIdentExpr(const location_type &loc,const std::string &pkg,const std::string &name)
     {
         if(!CheckPackagePrefix(loc,pkg))
             return nullptr;
-        return MakeIdentifierExpr(name);
+        auto e=MakeIdentifierExpr(name);
+        static_cast<IdentifierExpr *>(e.get())->SetPackage(pkg);
+        return e;
     }
 
     std::unique_ptr<Expr> DevilParseDriver::MakeIdentifierExpr(std::string name)
