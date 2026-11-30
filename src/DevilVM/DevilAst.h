@@ -14,13 +14,11 @@
 namespace hgl::devil
 {
     class Module;
-    class Context;
     class Func;
 
     struct ExecContext
     {
         Module *module=nullptr;
-        Context *context=nullptr;
         Func *func=nullptr;
         std::unordered_map<std::string,AstValue> locals;
         SourceLocation current_loc;

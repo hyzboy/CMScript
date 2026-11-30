@@ -1,4 +1,5 @@
 ﻿#include <iostream>
+#include <memory>
 #include <string>
 #include <hgl/devil/DevilVM.h>
 
@@ -18,25 +19,41 @@ namespace
 
 int main()
 {
-    hgl::devil::Module module;
+    const char *script =
+        "package demo;"
+        "native void print(string s);"
+        "void main(){ print(\"hello,world!\"); }";
 
-    if(!module.MapFunc("print", &PrintU16))
+    hgl::devil::Compiler compiler;
+    if(!compiler.AddSource(script))
     {
-        std::cerr << "MapFunc failed." << std::endl;
+        std::cerr << "AddSource failed." << std::endl;
         return 1;
     }
 
-    const char *script = "package demo; void main(){ print(\"hello,world!\"); }";
-
-    if(!module.AddScript(script))
+    hgl::devil::Program program;
+    if(!compiler.BuildProgram(program))
     {
-        std::cerr << "AddScript failed." << std::endl;
+        std::cerr << "BuildProgram failed." << std::endl;
         return 1;
     }
 
-    hgl::devil::Context context(&module);
+    hgl::devil::VM vm;
+    if(!vm.Load(program))
+    {
+        std::cerr << "VM.Load failed." << std::endl;
+        return 1;
+    }
 
-    if(!context.Start("main"))
+    if(!vm.BindNative("demo::print", &PrintU16))
+    {
+        std::cerr << "BindNative failed." << std::endl;
+        return 1;
+    }
+
+    const std::unique_ptr<hgl::devil::Context> context(vm.CreateContext());
+
+    if(!context->Start("demo::main"))
     {
         std::cerr << "Script execution failed." << std::endl;
         return 1;

@@ -1,6 +1,5 @@
 ﻿#pragma once
 
-#include <stdarg.h>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -10,9 +9,6 @@
 
 namespace hgl::devil
 {
-    class Module;
-    class Func;
-
     /**
     * 虚拟机状态
     */
@@ -24,17 +20,16 @@ namespace hgl::devil
     };//enum VMState
 
     /**
-     * 虚拟机执行控制上下文
+     * 虚拟机执行控制上下文（纯字节码）。
+     * 函数名一律使用限定名 pkg::name；由 VM::CreateContext() 创建并绑定其 BytecodeModule。
      */
     class Context
     {
         OBJECT_LOGGER
 
-        Module *module=nullptr;
-        std::string current_func;
-        int current_index=-1;
+        BytecodeModule *module=nullptr;
         BytecodeVM bytecode_vm;
-        bool use_bytecode=true;
+        std::string current_func;
 
     protected:
 
@@ -42,41 +37,30 @@ namespace hgl::devil
 
     public:
 
-        explicit Context(Module *dm=nullptr)
-            : module(dm)
+        explicit Context(BytecodeModule *bm=nullptr)
+            : module(bm),bytecode_vm(bm)
         {
         }
 
         virtual ~Context()=default;
 
-        void SetModule(Module *dm)
+        void SetBytecodeModule(BytecodeModule *bm)
         {
-            module=dm;
+            module=bm;
+            bytecode_vm.SetModule(bm);
         }
 
-        void SetUseBytecode(bool value){use_bytecode=value;}
-        bool IsBytecodeEnabled() const{return use_bytecode;}
+        BytecodeModule *GetBytecodeModule() const{return module;}
 
-        AstValue ExecuteFunction(Func *func,const char *start_label);
-        AstValue ExecuteFunction(Func *func,const char *start_label,const std::vector<AstValue> &args);
-        AstValue Call(const char *func_name);
-        AstValue Call(const char *func_name,const std::vector<AstValue> &args);
+        AstValue Call(const char *qualified_name,const std::vector<AstValue> &args={});
 
-        virtual bool Start(Func *,...);
-        virtual bool Start(const char *);
-        virtual bool Start(const char *,const char *);                        ///<开始运行虚拟机
-        virtual bool StartFlag(Func *,const char *);
-        virtual bool StartFlag(const char *,const char *);
-        virtual bool Run(const char *func_name=nullptr);                      ///<运行虚拟机，如Start或End状态则从开始运行，Pause状态会继续运行
+        virtual bool Start(const char *qualified_entry);                     ///<开始运行虚拟机（同步执行至返回）
         virtual void Pause();                                                ///<暂停虚拟机，仅能从Run状态变为Pause，其它情况会失败
-        virtual void Stop();                                                 ///<终止虚拟机，从任何状况变为Start状态
+        virtual void Stop();                                                 ///<终止虚拟机，从任何状况变为Stop状态
 
-        virtual bool Goto(const char *);                                     ///<跳转到指定位置
-        virtual bool Goto(const char *,const char *);                        ///<跳转到指定位置
+        VMState GetState() const{return State;}                              ///<取得当前虚拟机状态
 
-        virtual bool GetCurrentState(std::string &,int &);                   ///<取得当前状态
-
-        virtual bool SaveState(std::vector<uint8_t> &);                      ///<保存状态(字节)
-        virtual bool LoadState(const std::vector<uint8_t> &);                ///<加载状态(字节)
+        virtual bool SaveState(std::vector<uint8_t> &);                      ///<保存状态(字节)（阶段10 实现）
+        virtual bool LoadState(const std::vector<uint8_t> &);                ///<加载状态(字节)（阶段10 实现）
     };//class Context
 }//namespace hgl::devil

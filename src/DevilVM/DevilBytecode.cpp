@@ -37,6 +37,18 @@ namespace hgl::devil
 
         AstValue BinaryNumeric(const AstValue &lhs,const AstValue &rhs,OpCode op)
         {
+            //与 AST 语义对齐：% 与位运算一律按 int 计算（无论操作数类型）
+            switch(op)
+            {
+                case OpCode::Mod:    {const int b=rhs.ToInt(); return AstValue::MakeInt(b?lhs.ToInt()%b:0);}
+                case OpCode::BitAnd: return AstValue::MakeInt(lhs.ToInt() & rhs.ToInt());
+                case OpCode::BitOr:  return AstValue::MakeInt(lhs.ToInt() | rhs.ToInt());
+                case OpCode::BitXor: return AstValue::MakeInt(lhs.ToInt() ^ rhs.ToInt());
+                case OpCode::Shl:    return AstValue::MakeInt(lhs.ToInt() << rhs.ToInt());
+                case OpCode::Shr:    return AstValue::MakeInt(lhs.ToInt() >> rhs.ToInt());
+                default: break;
+            }
+
             const bool use_double=(lhs.type==TokenType::Double || rhs.type==TokenType::Double);
             const bool use_float=(lhs.type==TokenType::Float || rhs.type==TokenType::Float);
             if(use_double)
@@ -49,7 +61,6 @@ namespace hgl::devil
                     case OpCode::Sub: return AstValue::MakeDouble(a-b);
                     case OpCode::Mul: return AstValue::MakeDouble(a*b);
                     case OpCode::Div: return AstValue::MakeDouble(b!=0.0?a/b:0.0);
-                    case OpCode::Mod: return AstValue::MakeDouble(std::fmod(a,b));
                     default: return AstValue::MakeDouble(0.0);
                 }
             }
@@ -63,7 +74,6 @@ namespace hgl::devil
                     case OpCode::Sub: return AstValue::MakeFloat(a-b);
                     case OpCode::Mul: return AstValue::MakeFloat(a*b);
                     case OpCode::Div: return AstValue::MakeFloat(b!=0.0f?a/b:0.0f);
-                    case OpCode::Mod: return AstValue::MakeFloat(std::fmod(a,b));
                     default: return AstValue::MakeFloat(0.0f);
                 }
             }
@@ -75,8 +85,8 @@ namespace hgl::devil
                 case OpCode::Add: return AstValue::MakeInt(ia+ib);
                 case OpCode::Sub: return AstValue::MakeInt(ia-ib);
                 case OpCode::Mul: return AstValue::MakeInt(ia*ib);
-                case OpCode::Div: return AstValue::MakeInt(ib?ia/ib:0);
-                case OpCode::Mod: return AstValue::MakeInt(ib?ia%ib:0);
+                //与 AST 语义对齐：int/int 的 '/' 产生 float（非整除截断）
+                case OpCode::Div: return AstValue::MakeFloat(ib?static_cast<float>(ia)/static_cast<float>(ib):0.0f);
                 default: return AstValue::MakeInt(0);
             }
         }

@@ -1,6 +1,6 @@
-﻿#include <hgl/devil/DevilModule.h>
-#include <hgl/devil/DevilContext.h>
+#include <hgl/devil/DevilVM.h>
 #include <iostream>
+#include <memory>
 
 using namespace hgl::devil;
 
@@ -16,6 +16,7 @@ int main(int,char **)
 {
     const char *script=R"(
 package demo;
+native void print_int(int v);
 int main()
 {
     enum Color : int { Red, Green=3, Blue };
@@ -61,18 +62,35 @@ int helper(int x)
 }
 )";
 
-    Module module;
-    module.MapFunc("print_int",&PrintInt);
-    module.SetUseBytecode(false);
-    if(!module.AddScript(script,-1))
+    Compiler compiler;
+    if(!compiler.AddSource(script,-1))
     {
-        std::cout<<"syntax test: AddScript failed"<<std::endl;
+        std::cout<<"syntax test: AddSource failed"<<std::endl;
         return -1;
     }
 
-    Context ctx(&module);
-    ctx.SetUseBytecode(false);
-    const AstValue result=ctx.Call("main");
+    Program program;
+    if(!compiler.BuildProgram(program))
+    {
+        std::cout<<"syntax test: BuildProgram failed"<<std::endl;
+        return -1;
+    }
+
+    VM vm;
+    if(!vm.Load(program))
+    {
+        std::cout<<"syntax test: VM.Load failed"<<std::endl;
+        return -1;
+    }
+
+    if(!vm.BindNative("demo::print_int",&PrintInt))
+    {
+        std::cout<<"syntax test: BindNative failed"<<std::endl;
+        return -1;
+    }
+
+    const std::unique_ptr<Context> ctx(vm.CreateContext());
+    const AstValue result=ctx->Call("demo::main");
     std::cout<<"syntax test: main returned "<<result.ToString()<<std::endl;
     return 0;
 }

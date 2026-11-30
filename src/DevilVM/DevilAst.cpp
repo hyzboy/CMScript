@@ -3,7 +3,6 @@
 #include "DevilFunc.h"
 #include "DevilNumber.h"
 #include <hgl/devil/DevilModule.h>
-#include <hgl/devil/DevilContext.h>
 #include <hgl/devil/DevilValue.h>
 #include <cmath>
 
@@ -443,6 +442,110 @@ namespace hgl::devil
         return CastValue(rhs,target_type);
     }
 
+    namespace
+    {
+        AstValue CastToType(const AstValue &value,TokenType type)
+        {
+            switch(type)
+            {
+                case TokenType::Bool:   return AstValue::MakeBool(value.ToBool());
+                case TokenType::Int:
+                case TokenType::Int8:
+                case TokenType::Int16:  return AstValue::MakeInt(value.ToInt());
+                case TokenType::UInt:
+                case TokenType::UInt8:
+                case TokenType::UInt16: return AstValue::MakeUInt(value.ToUInt());
+                case TokenType::Float:  return AstValue::MakeFloat(value.ToFloat());
+                case TokenType::Double: return AstValue::MakeDouble(value.ToDouble());
+                case TokenType::String: return AstValue::MakeString(value.ToString());
+                default:                return AstValue::MakeVoid();
+            }
+        }
+
+        // 旧 AST 函数执行循环（原 Context::ExecuteFunction 的 AST 分支）。
+        // 公共 Context API 已纯字节码化，此引擎仅供 AST 内部递归调用，阶段7 整体删除。
+        AstValue ExecuteAstFunction(Module *module,Func *func,const std::vector<AstValue> &args)
+        {
+            if(!func || !module)
+            {
+                GLogError("%s","ExecuteAstFunction missing func/module");
+                return AstValue::MakeVoid();
+            }
+
+            const auto &params=func->GetParams();
+            if(args.size()!=params.size())
+            {
+                GLogError("%s",("param count mismatch: func="+func->func_name
+                    +" expected="+NumberToString(params.size())
+                    +" got="+NumberToString(args.size())).c_str());
+                return AstValue::MakeVoid();
+            }
+
+            const BlockStmt *body=func->GetBody();
+            if(!body)
+            {
+                GLogError("%s","ExecuteAstFunction missing AST body");
+                return AstValue::MakeVoid();
+            }
+
+            ExecContext ctx;
+            ctx.module=module;
+            ctx.func=func;
+            for(size_t i=0;i<params.size();++i)
+                ctx.locals.emplace(params[i].name,CastToType(args[i],params[i].type));
+
+            size_t index=0;
+            const auto &stmts=body->GetStatements();
+            while(index<stmts.size())
+            {
+                ExecResult res=stmts[index]->Exec(ctx);
+
+                if(res.flow==ExecFlow::Normal)
+                {
+                    index++;
+                    continue;
+                }
+
+                if(res.flow==ExecFlow::Return)
+                    return res.value;
+
+                if(res.flow==ExecFlow::Goto)
+                {
+                    const auto &labels=func->GetLabels();
+                    const auto it=labels.find(res.label);
+                    if(it==labels.end())
+                    {
+                        GLogError("%s",("label not found: "+res.label+" func="+func->func_name).c_str());
+                        return AstValue::MakeVoid();
+                    }
+                    index=it->second;
+                    continue;
+                }
+
+                if(res.flow==ExecFlow::Break || res.flow==ExecFlow::Continue)
+                {
+                    GLogError("%s",("exec failed: func="+func->func_name
+                        +" index="+NumberToString(index)
+                        +(ctx.current_loc.line>0?" line="+NumberToString(ctx.current_loc.line):std::string())
+                        +(ctx.current_loc.column>0?" column="+NumberToString(ctx.current_loc.column):std::string())
+                        +(!ctx.current_loc.line_text.empty()?"\n"+ctx.current_loc.line_text+"\n"+ctx.current_loc.caret_line:std::string())
+                        +" error=break/continue used outside loop").c_str());
+                    return AstValue::MakeVoid();
+                }
+
+                GLogError("%s",("exec failed: func="+func->func_name
+                    +" index="+NumberToString(index)
+                    +(ctx.current_loc.line>0?" line="+NumberToString(ctx.current_loc.line):std::string())
+                    +(ctx.current_loc.column>0?" column="+NumberToString(ctx.current_loc.column):std::string())
+                    +(!ctx.current_loc.line_text.empty()?"\n"+ctx.current_loc.line_text+"\n"+ctx.current_loc.caret_line:std::string())
+                    +" error="+res.error).c_str());
+                return AstValue::MakeVoid();
+            }
+
+            return AstValue::MakeVoid();
+        }
+    }//namespace
+
     AstValue CallExpr::Eval(ExecContext &ctx) const
     {
         std::vector<AstValue> values;
@@ -466,18 +569,13 @@ namespace hgl::devil
 
         if(Func *func=ctx.module->GetScriptFunc(name))
         {
-            if(!ctx.context)
-            {
-                ctx.error="missing context for script call";
-                return AstValue::MakeVoid();
-            }
             const auto &params=func->GetParams();
             if(values.size()!=params.size())
             {
                 ctx.error="script call param count mismatch";
                 return AstValue::MakeVoid();
             }
-            return ctx.context->ExecuteFunction(func,nullptr,values);
+            return ExecuteAstFunction(ctx.module,func,values);
         }
 
         ctx.error="unknown function: "+name;

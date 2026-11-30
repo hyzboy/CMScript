@@ -3,7 +3,7 @@
 // 反例：AddScript 必须拒绝（严格模式，无容忍）。失败时进程返回非零。
 
 #include <hgl/devil/DevilModule.h>
-#include <hgl/devil/DevilContext.h>
+#include <hgl/devil/DevilBytecode.h>
 #include <iostream>
 #include <string>
 
@@ -40,9 +40,11 @@ namespace
     // 默认自动补 `package test;` 头；需要自定义包/导入/native 语法时用 Raw 版本。
     void ExpectAcceptRaw(const char *name,const char *script,bool has_result=false,int expect_result=0,bool bytecode=false)
     {
+        (void)bytecode;     //阶段6：执行一律走纯字节码，此参数仅为兼容保留
+
         Module module;
         module.MapFunc("print_int",&PrintInt);
-        module.SetUseBytecode(bytecode);
+        module.SetUseBytecode(false);       //仅解析；执行前统一 BuildBytecode
 
         if(!module.AddScript(script,-1))
         {
@@ -52,9 +54,21 @@ namespace
 
         if(has_result)
         {
-            Context ctx(&module);
-            ctx.SetUseBytecode(bytecode);
-            const AstValue result=ctx.Call("main");
+            if(!module.BuildBytecode())
+            {
+                Report(false,"accept",name,"BuildBytecode failed");
+                return;
+            }
+
+            BytecodeVM vm(module.GetBytecodeModule());
+            const std::vector<AstValue> args;
+            if(!vm.Execute("main",args))
+            {
+                Report(false,"accept",name,("execute failed: "+vm.GetError()).c_str());
+                return;
+            }
+
+            const AstValue result=vm.GetLastResult();
             if(result.ToInt()!=expect_result)
             {
                 Report(false,"accept",name,("main returned "+result.ToString()+", expected "+std::to_string(expect_result)).c_str());

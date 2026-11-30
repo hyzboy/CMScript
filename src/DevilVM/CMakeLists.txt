@@ -5,6 +5,7 @@
 	${CMSCRIPT_ROOT_INCLUDE_PATH}/hgl/devil/DevilBytecode.h
 	${CMSCRIPT_ROOT_INCLUDE_PATH}/hgl/devil/DevilSourceLocation.h
 	${CMSCRIPT_ROOT_INCLUDE_PATH}/hgl/devil/DevilCompiler.h
+	${CMSCRIPT_ROOT_INCLUDE_PATH}/hgl/devil/DevilRuntime.h
 )
 
 set(DEVIL_VM_TOKEN_FILES
@@ -44,6 +45,10 @@ set(DEVIL_VM_VARIABLE_FILES
 
 set(DEVIL_VM_COMPILER_FILES
 	${CMAKE_CURRENT_SOURCE_DIR}/DevilCompiler.cpp
+)
+
+set(DEVIL_VM_RUNTIME_FILES
+	${CMAKE_CURRENT_SOURCE_DIR}/DevilRuntime.cpp
 )
 
 set(DEVIL_VM_CORE_FILES
@@ -153,6 +158,7 @@ set(DEVILSCRIPT_SOURCE
 	${DEVIL_VM_VARIABLE_FILES}
 	${DEVIL_VM_BYTECODE_FILES}
 	${DEVIL_VM_COMPILER_FILES}
+	${DEVIL_VM_RUNTIME_FILES}
 	${DEVIL_VM_CORE_FILES}
 )
 source_group("DevilVM\\Public" FILES ${DEVIL_VM_PUBLIC_HEADERS})
@@ -167,6 +173,7 @@ source_group("DevilVM\\Frontend" FILES ${DEVIL_VM_FRONTEND_FILES})
 source_group("DevilVM\\Variable" FILES ${DEVIL_VM_VARIABLE_FILES})
 source_group("DevilVM\\Bytecode" FILES ${DEVIL_VM_BYTECODE_FILES})
 source_group("DevilVM\\Compiler" FILES ${DEVIL_VM_COMPILER_FILES})
+source_group("DevilVM\\Runtime" FILES ${DEVIL_VM_RUNTIME_FILES})
 source_group("DevilVM\\Core" FILES ${DEVIL_VM_CORE_FILES})
 
 set(DEVIL_SCRIPT_SOURCES ${DEVILSCRIPT_SOURCE})

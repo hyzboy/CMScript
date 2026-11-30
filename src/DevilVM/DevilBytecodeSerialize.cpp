@@ -6,6 +6,7 @@ namespace hgl::devil
 {
     namespace
     {
+        //注意：Div 系不在 fastint 白名单内——'/' 与 AST 对齐产生 float，须走通用路径。
         bool ComputeFastInt(BytecodeFunction &func)
         {
             func.const_ints.clear();
@@ -32,7 +33,6 @@ namespace hgl::devil
                     case OpCode::AddLocalConst:
                     case OpCode::SubLocalConst:
                     case OpCode::MulLocalConst:
-                    case OpCode::DivLocalConst:
                     case OpCode::ModLocalConst:
                     case OpCode::BitAndLocalConst:
                     case OpCode::BitOrLocalConst:
@@ -42,7 +42,6 @@ namespace hgl::devil
                     case OpCode::AddLocalLocal:
                     case OpCode::SubLocalLocal:
                     case OpCode::MulLocalLocal:
-                    case OpCode::DivLocalLocal:
                     case OpCode::ModLocalLocal:
                     case OpCode::BitAndLocalLocal:
                     case OpCode::BitOrLocalLocal:
@@ -64,7 +63,6 @@ namespace hgl::devil
                     case OpCode::Add:
                     case OpCode::Sub:
                     case OpCode::Mul:
-                    case OpCode::Div:
                     case OpCode::Mod:
                     case OpCode::Neg:
                     case OpCode::Not:
@@ -102,6 +100,7 @@ namespace hgl::devil
             return true;
         }
 
+        //注意：Mod 系不在 fastfloat 白名单内——'%' 与 AST 对齐一律按 int 计算，须走通用路径。
         bool ComputeFastFloat(BytecodeFunction &func)
         {
             func.const_floats.clear();
@@ -142,12 +141,10 @@ namespace hgl::devil
                     case OpCode::SubLocalConst:
                     case OpCode::MulLocalConst:
                     case OpCode::DivLocalConst:
-                    case OpCode::ModLocalConst:
                     case OpCode::AddLocalLocal:
                     case OpCode::SubLocalLocal:
                     case OpCode::MulLocalLocal:
                     case OpCode::DivLocalLocal:
-                    case OpCode::ModLocalLocal:
                     case OpCode::JumpIfLocalGeConst:
                     case OpCode::JumpIfLocalGtConst:
                     case OpCode::JumpIfLocalLeConst:
@@ -164,7 +161,6 @@ namespace hgl::devil
                     case OpCode::Sub:
                     case OpCode::Mul:
                     case OpCode::Div:
-                    case OpCode::Mod:
                     case OpCode::Neg:
                     case OpCode::Not:
                     case OpCode::Eq:
