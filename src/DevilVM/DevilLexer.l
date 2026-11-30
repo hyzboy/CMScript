@@ -139,10 +139,14 @@ static DevilParser::symbol_type DevilFloatToken(const char *text,int len,DevilPa
 }
 
 0[xX][0-9a-fA-F]+                       { return DevilParser::make_BITSCONST(std::string(yytext,(size_t)yyleng),drv->TokLoc()); }
+0[xX][0-9a-fA-F]+[lL]                   { return DevilParser::make_INT64CONST(std::string(yytext,(size_t)yyleng),drv->TokLoc()); }
+0[xX][0-9a-fA-F]+([uU][lL]|[lL][uU])    { return DevilParser::make_UINT64CONST(std::string(yytext,(size_t)yyleng),drv->TokLoc()); }
 [0-9]+"."[0-9]+([eE][+-]?[0-9]+)?[fF]?  { return DevilFloatToken(yytext,yyleng,drv); }
 [0-9]+"."([eE][+-]?[0-9]+)?[fF]?        { return DevilFloatToken(yytext,yyleng,drv); }
 "."[0-9]+([eE][+-]?[0-9]+)?[fF]?        { return DevilFloatToken(yytext,yyleng,drv); }
 [0-9]+[eE][+-]?[0-9]+[fF]?              { return DevilFloatToken(yytext,yyleng,drv); }
+[0-9]+([uU][lL]|[lL][uU])               { return DevilParser::make_UINT64CONST(std::string(yytext,(size_t)yyleng),drv->TokLoc()); }
+[0-9]+[lL]                              { return DevilParser::make_INT64CONST(std::string(yytext,(size_t)yyleng),drv->TokLoc()); }
 [0-9]+                                  { return DevilParser::make_INTCONST(std::string(yytext,(size_t)yyleng),drv->TokLoc()); }
 
 \"(\\.|[^"\\\n])*\"     {

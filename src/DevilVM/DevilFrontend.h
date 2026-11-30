@@ -124,6 +124,8 @@ namespace hgl::devil
         std::unique_ptr<Expr> MakeIdentifierExpr(std::string name);
         std::unique_ptr<Expr> MakeIntLiteral(const location_type &loc,const std::string &text);
         std::unique_ptr<Expr> MakeHexLiteral(const location_type &loc,const std::string &text);
+        std::unique_ptr<Expr> MakeInt64Literal(const location_type &loc,const std::string &text);
+        std::unique_ptr<Expr> MakeUInt64Literal(const location_type &loc,const std::string &text);
         std::unique_ptr<Expr> MakeFloatLiteral(const location_type &loc,const std::string &text);
         std::unique_ptr<Expr> MakeDoubleLiteral(const location_type &loc,const std::string &text);
         std::unique_ptr<Expr> MakeStringLiteral(std::string text);

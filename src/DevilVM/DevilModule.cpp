@@ -21,10 +21,13 @@ namespace devil
                 case detail::BindType::Int:    return TokenType::Int;
                 case detail::BindType::Int8:   return TokenType::Int8;
                 case detail::BindType::Int16:  return TokenType::Int16;
+                case detail::BindType::Int64:  return TokenType::Int64;
                 case detail::BindType::UInt:   return TokenType::UInt;
                 case detail::BindType::UInt8:  return TokenType::UInt8;
                 case detail::BindType::UInt16: return TokenType::UInt16;
+                case detail::BindType::UInt64: return TokenType::UInt64;
                 case detail::BindType::Float:  return TokenType::Float;
+                case detail::BindType::Double: return TokenType::Double;
                 case detail::BindType::String: return TokenType::String;
             }
 

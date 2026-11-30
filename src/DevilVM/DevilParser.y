@@ -98,6 +98,8 @@
 %token <std::string> BITSCONST "bit constant"
 %token <std::string> FLOATCONST "float constant"
 %token <std::string> DOUBLECONST "double constant"
+%token <std::string> INT64CONST "int64 constant"
+%token <std::string> UINT64CONST "uint64 constant"
 %token <std::string> STRCONST "string constant"
 %token <std::string> HEREDOC "heredoc string"
 %token <int>         CHARCODE "character constant"
@@ -568,7 +570,10 @@ type
     | KW_UINT8  { $$ = drv->MakeType(TokenType::UInt8,  "uint8"); }
     | KW_INT16  { $$ = drv->MakeType(TokenType::Int16,  "int16"); }
     | KW_UINT16 { $$ = drv->MakeType(TokenType::UInt16, "uint16"); }
+    | KW_INT64  { $$ = drv->MakeType(TokenType::Int64,  "int64"); }
+    | KW_UINT64 { $$ = drv->MakeType(TokenType::UInt64, "uint64"); }
     | KW_FLOAT  { $$ = drv->MakeType(TokenType::Float,  "float"); }
+    | KW_DOUBLE { $$ = drv->MakeType(TokenType::Double, "double"); }
     | ENUMTYPE  { $$ = drv->MakeType(TokenType::Identifier, $1); }
     ;
 
@@ -645,6 +650,8 @@ unary_expr
 primary
     : INTCONST     { $$ = drv->MakeIntLiteral(@$, $1); }
     | BITSCONST    { $$ = drv->MakeHexLiteral(@$, $1); }
+    | INT64CONST   { $$ = drv->MakeInt64Literal(@$, $1); }
+    | UINT64CONST  { $$ = drv->MakeUInt64Literal(@$, $1); }
     | FLOATCONST   { $$ = drv->MakeFloatLiteral(@$, $1); }
     | DOUBLECONST  { $$ = drv->MakeDoubleLiteral(@$, $1); }
     | STRCONST     { $$ = drv->MakeStringLiteral(std::move($1)); }

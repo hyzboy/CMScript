@@ -1,5 +1,6 @@
 ﻿#include"DevilCommand.h"
 #include <cstdint>
+#include <cstring>
 
 namespace hgl
 {
@@ -20,6 +21,8 @@ namespace devil
     }
 #elif HGL_CPU == HGL_CPU_X86_64
     extern "C" void *CallX64(void *func,int argc,const void *argv, const void *argv_float);
+    extern "C" uint64_t GetReturnedDouble();
+    extern "C" uint32_t GetReturnedFloat();
 
     bool FuncMap::Call(const SystemFuncParam *call_param,const int param_size,void *return_result)
     {
@@ -27,6 +30,10 @@ namespace devil
         //CallX64 经 rax 返回 8 字节结果；必须按 result 的实际宽度写回调用方缓冲，
         //否则向 int/bool/float 等窄缓冲写入 8 字节会越界破坏调用方栈帧。
         void *r=CallX64(func,param_size,call_param,call_param);
+
+        //浮点返回实际位于 xmm0；紧随 CallX64 取回，避免后续指令破坏 xmm0。
+        const uint64_t fp_double=GetReturnedDouble();
+        const uint32_t fp_float=GetReturnedFloat();
 
         switch(result)
         {
@@ -46,10 +53,26 @@ namespace devil
                 *static_cast<uint32_t *>(return_result)=static_cast<uint32_t>(reinterpret_cast<uintptr_t>(r));
                 break;
 
-            case TokenType::Float:
-                //浮点返回实际位于 xmm0，此 thunk 仅经 rax 取回，故仅写回低 32 位以避免越界。
-                *static_cast<uint32_t *>(return_result)=static_cast<uint32_t>(reinterpret_cast<uintptr_t>(r));
+            case TokenType::Int64:
+                *static_cast<int64_t *>(return_result)=static_cast<int64_t>(reinterpret_cast<intptr_t>(r));
                 break;
+
+            case TokenType::UInt64:
+                *static_cast<uint64_t *>(return_result)=static_cast<uint64_t>(reinterpret_cast<uintptr_t>(r));
+                break;
+
+            case TokenType::Float:
+                //xmm0 低 32 位即 float 位模式；仅写回 4 字节以避免越界。
+                *static_cast<uint32_t *>(return_result)=fp_float;
+                break;
+
+            case TokenType::Double:
+            {
+                double d=0.0;
+                std::memcpy(&d,&fp_double,sizeof(d));
+                *static_cast<double *>(return_result)=d;
+                break;
+            }
 
             default:
                 *static_cast<void **>(return_result)=r;

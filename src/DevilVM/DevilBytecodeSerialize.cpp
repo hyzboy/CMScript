@@ -260,6 +260,18 @@ namespace hgl::devil
                     WriteBytes(out,&v,sizeof(v));
                     return true;
                 }
+                case TokenType::Int64:
+                {
+                    const int64_t v=value.ToInt64();
+                    WriteBytes(out,&v,sizeof(v));
+                    return true;
+                }
+                case TokenType::UInt64:
+                {
+                    const uint64_t v=value.ToUInt64();
+                    WriteBytes(out,&v,sizeof(v));
+                    return true;
+                }
                 case TokenType::Float:
                 {
                     const float v=value.ToFloat();
@@ -318,6 +330,22 @@ namespace hgl::devil
                     if(!ReadBytes(data,offset,&v,sizeof(v)))
                         return false;
                     out_value=AstValue::MakeUInt(v);
+                    return true;
+                }
+                case TokenType::Int64:
+                {
+                    int64_t v=0;
+                    if(!ReadBytes(data,offset,&v,sizeof(v)))
+                        return false;
+                    out_value=AstValue::MakeInt64(v);
+                    return true;
+                }
+                case TokenType::UInt64:
+                {
+                    uint64_t v=0;
+                    if(!ReadBytes(data,offset,&v,sizeof(v)))
+                        return false;
+                    out_value=AstValue::MakeUInt64(v);
                     return true;
                 }
                 case TokenType::Float:

@@ -75,6 +75,12 @@ namespace hgl::devil
             }
             return "symbol";
         }
+
+        //内建数值→字符串转换名（每个包无需 import/native 声明即可裸名调用）。
+        bool IsBuiltinConversion(const std::string &name)
+        {
+            return name=="itos" || name=="utos" || name=="ftos" || name=="dtos";
+        }
     }//namespace
 
     const Symbol *Package::FindCallable(const std::string &name) const
@@ -302,6 +308,12 @@ namespace hgl::devil
 
                 for(CallExpr *c:refs.calls)
                 {
+                    //裸名 itos/utos/ftos/dtos 且本包无同名可调用者 → 保留包 "$builtin"（用户定义优先）。
+                    if(c->GetPackage().empty() && IsBuiltinConversion(c->GetName()) && !P->FindCallable(c->GetName()))
+                    {
+                        c->SetPackage("$builtin");
+                        continue;
+                    }
                     std::string tpkg=c->GetPackage().empty()?pkg:c->GetPackage();
                     const std::string qn=tpkg+"::"+c->GetName();
                     const Package *target=resolve_pkg(P,tpkg,qn,f->loc);
@@ -359,6 +371,11 @@ namespace hgl::devil
             for(const auto &kv:P.callables)
                 if(kv.second.kind==Symbol::Kind::Native)
                     native_names.insert(kv.second.qualified_name);
+        //内建转换以 CallNative 发射（保留包 "$builtin::"），运行期由 VM 直接分派，无需宿主绑定/导入。
+        native_names.insert("$builtin::itos");
+        native_names.insert("$builtin::utos");
+        native_names.insert("$builtin::ftos");
+        native_names.insert("$builtin::dtos");
 
         for(size_t si=0;si<sources_.size();++si)
         {

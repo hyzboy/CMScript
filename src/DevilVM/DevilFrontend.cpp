@@ -756,6 +756,73 @@ namespace hgl::devil
         return std::make_unique<LiteralExpr>(AstValue::MakeInt((int32_t)(uint32_t)uv));
     }
 
+    std::unique_ptr<Expr> DevilParseDriver::MakeInt64Literal(const location_type &loc,const std::string &text)
+    {
+        std::string t=text;
+        if(!t.empty() && (t.back()=='l'||t.back()=='L'))
+            t.pop_back();
+
+        // 十六进制 int64：按 C 风格存入 64 位位模式（允许 0xFFFFFFFFFFFFFFFFL → -1）
+        if(t.size()>2 && t[0]=='0' && (t[1]=='x'||t[1]=='X'))
+        {
+            std::string h=t.substr(2);
+            const size_t nz=h.find_first_not_of('0');
+            h = (nz==std::string::npos) ? std::string("0") : h.substr(nz);
+            uint64_t uv=0;
+            if(h.size()>16 || !hgl::xtou(h.c_str(),uv))
+            {
+                Error(loc,"int64 hex literal out of range: "+text);
+                return nullptr;
+            }
+            return std::make_unique<LiteralExpr>(AstValue::MakeInt64((int64_t)uv));
+        }
+
+        // 十进制 int64：去前导零后按位数与量级判定溢出（hgl::stoi 不做溢出检测）
+        const size_t nz=t.find_first_not_of('0');
+        const std::string d = (nz==std::string::npos) ? std::string("0") : t.substr(nz);
+        int64_t v=0;
+        if(d.size()>19 || (d.size()==19 && d>std::string("9223372036854775807"))
+           || !hgl::stoi(d.c_str(),v) || v<0)
+        {
+            Error(loc,"int64 literal out of range: "+text);
+            return nullptr;
+        }
+        return std::make_unique<LiteralExpr>(AstValue::MakeInt64(v));
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeUInt64Literal(const location_type &loc,const std::string &text)
+    {
+        std::string t=text;
+        // 后缀恒为两字符（UL/ul/LU/lu）
+        if(t.size()>=2)
+            t.erase(t.size()-2);
+
+        if(t.size()>2 && t[0]=='0' && (t[1]=='x'||t[1]=='X'))
+        {
+            std::string h=t.substr(2);
+            const size_t nz=h.find_first_not_of('0');
+            h = (nz==std::string::npos) ? std::string("0") : h.substr(nz);
+            uint64_t uv=0;
+            if(h.size()>16 || !hgl::xtou(h.c_str(),uv))
+            {
+                Error(loc,"uint64 hex literal out of range: "+text);
+                return nullptr;
+            }
+            return std::make_unique<LiteralExpr>(AstValue::MakeUInt64(uv));
+        }
+
+        const size_t nz=t.find_first_not_of('0');
+        const std::string d = (nz==std::string::npos) ? std::string("0") : t.substr(nz);
+        uint64_t uv=0;
+        if(d.size()>20 || (d.size()==20 && d>std::string("18446744073709551615"))
+           || !hgl::stou(d.c_str(),uv))
+        {
+            Error(loc,"uint64 literal out of range: "+text);
+            return nullptr;
+        }
+        return std::make_unique<LiteralExpr>(AstValue::MakeUInt64(uv));
+    }
+
     std::unique_ptr<Expr> DevilParseDriver::MakeFloatLiteral(const location_type &loc,const std::string &text)
     {
         std::string t=text;

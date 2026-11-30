@@ -1,6 +1,7 @@
 ﻿#include <hgl/devil/DevilBytecode.h>
 #include <hgl/devil/DevilModule.h>
 #include "DevilCommand.h"
+#include "DevilNumber.h"
 #include <cmath>
 
 #if defined(NDEBUG)
@@ -37,15 +38,65 @@ namespace hgl::devil
 
         AstValue BinaryNumeric(const AstValue &lhs,const AstValue &rhs,OpCode op)
         {
-            //与 AST 语义对齐：% 与位运算一律按 int 计算（无论操作数类型）
+            const bool l64=(lhs.type==TokenType::Int64 || lhs.type==TokenType::UInt64);
+            const bool r64=(rhs.type==TokenType::Int64 || rhs.type==TokenType::UInt64);
+
+            //% 与位运算：64 位操作数按 64 位计算（任一 int64→int64，否则 uint64）；
+            //32 位及以下保持既有 ToInt→MakeInt 语义。
             switch(op)
             {
-                case OpCode::Mod:    {const int b=rhs.ToInt(); return AstValue::MakeInt(b?lhs.ToInt()%b:0);}
-                case OpCode::BitAnd: return AstValue::MakeInt(lhs.ToInt() & rhs.ToInt());
-                case OpCode::BitOr:  return AstValue::MakeInt(lhs.ToInt() | rhs.ToInt());
-                case OpCode::BitXor: return AstValue::MakeInt(lhs.ToInt() ^ rhs.ToInt());
-                case OpCode::Shl:    return AstValue::MakeInt(lhs.ToInt() << rhs.ToInt());
-                case OpCode::Shr:    return AstValue::MakeInt(lhs.ToInt() >> rhs.ToInt());
+                case OpCode::Mod:
+                case OpCode::BitAnd:
+                case OpCode::BitOr:
+                case OpCode::BitXor:
+                case OpCode::Shl:
+                case OpCode::Shr:
+                {
+                    if(l64 || r64)
+                    {
+                        if(lhs.type==TokenType::Int64 || rhs.type==TokenType::Int64)
+                        {
+                            const int64_t a=lhs.ToInt64();
+                            const int64_t b=rhs.ToInt64();
+                            switch(op)
+                            {
+                                case OpCode::Mod:    return AstValue::MakeInt64(b?a%b:0);
+                                case OpCode::BitAnd: return AstValue::MakeInt64(a & b);
+                                case OpCode::BitOr:  return AstValue::MakeInt64(a | b);
+                                case OpCode::BitXor: return AstValue::MakeInt64(a ^ b);
+                                case OpCode::Shl:    return AstValue::MakeInt64(a << b);
+                                case OpCode::Shr:    return AstValue::MakeInt64(a >> b);
+                                default: break;
+                            }
+                        }
+                        else
+                        {
+                            const uint64_t a=lhs.ToUInt64();
+                            const uint64_t b=rhs.ToUInt64();
+                            switch(op)
+                            {
+                                case OpCode::Mod:    return AstValue::MakeUInt64(b?a%b:0);
+                                case OpCode::BitAnd: return AstValue::MakeUInt64(a & b);
+                                case OpCode::BitOr:  return AstValue::MakeUInt64(a | b);
+                                case OpCode::BitXor: return AstValue::MakeUInt64(a ^ b);
+                                case OpCode::Shl:    return AstValue::MakeUInt64(a << b);
+                                case OpCode::Shr:    return AstValue::MakeUInt64(a >> b);
+                                default: break;
+                            }
+                        }
+                    }
+                    switch(op)
+                    {
+                        case OpCode::Mod:    {const int b=rhs.ToInt(); return AstValue::MakeInt(b?lhs.ToInt()%b:0);}
+                        case OpCode::BitAnd: return AstValue::MakeInt(lhs.ToInt() & rhs.ToInt());
+                        case OpCode::BitOr:  return AstValue::MakeInt(lhs.ToInt() | rhs.ToInt());
+                        case OpCode::BitXor: return AstValue::MakeInt(lhs.ToInt() ^ rhs.ToInt());
+                        case OpCode::Shl:    return AstValue::MakeInt(lhs.ToInt() << rhs.ToInt());
+                        case OpCode::Shr:    return AstValue::MakeInt(lhs.ToInt() >> rhs.ToInt());
+                        default: break;
+                    }
+                    break;
+                }
                 default: break;
             }
 
@@ -75,6 +126,37 @@ namespace hgl::devil
                     case OpCode::Mul: return AstValue::MakeFloat(a*b);
                     case OpCode::Div: return AstValue::MakeFloat(b!=0.0f?a/b:0.0f);
                     default: return AstValue::MakeFloat(0.0f);
+                }
+            }
+
+            //64 位整数算术：int64 优先于 uint64；'/' 提升为 double（与 int/int→float 同构）
+            if(l64 || r64)
+            {
+                if(lhs.type==TokenType::Int64 || rhs.type==TokenType::Int64)
+                {
+                    const int64_t a=lhs.ToInt64();
+                    const int64_t b=rhs.ToInt64();
+                    switch(op)
+                    {
+                        case OpCode::Add: return AstValue::MakeInt64(a+b);
+                        case OpCode::Sub: return AstValue::MakeInt64(a-b);
+                        case OpCode::Mul: return AstValue::MakeInt64(a*b);
+                        case OpCode::Div: return AstValue::MakeDouble(b?static_cast<double>(a)/static_cast<double>(b):0.0);
+                        default: return AstValue::MakeInt64(0);
+                    }
+                }
+                else
+                {
+                    const uint64_t a=lhs.ToUInt64();
+                    const uint64_t b=rhs.ToUInt64();
+                    switch(op)
+                    {
+                        case OpCode::Add: return AstValue::MakeUInt64(a+b);
+                        case OpCode::Sub: return AstValue::MakeUInt64(a-b);
+                        case OpCode::Mul: return AstValue::MakeUInt64(a*b);
+                        case OpCode::Div: return AstValue::MakeDouble(b?static_cast<double>(a)/static_cast<double>(b):0.0);
+                        default: return AstValue::MakeUInt64(0);
+                    }
                 }
             }
 
@@ -142,6 +224,37 @@ namespace hgl::devil
                 }
             }
 
+            if(lhs.type==TokenType::Int64 || rhs.type==TokenType::Int64)
+            {
+                const int64_t a=lhs.ToInt64();
+                const int64_t b=rhs.ToInt64();
+                switch(op)
+                {
+                    case OpCode::Eq: return AstValue::MakeBool(a==b);
+                    case OpCode::Ne: return AstValue::MakeBool(a!=b);
+                    case OpCode::Lt: return AstValue::MakeBool(a<b);
+                    case OpCode::Le: return AstValue::MakeBool(a<=b);
+                    case OpCode::Gt: return AstValue::MakeBool(a>b);
+                    case OpCode::Ge: return AstValue::MakeBool(a>=b);
+                    default: return AstValue::MakeBool(false);
+                }
+            }
+            if(lhs.type==TokenType::UInt64 || rhs.type==TokenType::UInt64)
+            {
+                const uint64_t a=lhs.ToUInt64();
+                const uint64_t b=rhs.ToUInt64();
+                switch(op)
+                {
+                    case OpCode::Eq: return AstValue::MakeBool(a==b);
+                    case OpCode::Ne: return AstValue::MakeBool(a!=b);
+                    case OpCode::Lt: return AstValue::MakeBool(a<b);
+                    case OpCode::Le: return AstValue::MakeBool(a<=b);
+                    case OpCode::Gt: return AstValue::MakeBool(a>b);
+                    case OpCode::Ge: return AstValue::MakeBool(a>=b);
+                    default: return AstValue::MakeBool(false);
+                }
+            }
+
             const int ia=lhs.ToInt();
             const int ib=rhs.ToInt();
             switch(op)
@@ -167,12 +280,44 @@ namespace hgl::devil
                 case TokenType::UInt:
                 case TokenType::UInt8:
                 case TokenType::UInt16: return AstValue::MakeUInt(value.ToUInt());
+                case TokenType::Int64:  return AstValue::MakeInt64(value.ToInt64());
+                case TokenType::UInt64: return AstValue::MakeUInt64(value.ToUInt64());
                 case TokenType::Float:  return AstValue::MakeFloat(value.ToFloat());
                 case TokenType::Double: return AstValue::MakeDouble(value.ToDouble());
                 case TokenType::String: return AstValue::MakeString(value.ToString());
                 case TokenType::Void:   return AstValue::MakeVoid();
                 default:                return AstValue::MakeVoid();
             }
+        }
+
+        //严格 '+'：string+string 拼接；数值+数值 算术；string 与数值混合 → 受控运行期错误。
+        bool StrictAdd(const AstValue &lhs,const AstValue &rhs,AstValue &out,std::string &err)
+        {
+            const bool ls=(lhs.type==TokenType::String);
+            const bool rs=(rhs.type==TokenType::String);
+            if(ls && rs)
+            {
+                out=AstValue::MakeString(lhs.s+rhs.s);
+                return true;
+            }
+            if(ls || rs)
+            {
+                err="bytecode '+' type mismatch: cannot add string and numeric operand";
+                return false;
+            }
+            out=BinaryNumeric(lhs,rhs,OpCode::Add);
+            return true;
+        }
+
+        //内建数值→字符串转换（保留包 "$builtin::"）：无需绑定/宿主，直接分派。
+        bool CallBuiltinConversion(const std::string &fn,const AstValue &arg,AstValue &out,std::string &err)
+        {
+            if(fn=="itos"){ out=AstValue::MakeString(NumberToString(arg.ToInt64()));  return true; }
+            if(fn=="utos"){ out=AstValue::MakeString(NumberToString(arg.ToUInt64())); return true; }
+            if(fn=="ftos"){ out=AstValue::MakeString(NumberToString(arg.ToFloat()));  return true; }
+            if(fn=="dtos"){ out=AstValue::MakeString(NumberToString(arg.ToDouble())); return true; }
+            err="bytecode unknown builtin conversion: "+fn;
+            return false;
         }
     }
 
@@ -1783,7 +1928,16 @@ namespace hgl::devil
                     case OpCode::ShrLocalLocal: op=OpCode::Shr; break;
                     default: break;
                 }
-                AstValue out=BinaryNumeric(lhs,rhs,op);
+                AstValue out;
+                if(op==OpCode::Add)
+                {
+                    if(!StrictAdd(lhs,rhs,out,error))
+                        return false;
+                }
+                else
+                {
+                    out=BinaryNumeric(lhs,rhs,op);
+                }
                 value_stack[index]=std::move(out);
                 return true;
             }
@@ -1834,24 +1988,44 @@ namespace hgl::devil
                     }
                     rhs=frame.func->constants[static_cast<size_t>(ins.b)];
                 }
-                const double lv=lhs.ToDouble();
-                const double rv=rhs.ToDouble();
                 bool cond=false;
-                switch(ins.op)
+                if(lhs.type==TokenType::Int64 || lhs.type==TokenType::UInt64
+                    || rhs.type==TokenType::Int64 || rhs.type==TokenType::UInt64)
                 {
-                    case OpCode::JumpIfLocalGeConst: cond=lv>=rv; break;
-                    case OpCode::JumpIfLocalGtConst: cond=lv>rv; break;
-                    case OpCode::JumpIfLocalLeConst: cond=lv<=rv; break;
-                    case OpCode::JumpIfLocalLtConst: cond=lv<rv; break;
-                    case OpCode::JumpIfLocalEqConst: cond=lv==rv; break;
-                    case OpCode::JumpIfLocalNeConst: cond=lv!=rv; break;
-                    case OpCode::JumpIfLocalGeLocal: cond=lv>=rv; break;
-                    case OpCode::JumpIfLocalGtLocal: cond=lv>rv; break;
-                    case OpCode::JumpIfLocalLeLocal: cond=lv<=rv; break;
-                    case OpCode::JumpIfLocalLtLocal: cond=lv<rv; break;
-                    case OpCode::JumpIfLocalEqLocal: cond=lv==rv; break;
-                    case OpCode::JumpIfLocalNeLocal: cond=lv!=rv; break;
-                    default: break;
+                    //64 位操作数按原生宽度比较，避免 double 舍入（>2^53 失真）
+                    OpCode cmp=OpCode::Eq;
+                    switch(ins.op)
+                    {
+                        case OpCode::JumpIfLocalGeConst: case OpCode::JumpIfLocalGeLocal: cmp=OpCode::Ge; break;
+                        case OpCode::JumpIfLocalGtConst: case OpCode::JumpIfLocalGtLocal: cmp=OpCode::Gt; break;
+                        case OpCode::JumpIfLocalLeConst: case OpCode::JumpIfLocalLeLocal: cmp=OpCode::Le; break;
+                        case OpCode::JumpIfLocalLtConst: case OpCode::JumpIfLocalLtLocal: cmp=OpCode::Lt; break;
+                        case OpCode::JumpIfLocalEqConst: case OpCode::JumpIfLocalEqLocal: cmp=OpCode::Eq; break;
+                        case OpCode::JumpIfLocalNeConst: case OpCode::JumpIfLocalNeLocal: cmp=OpCode::Ne; break;
+                        default: break;
+                    }
+                    cond=CompareValues(lhs,rhs,cmp).ToBool();
+                }
+                else
+                {
+                    const double lv=lhs.ToDouble();
+                    const double rv=rhs.ToDouble();
+                    switch(ins.op)
+                    {
+                        case OpCode::JumpIfLocalGeConst: cond=lv>=rv; break;
+                        case OpCode::JumpIfLocalGtConst: cond=lv>rv; break;
+                        case OpCode::JumpIfLocalLeConst: cond=lv<=rv; break;
+                        case OpCode::JumpIfLocalLtConst: cond=lv<rv; break;
+                        case OpCode::JumpIfLocalEqConst: cond=lv==rv; break;
+                        case OpCode::JumpIfLocalNeConst: cond=lv!=rv; break;
+                        case OpCode::JumpIfLocalGeLocal: cond=lv>=rv; break;
+                        case OpCode::JumpIfLocalGtLocal: cond=lv>rv; break;
+                        case OpCode::JumpIfLocalLeLocal: cond=lv<=rv; break;
+                        case OpCode::JumpIfLocalLtLocal: cond=lv<rv; break;
+                        case OpCode::JumpIfLocalEqLocal: cond=lv==rv; break;
+                        case OpCode::JumpIfLocalNeLocal: cond=lv!=rv; break;
+                        default: break;
+                    }
                 }
                 if(cond)
                     frame.pc=static_cast<size_t>(ins.c);
@@ -1891,9 +2065,12 @@ namespace hgl::devil
                     return false;
                 }
 
-                if(ins.op==OpCode::Add && (lhs.type==TokenType::String || rhs.type==TokenType::String))
+                if(ins.op==OpCode::Add)
                 {
-                    value_stack.push_back(AstValue::MakeString(lhs.ToString()+rhs.ToString()));
+                    AstValue out;
+                    if(!StrictAdd(lhs,rhs,out,error))
+                        return false;
+                    value_stack.push_back(std::move(out));
                     return true;
                 }
 
@@ -1914,6 +2091,10 @@ namespace hgl::devil
                     value_stack.push_back(AstValue::MakeDouble(-v.ToDouble()));
                 else if(v.type==TokenType::Float)
                     value_stack.push_back(AstValue::MakeFloat(-v.ToFloat()));
+                else if(v.type==TokenType::Int64)
+                    value_stack.push_back(AstValue::MakeInt64(-v.ToInt64()));
+                else if(v.type==TokenType::UInt64)
+                    value_stack.push_back(AstValue::MakeInt64(-static_cast<int64_t>(v.ToUInt64())));
                 else
                     value_stack.push_back(AstValue::MakeInt(-v.ToInt()));
                 return true;
@@ -1941,7 +2122,12 @@ namespace hgl::devil
                     error="bytecode bitnot underflow";
                     return false;
                 }
-                value_stack.push_back(AstValue::MakeInt(~v.ToInt()));
+                if(v.type==TokenType::Int64)
+                    value_stack.push_back(AstValue::MakeInt64(~v.ToInt64()));
+                else if(v.type==TokenType::UInt64)
+                    value_stack.push_back(AstValue::MakeUInt64(~v.ToUInt64()));
+                else
+                    value_stack.push_back(AstValue::MakeInt(~v.ToInt()));
                 return true;
             }
 
@@ -1964,17 +2150,7 @@ namespace hgl::devil
                     error="bytecode bit op underflow";
                     return false;
                 }
-                const int a=lhs.ToInt();
-                const int b=rhs.ToInt();
-                switch(ins.op)
-                {
-                    case OpCode::BitAnd: value_stack.push_back(AstValue::MakeInt(a & b)); break;
-                    case OpCode::BitOr: value_stack.push_back(AstValue::MakeInt(a | b)); break;
-                    case OpCode::BitXor: value_stack.push_back(AstValue::MakeInt(a ^ b)); break;
-                    case OpCode::Shl: value_stack.push_back(AstValue::MakeInt(a << b)); break;
-                    case OpCode::Shr: value_stack.push_back(AstValue::MakeInt(a >> b)); break;
-                    default: break;
-                }
+                value_stack.push_back(BinaryNumeric(lhs,rhs,ins.op));
                 return true;
             }
 
@@ -2070,6 +2246,29 @@ namespace hgl::devil
                 }
                 const AstValue &name_value=frame.func->constants[static_cast<size_t>(ins.a)];
                 const std::string name=name_value.ToString();
+
+                //内建数值→字符串转换：保留包 "$builtin::"，无需绑定/宿主，优先于惰性绑定表。
+                if(name.compare(0,10,"$builtin::")==0)
+                {
+                    if(ins.b!=1 || value_stack.empty())
+                    {
+                        error="bytecode builtin conversion expects exactly 1 argument: "+name;
+                        return false;
+                    }
+                    bool ok=false;
+                    AstValue arg=PopValue(value_stack,ok);
+                    if(!ok)
+                    {
+                        error="bytecode builtin conversion arg underflow";
+                        return false;
+                    }
+                    AstValue out;
+                    if(!CallBuiltinConversion(name.substr(10),arg,out,error))
+                        return false;
+                    value_stack.push_back(std::move(out));
+                    return true;
+                }
+
                 // 惰性绑定表优先；其次回退宿主 FuncMap（兼容旧 MapFunc 路径）。
                 FuncMap *map=module->GetNativeBinding(name);
                 if(!map && module->GetHostModule())

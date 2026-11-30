@@ -486,6 +486,8 @@ namespace hgl { namespace devil {
       // "bit constant"
       // "float constant"
       // "double constant"
+      // "int64 constant"
+      // "uint64 constant"
       // "string constant"
       // "heredoc string"
       // dotted_name
@@ -592,103 +594,105 @@ namespace hgl { namespace devil {
     BITSCONST = 261,               // "bit constant"
     FLOATCONST = 262,              // "float constant"
     DOUBLECONST = 263,             // "double constant"
-    STRCONST = 264,                // "string constant"
-    HEREDOC = 265,                 // "heredoc string"
-    CHARCODE = 266,                // "character constant"
-    PLUS = 267,                    // "+"
-    MINUS = 268,                   // "-"
-    STAR = 269,                    // "*"
-    SLASH = 270,                   // "/"
-    PERCENT = 271,                 // "%"
-    ASSIGN = 272,                  // "="
-    DOT = 273,                     // "."
-    EQ = 274,                      // "=="
-    NE = 275,                      // "!="
-    LT = 276,                      // "<"
-    GT = 277,                      // ">"
-    LE = 278,                      // "<="
-    GE = 279,                      // ">="
-    SHL = 280,                     // "<<"
-    SHR = 281,                     // ">>"
-    SHRA = 282,                    // ">>>"
-    AMP = 283,                     // "&"
-    BITOR = 284,                   // "|"
-    BITXOR = 285,                  // "^"
-    TILDE = 286,                   // "~"
-    LOGAND = 287,                  // "&&"
-    LOGOR = 288,                   // "||"
-    LOGXOR = 289,                  // "^^"
-    NOT = 290,                     // "!"
-    INC = 291,                     // "++"
-    DEC = 292,                     // "--"
-    QMARK = 293,                   // "?"
-    HANDLE = 294,                  // "@"
-    COLON = 295,                   // ":"
-    SEMI = 296,                    // ";"
-    COMMA = 297,                   // ","
-    SCOPE = 298,                   // "::"
-    LBRACE = 299,                  // "{"
-    RBRACE = 300,                  // "}"
-    LPAREN = 301,                  // "("
-    RPAREN = 302,                  // ")"
-    LBRACK = 303,                  // "["
-    RBRACK = 304,                  // "]"
-    ADDASS = 305,                  // "+="
-    SUBASS = 306,                  // "-="
-    MULASS = 307,                  // "*="
-    DIVASS = 308,                  // "/="
-    MODASS = 309,                  // "%="
-    ORASS = 310,                   // "|="
-    ANDASS = 311,                  // "&="
-    XORASS = 312,                  // "^="
-    SHLASS = 313,                  // "<<="
-    SHRASS = 314,                  // ">>="
-    SHRAASS = 315,                 // ">>>="
-    CAST = 316,                    // "cast"
-    IF = 317,                      // "if"
-    ELSE = 318,                    // "else"
-    WHILE = 319,                   // "while"
-    DO = 320,                      // "do"
-    FOR = 321,                     // "for"
-    SWITCH = 322,                  // "switch"
-    CASE = 323,                    // "case"
-    DEFAULT = 324,                 // "default"
-    ENUM = 325,                    // "enum"
-    RETURN = 326,                  // "return"
-    GOTO = 327,                    // "goto"
-    BREAK = 328,                   // "break"
-    CONTINUE = 329,                // "continue"
-    KW_TRUE = 330,                 // "true"
-    KW_FALSE = 331,                // "false"
-    FUNC = 332,                    // "func"
-    KW_BOOL = 333,                 // "bool"
-    KW_STRING = 334,               // "string"
-    KW_INT = 335,                  // "int"
-    KW_UINT = 336,                 // "uint"
-    KW_INT8 = 337,                 // "int8"
-    KW_UINT8 = 338,                // "uint8"
-    KW_INT16 = 339,                // "int16"
-    KW_UINT16 = 340,               // "uint16"
-    KW_FLOAT = 341,                // "float"
-    KW_VOID = 342,                 // "void"
-    KW_DOUBLE = 343,               // "double"
-    KW_INT64 = 344,                // "int64"
-    KW_UINT64 = 345,               // "uint64"
-    KW_PACKAGE = 346,              // "package"
-    KW_IMPORT = 347,               // "import"
-    KW_PUBLIC = 348,               // "public"
-    KW_NATIVE = 349,               // "native"
-    KW_CONST = 350,                // "const"
-    KW_CLASS = 351,                // "class"
-    KW_INTERFACE = 352,            // "interface"
-    KW_PRIVATE = 353,              // "private"
-    KW_IN = 354,                   // "in"
-    KW_INOUT = 355,                // "inout"
-    KW_OUT = 356,                  // "out"
-    KW_NULL = 357,                 // "null"
-    NEG = 358,                     // NEG
-    CASTP = 359,                   // CASTP
-    NOELSE = 360                   // NOELSE
+    INT64CONST = 264,              // "int64 constant"
+    UINT64CONST = 265,             // "uint64 constant"
+    STRCONST = 266,                // "string constant"
+    HEREDOC = 267,                 // "heredoc string"
+    CHARCODE = 268,                // "character constant"
+    PLUS = 269,                    // "+"
+    MINUS = 270,                   // "-"
+    STAR = 271,                    // "*"
+    SLASH = 272,                   // "/"
+    PERCENT = 273,                 // "%"
+    ASSIGN = 274,                  // "="
+    DOT = 275,                     // "."
+    EQ = 276,                      // "=="
+    NE = 277,                      // "!="
+    LT = 278,                      // "<"
+    GT = 279,                      // ">"
+    LE = 280,                      // "<="
+    GE = 281,                      // ">="
+    SHL = 282,                     // "<<"
+    SHR = 283,                     // ">>"
+    SHRA = 284,                    // ">>>"
+    AMP = 285,                     // "&"
+    BITOR = 286,                   // "|"
+    BITXOR = 287,                  // "^"
+    TILDE = 288,                   // "~"
+    LOGAND = 289,                  // "&&"
+    LOGOR = 290,                   // "||"
+    LOGXOR = 291,                  // "^^"
+    NOT = 292,                     // "!"
+    INC = 293,                     // "++"
+    DEC = 294,                     // "--"
+    QMARK = 295,                   // "?"
+    HANDLE = 296,                  // "@"
+    COLON = 297,                   // ":"
+    SEMI = 298,                    // ";"
+    COMMA = 299,                   // ","
+    SCOPE = 300,                   // "::"
+    LBRACE = 301,                  // "{"
+    RBRACE = 302,                  // "}"
+    LPAREN = 303,                  // "("
+    RPAREN = 304,                  // ")"
+    LBRACK = 305,                  // "["
+    RBRACK = 306,                  // "]"
+    ADDASS = 307,                  // "+="
+    SUBASS = 308,                  // "-="
+    MULASS = 309,                  // "*="
+    DIVASS = 310,                  // "/="
+    MODASS = 311,                  // "%="
+    ORASS = 312,                   // "|="
+    ANDASS = 313,                  // "&="
+    XORASS = 314,                  // "^="
+    SHLASS = 315,                  // "<<="
+    SHRASS = 316,                  // ">>="
+    SHRAASS = 317,                 // ">>>="
+    CAST = 318,                    // "cast"
+    IF = 319,                      // "if"
+    ELSE = 320,                    // "else"
+    WHILE = 321,                   // "while"
+    DO = 322,                      // "do"
+    FOR = 323,                     // "for"
+    SWITCH = 324,                  // "switch"
+    CASE = 325,                    // "case"
+    DEFAULT = 326,                 // "default"
+    ENUM = 327,                    // "enum"
+    RETURN = 328,                  // "return"
+    GOTO = 329,                    // "goto"
+    BREAK = 330,                   // "break"
+    CONTINUE = 331,                // "continue"
+    KW_TRUE = 332,                 // "true"
+    KW_FALSE = 333,                // "false"
+    FUNC = 334,                    // "func"
+    KW_BOOL = 335,                 // "bool"
+    KW_STRING = 336,               // "string"
+    KW_INT = 337,                  // "int"
+    KW_UINT = 338,                 // "uint"
+    KW_INT8 = 339,                 // "int8"
+    KW_UINT8 = 340,                // "uint8"
+    KW_INT16 = 341,                // "int16"
+    KW_UINT16 = 342,               // "uint16"
+    KW_FLOAT = 343,                // "float"
+    KW_VOID = 344,                 // "void"
+    KW_DOUBLE = 345,               // "double"
+    KW_INT64 = 346,                // "int64"
+    KW_UINT64 = 347,               // "uint64"
+    KW_PACKAGE = 348,              // "package"
+    KW_IMPORT = 349,               // "import"
+    KW_PUBLIC = 350,               // "public"
+    KW_NATIVE = 351,               // "native"
+    KW_CONST = 352,                // "const"
+    KW_CLASS = 353,                // "class"
+    KW_INTERFACE = 354,            // "interface"
+    KW_PRIVATE = 355,              // "private"
+    KW_IN = 356,                   // "in"
+    KW_INOUT = 357,                // "inout"
+    KW_OUT = 358,                  // "out"
+    KW_NULL = 359,                 // "null"
+    NEG = 360,                     // NEG
+    CASTP = 361,                   // CASTP
+    NOELSE = 362                   // NOELSE
       };
       /// Backward compatibility alias (Bison 3.6).
       typedef token_kind_type yytokentype;
@@ -705,7 +709,7 @@ namespace hgl { namespace devil {
     {
       enum symbol_kind_type
       {
-        YYNTOKENS = 106, ///< Number of tokens.
+        YYNTOKENS = 108, ///< Number of tokens.
         S_YYEMPTY = -2,
         S_YYEOF = 0,                             // "end of file"
         S_YYerror = 1,                           // error
@@ -716,162 +720,164 @@ namespace hgl { namespace devil {
         S_BITSCONST = 6,                         // "bit constant"
         S_FLOATCONST = 7,                        // "float constant"
         S_DOUBLECONST = 8,                       // "double constant"
-        S_STRCONST = 9,                          // "string constant"
-        S_HEREDOC = 10,                          // "heredoc string"
-        S_CHARCODE = 11,                         // "character constant"
-        S_PLUS = 12,                             // "+"
-        S_MINUS = 13,                            // "-"
-        S_STAR = 14,                             // "*"
-        S_SLASH = 15,                            // "/"
-        S_PERCENT = 16,                          // "%"
-        S_ASSIGN = 17,                           // "="
-        S_DOT = 18,                              // "."
-        S_EQ = 19,                               // "=="
-        S_NE = 20,                               // "!="
-        S_LT = 21,                               // "<"
-        S_GT = 22,                               // ">"
-        S_LE = 23,                               // "<="
-        S_GE = 24,                               // ">="
-        S_SHL = 25,                              // "<<"
-        S_SHR = 26,                              // ">>"
-        S_SHRA = 27,                             // ">>>"
-        S_AMP = 28,                              // "&"
-        S_BITOR = 29,                            // "|"
-        S_BITXOR = 30,                           // "^"
-        S_TILDE = 31,                            // "~"
-        S_LOGAND = 32,                           // "&&"
-        S_LOGOR = 33,                            // "||"
-        S_LOGXOR = 34,                           // "^^"
-        S_NOT = 35,                              // "!"
-        S_INC = 36,                              // "++"
-        S_DEC = 37,                              // "--"
-        S_QMARK = 38,                            // "?"
-        S_HANDLE = 39,                           // "@"
-        S_COLON = 40,                            // ":"
-        S_SEMI = 41,                             // ";"
-        S_COMMA = 42,                            // ","
-        S_SCOPE = 43,                            // "::"
-        S_LBRACE = 44,                           // "{"
-        S_RBRACE = 45,                           // "}"
-        S_LPAREN = 46,                           // "("
-        S_RPAREN = 47,                           // ")"
-        S_LBRACK = 48,                           // "["
-        S_RBRACK = 49,                           // "]"
-        S_ADDASS = 50,                           // "+="
-        S_SUBASS = 51,                           // "-="
-        S_MULASS = 52,                           // "*="
-        S_DIVASS = 53,                           // "/="
-        S_MODASS = 54,                           // "%="
-        S_ORASS = 55,                            // "|="
-        S_ANDASS = 56,                           // "&="
-        S_XORASS = 57,                           // "^="
-        S_SHLASS = 58,                           // "<<="
-        S_SHRASS = 59,                           // ">>="
-        S_SHRAASS = 60,                          // ">>>="
-        S_CAST = 61,                             // "cast"
-        S_IF = 62,                               // "if"
-        S_ELSE = 63,                             // "else"
-        S_WHILE = 64,                            // "while"
-        S_DO = 65,                               // "do"
-        S_FOR = 66,                              // "for"
-        S_SWITCH = 67,                           // "switch"
-        S_CASE = 68,                             // "case"
-        S_DEFAULT = 69,                          // "default"
-        S_ENUM = 70,                             // "enum"
-        S_RETURN = 71,                           // "return"
-        S_GOTO = 72,                             // "goto"
-        S_BREAK = 73,                            // "break"
-        S_CONTINUE = 74,                         // "continue"
-        S_KW_TRUE = 75,                          // "true"
-        S_KW_FALSE = 76,                         // "false"
-        S_FUNC = 77,                             // "func"
-        S_KW_BOOL = 78,                          // "bool"
-        S_KW_STRING = 79,                        // "string"
-        S_KW_INT = 80,                           // "int"
-        S_KW_UINT = 81,                          // "uint"
-        S_KW_INT8 = 82,                          // "int8"
-        S_KW_UINT8 = 83,                         // "uint8"
-        S_KW_INT16 = 84,                         // "int16"
-        S_KW_UINT16 = 85,                        // "uint16"
-        S_KW_FLOAT = 86,                         // "float"
-        S_KW_VOID = 87,                          // "void"
-        S_KW_DOUBLE = 88,                        // "double"
-        S_KW_INT64 = 89,                         // "int64"
-        S_KW_UINT64 = 90,                        // "uint64"
-        S_KW_PACKAGE = 91,                       // "package"
-        S_KW_IMPORT = 92,                        // "import"
-        S_KW_PUBLIC = 93,                        // "public"
-        S_KW_NATIVE = 94,                        // "native"
-        S_KW_CONST = 95,                         // "const"
-        S_KW_CLASS = 96,                         // "class"
-        S_KW_INTERFACE = 97,                     // "interface"
-        S_KW_PRIVATE = 98,                       // "private"
-        S_KW_IN = 99,                            // "in"
-        S_KW_INOUT = 100,                        // "inout"
-        S_KW_OUT = 101,                          // "out"
-        S_KW_NULL = 102,                         // "null"
-        S_NEG = 103,                             // NEG
-        S_CASTP = 104,                           // CASTP
-        S_NOELSE = 105,                          // NOELSE
-        S_YYACCEPT = 106,                        // $accept
-        S_program = 107,                         // program
-        S_package_decl = 108,                    // package_decl
-        S_import_list = 109,                     // import_list
-        S_import_decl = 110,                     // import_decl
-        S_top_items = 111,                       // top_items
-        S_top_item = 112,                        // top_item
-        S_113_1 = 113,                           // $@1
-        S_114_2 = 114,                           // $@2
-        S_top_decl = 115,                        // top_decl
-        S_native_decl = 116,                     // native_decl
-        S_dotted_name = 117,                     // dotted_name
-        S_func_def = 118,                        // func_def
-        S_119_3 = 119,                           // $@3
-        S_enum_decl = 120,                       // enum_decl
-        S_121_4 = 121,                           // $@4
-        S_enum_utype = 122,                      // enum_utype
-        S_enum_items = 123,                      // enum_items
-        S_enum_item_list = 124,                  // enum_item_list
-        S_enum_item = 125,                       // enum_item
-        S_enum_value = 126,                      // enum_value
-        S_top_block = 127,                       // top_block
-        S_block = 128,                           // block
-        S_top_stmt_seq = 129,                    // top_stmt_seq
-        S_stmt_seq = 130,                        // stmt_seq
-        S_top_stmt = 131,                        // top_stmt
-        S_stmt = 132,                            // stmt
-        S_label_stmt = 133,                      // label_stmt
-        S_stmt_common = 134,                     // stmt_common
-        S_var_decl = 135,                        // var_decl
-        S_opt_init = 136,                        // opt_init
-        S_expr_stmt = 137,                       // expr_stmt
-        S_if_stmt = 138,                         // if_stmt
-        S_while_stmt = 139,                      // while_stmt
-        S_do_stmt = 140,                         // do_stmt
-        S_for_stmt = 141,                        // for_stmt
-        S_for_init = 142,                        // for_init
-        S_for_cond = 143,                        // for_cond
-        S_for_post = 144,                        // for_post
-        S_switch_stmt = 145,                     // switch_stmt
-        S_case_seq = 146,                        // case_seq
-        S_case_clause = 147,                     // case_clause
-        S_default_clause = 148,                  // default_clause
-        S_case_body = 149,                       // case_body
-        S_return_stmt = 150,                     // return_stmt
-        S_goto_stmt = 151,                       // goto_stmt
-        S_break_stmt = 152,                      // break_stmt
-        S_continue_stmt = 153,                   // continue_stmt
-        S_opt_semi = 154,                        // opt_semi
-        S_type = 155,                            // type
-        S_ftype = 156,                           // ftype
-        S_params = 157,                          // params
-        S_param_list = 158,                      // param_list
-        S_ident_like = 159,                      // ident_like
-        S_expr = 160,                            // expr
-        S_unary_expr = 161,                      // unary_expr
-        S_primary = 162,                         // primary
-        S_args = 163,                            // args
-        S_arg_list = 164                         // arg_list
+        S_INT64CONST = 9,                        // "int64 constant"
+        S_UINT64CONST = 10,                      // "uint64 constant"
+        S_STRCONST = 11,                         // "string constant"
+        S_HEREDOC = 12,                          // "heredoc string"
+        S_CHARCODE = 13,                         // "character constant"
+        S_PLUS = 14,                             // "+"
+        S_MINUS = 15,                            // "-"
+        S_STAR = 16,                             // "*"
+        S_SLASH = 17,                            // "/"
+        S_PERCENT = 18,                          // "%"
+        S_ASSIGN = 19,                           // "="
+        S_DOT = 20,                              // "."
+        S_EQ = 21,                               // "=="
+        S_NE = 22,                               // "!="
+        S_LT = 23,                               // "<"
+        S_GT = 24,                               // ">"
+        S_LE = 25,                               // "<="
+        S_GE = 26,                               // ">="
+        S_SHL = 27,                              // "<<"
+        S_SHR = 28,                              // ">>"
+        S_SHRA = 29,                             // ">>>"
+        S_AMP = 30,                              // "&"
+        S_BITOR = 31,                            // "|"
+        S_BITXOR = 32,                           // "^"
+        S_TILDE = 33,                            // "~"
+        S_LOGAND = 34,                           // "&&"
+        S_LOGOR = 35,                            // "||"
+        S_LOGXOR = 36,                           // "^^"
+        S_NOT = 37,                              // "!"
+        S_INC = 38,                              // "++"
+        S_DEC = 39,                              // "--"
+        S_QMARK = 40,                            // "?"
+        S_HANDLE = 41,                           // "@"
+        S_COLON = 42,                            // ":"
+        S_SEMI = 43,                             // ";"
+        S_COMMA = 44,                            // ","
+        S_SCOPE = 45,                            // "::"
+        S_LBRACE = 46,                           // "{"
+        S_RBRACE = 47,                           // "}"
+        S_LPAREN = 48,                           // "("
+        S_RPAREN = 49,                           // ")"
+        S_LBRACK = 50,                           // "["
+        S_RBRACK = 51,                           // "]"
+        S_ADDASS = 52,                           // "+="
+        S_SUBASS = 53,                           // "-="
+        S_MULASS = 54,                           // "*="
+        S_DIVASS = 55,                           // "/="
+        S_MODASS = 56,                           // "%="
+        S_ORASS = 57,                            // "|="
+        S_ANDASS = 58,                           // "&="
+        S_XORASS = 59,                           // "^="
+        S_SHLASS = 60,                           // "<<="
+        S_SHRASS = 61,                           // ">>="
+        S_SHRAASS = 62,                          // ">>>="
+        S_CAST = 63,                             // "cast"
+        S_IF = 64,                               // "if"
+        S_ELSE = 65,                             // "else"
+        S_WHILE = 66,                            // "while"
+        S_DO = 67,                               // "do"
+        S_FOR = 68,                              // "for"
+        S_SWITCH = 69,                           // "switch"
+        S_CASE = 70,                             // "case"
+        S_DEFAULT = 71,                          // "default"
+        S_ENUM = 72,                             // "enum"
+        S_RETURN = 73,                           // "return"
+        S_GOTO = 74,                             // "goto"
+        S_BREAK = 75,                            // "break"
+        S_CONTINUE = 76,                         // "continue"
+        S_KW_TRUE = 77,                          // "true"
+        S_KW_FALSE = 78,                         // "false"
+        S_FUNC = 79,                             // "func"
+        S_KW_BOOL = 80,                          // "bool"
+        S_KW_STRING = 81,                        // "string"
+        S_KW_INT = 82,                           // "int"
+        S_KW_UINT = 83,                          // "uint"
+        S_KW_INT8 = 84,                          // "int8"
+        S_KW_UINT8 = 85,                         // "uint8"
+        S_KW_INT16 = 86,                         // "int16"
+        S_KW_UINT16 = 87,                        // "uint16"
+        S_KW_FLOAT = 88,                         // "float"
+        S_KW_VOID = 89,                          // "void"
+        S_KW_DOUBLE = 90,                        // "double"
+        S_KW_INT64 = 91,                         // "int64"
+        S_KW_UINT64 = 92,                        // "uint64"
+        S_KW_PACKAGE = 93,                       // "package"
+        S_KW_IMPORT = 94,                        // "import"
+        S_KW_PUBLIC = 95,                        // "public"
+        S_KW_NATIVE = 96,                        // "native"
+        S_KW_CONST = 97,                         // "const"
+        S_KW_CLASS = 98,                         // "class"
+        S_KW_INTERFACE = 99,                     // "interface"
+        S_KW_PRIVATE = 100,                      // "private"
+        S_KW_IN = 101,                           // "in"
+        S_KW_INOUT = 102,                        // "inout"
+        S_KW_OUT = 103,                          // "out"
+        S_KW_NULL = 104,                         // "null"
+        S_NEG = 105,                             // NEG
+        S_CASTP = 106,                           // CASTP
+        S_NOELSE = 107,                          // NOELSE
+        S_YYACCEPT = 108,                        // $accept
+        S_program = 109,                         // program
+        S_package_decl = 110,                    // package_decl
+        S_import_list = 111,                     // import_list
+        S_import_decl = 112,                     // import_decl
+        S_top_items = 113,                       // top_items
+        S_top_item = 114,                        // top_item
+        S_115_1 = 115,                           // $@1
+        S_116_2 = 116,                           // $@2
+        S_top_decl = 117,                        // top_decl
+        S_native_decl = 118,                     // native_decl
+        S_dotted_name = 119,                     // dotted_name
+        S_func_def = 120,                        // func_def
+        S_121_3 = 121,                           // $@3
+        S_enum_decl = 122,                       // enum_decl
+        S_123_4 = 123,                           // $@4
+        S_enum_utype = 124,                      // enum_utype
+        S_enum_items = 125,                      // enum_items
+        S_enum_item_list = 126,                  // enum_item_list
+        S_enum_item = 127,                       // enum_item
+        S_enum_value = 128,                      // enum_value
+        S_top_block = 129,                       // top_block
+        S_block = 130,                           // block
+        S_top_stmt_seq = 131,                    // top_stmt_seq
+        S_stmt_seq = 132,                        // stmt_seq
+        S_top_stmt = 133,                        // top_stmt
+        S_stmt = 134,                            // stmt
+        S_label_stmt = 135,                      // label_stmt
+        S_stmt_common = 136,                     // stmt_common
+        S_var_decl = 137,                        // var_decl
+        S_opt_init = 138,                        // opt_init
+        S_expr_stmt = 139,                       // expr_stmt
+        S_if_stmt = 140,                         // if_stmt
+        S_while_stmt = 141,                      // while_stmt
+        S_do_stmt = 142,                         // do_stmt
+        S_for_stmt = 143,                        // for_stmt
+        S_for_init = 144,                        // for_init
+        S_for_cond = 145,                        // for_cond
+        S_for_post = 146,                        // for_post
+        S_switch_stmt = 147,                     // switch_stmt
+        S_case_seq = 148,                        // case_seq
+        S_case_clause = 149,                     // case_clause
+        S_default_clause = 150,                  // default_clause
+        S_case_body = 151,                       // case_body
+        S_return_stmt = 152,                     // return_stmt
+        S_goto_stmt = 153,                       // goto_stmt
+        S_break_stmt = 154,                      // break_stmt
+        S_continue_stmt = 155,                   // continue_stmt
+        S_opt_semi = 156,                        // opt_semi
+        S_type = 157,                            // type
+        S_ftype = 158,                           // ftype
+        S_params = 159,                          // params
+        S_param_list = 160,                      // param_list
+        S_ident_like = 161,                      // ident_like
+        S_expr = 162,                            // expr
+        S_unary_expr = 163,                      // unary_expr
+        S_primary = 164,                         // primary
+        S_args = 165,                            // args
+        S_arg_list = 166                         // arg_list
       };
     };
 
@@ -938,6 +944,8 @@ namespace hgl { namespace devil {
       case symbol_kind::S_BITSCONST: // "bit constant"
       case symbol_kind::S_FLOATCONST: // "float constant"
       case symbol_kind::S_DOUBLECONST: // "double constant"
+      case symbol_kind::S_INT64CONST: // "int64 constant"
+      case symbol_kind::S_UINT64CONST: // "uint64 constant"
       case symbol_kind::S_STRCONST: // "string constant"
       case symbol_kind::S_HEREDOC: // "heredoc string"
       case symbol_kind::S_dotted_name: // dotted_name
@@ -1239,6 +1247,8 @@ switch (yykind)
       case symbol_kind::S_BITSCONST: // "bit constant"
       case symbol_kind::S_FLOATCONST: // "float constant"
       case symbol_kind::S_DOUBLECONST: // "double constant"
+      case symbol_kind::S_INT64CONST: // "int64 constant"
+      case symbol_kind::S_UINT64CONST: // "uint64 constant"
       case symbol_kind::S_STRCONST: // "string constant"
       case symbol_kind::S_HEREDOC: // "heredoc string"
       case symbol_kind::S_dotted_name: // dotted_name
@@ -1602,6 +1612,36 @@ switch (yykind)
       make_DOUBLECONST (const std::string& v, const location_type& l)
       {
         return symbol_type (token::DOUBLECONST, v, l);
+      }
+#endif
+#if 201103L <= YY_CPLUSPLUS
+      static
+      symbol_type
+      make_INT64CONST (std::string v, location_type l)
+      {
+        return symbol_type (token::INT64CONST, std::move (v), std::move (l));
+      }
+#else
+      static
+      symbol_type
+      make_INT64CONST (const std::string& v, const location_type& l)
+      {
+        return symbol_type (token::INT64CONST, v, l);
+      }
+#endif
+#if 201103L <= YY_CPLUSPLUS
+      static
+      symbol_type
+      make_UINT64CONST (std::string v, location_type l)
+      {
+        return symbol_type (token::UINT64CONST, std::move (v), std::move (l));
+      }
+#else
+      static
+      symbol_type
+      make_UINT64CONST (const std::string& v, const location_type& l)
+      {
+        return symbol_type (token::UINT64CONST, v, l);
       }
 #endif
 #if 201103L <= YY_CPLUSPLUS
@@ -3389,7 +3429,7 @@ switch (yykind)
     /// Constants.
     enum
     {
-      yylast_ = 864,     ///< Last index in yytable_.
+      yylast_ = 904,     ///< Last index in yytable_.
       yynnts_ = 59,  ///< Number of nonterminal symbols.
       yyfinal_ = 8 ///< Termination state number.
     };
@@ -3447,10 +3487,10 @@ switch (yykind)
       75,    76,    77,    78,    79,    80,    81,    82,    83,    84,
       85,    86,    87,    88,    89,    90,    91,    92,    93,    94,
       95,    96,    97,    98,    99,   100,   101,   102,   103,   104,
-     105
+     105,   106,   107
     };
     // Last valid token kind.
-    const int code_max = 360;
+    const int code_max = 362;
 
     if (t <= 0)
       return symbol_kind::S_YYEOF;
@@ -3499,6 +3539,8 @@ switch (yykind)
       case symbol_kind::S_BITSCONST: // "bit constant"
       case symbol_kind::S_FLOATCONST: // "float constant"
       case symbol_kind::S_DOUBLECONST: // "double constant"
+      case symbol_kind::S_INT64CONST: // "int64 constant"
+      case symbol_kind::S_UINT64CONST: // "uint64 constant"
       case symbol_kind::S_STRCONST: // "string constant"
       case symbol_kind::S_HEREDOC: // "heredoc string"
       case symbol_kind::S_dotted_name: // dotted_name
@@ -3616,6 +3658,8 @@ switch (yykind)
       case symbol_kind::S_BITSCONST: // "bit constant"
       case symbol_kind::S_FLOATCONST: // "float constant"
       case symbol_kind::S_DOUBLECONST: // "double constant"
+      case symbol_kind::S_INT64CONST: // "int64 constant"
+      case symbol_kind::S_UINT64CONST: // "uint64 constant"
       case symbol_kind::S_STRCONST: // "string constant"
       case symbol_kind::S_HEREDOC: // "heredoc string"
       case symbol_kind::S_dotted_name: // dotted_name
@@ -3739,7 +3783,7 @@ switch (yykind)
 
 #line 19 "DevilParser.y"
 } } // hgl::devil
-#line 3743 "generated/DevilParser.hpp"
+#line 3787 "generated/DevilParser.hpp"
 
 
 

@@ -75,6 +75,11 @@ namespace
     int HostTwice(int x){ return x*2; }
     int HostStrlen(const char *s){ return s?static_cast<int>(std::strlen(s)):0; }
 
+    // 阶段8：64 位 / double 宿主函数（供 BindNative 绑定，验证宽参数与宽返回）。
+    int64_t  HostAdd64(int64_t a,int64_t b){ return a+b; }
+    uint64_t HostMul64(uint64_t a,uint64_t b){ return a*b; }
+    double   HostHalf(double x){ return x*0.5; }
+
     bool HasCallNativeConst(const BytecodeFunction *f,const char *name)
     {
         if(!f) return false;
@@ -453,6 +458,304 @@ int main()
         BytecodeModule mod;
         Report(BindNative(mod,"app::add",&HostAdd),"native","first bind");
         Report(!BindNative(mod,"app::add",&HostAdd),"native","duplicate bind rejected");
+    }
+
+    // ═══ 阶段8：64 位整数 / double 值系统 + 严格 '+' + 内建数值→字符串 ═══
+
+    // int64 声明 + 字面量 + 加法
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public int64 main(){ int64 x=5L; int64 y=3L; return x+y; }") && c.BuildProgram(p);
+        Report(built,"i64","build int64 decl+literal");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(ran && vm.GetLastResult().ToInt64()==8,"i64","int64 add",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // uint64 声明 + 字面量 + 加法
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public uint64 main(){ uint64 y=10UL; return y+5UL; }") && c.BuildProgram(p);
+        Report(built,"u64","build uint64 decl+literal");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(ran && vm.GetLastResult().ToUInt64()==15,"u64","uint64 add",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // 大十六进制 int64（>2^32）+ v3 序列化往返
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public int64 main(){ int64 x=0x1FFFFFFFFL; return x; }") && c.BuildProgram(p);
+        Report(built,"i64","build large hex int64");
+        if(built)
+        {
+            std::vector<uint8_t> b1; p.bytecode.Serialize(b1);
+            Program p2; Report(p2.Deserialize(b1),"i64","int64 deserialize");
+            const BytecodeFunction *f=p2.bytecode.GetFunction("app::main");
+            bool has=false;
+            if(f) for(const auto &k:f->constants) if(k.type==TokenType::Int64 && k.data.i64==8589934591LL) has=true;
+            Report(has,"i64","int64 constant preserved");
+            std::vector<uint8_t> b2; Report(p2.Serialize(b2) && b1==b2,"i64","int64 roundtrip byte-identical");
+            BytecodeModule mod; mod.Deserialize(b1);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(ran && vm.GetLastResult().ToInt64()==8589934591LL,"i64","large hex int64 execute",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // int64 乘法（结果超 int32）
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public int64 main(){ int64 a=1000000L; int64 b=1000000L; return a*b; }") && c.BuildProgram(p);
+        Report(built,"i64","build int64 mul");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(ran && vm.GetLastResult().ToInt64()==1000000000000LL,"i64","int64 mul wide",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // int64 取负
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public int64 main(){ int64 x=5L; return -x; }") && c.BuildProgram(p);
+        Report(built,"i64","build int64 neg");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(ran && vm.GetLastResult().ToInt64()==-5,"i64","int64 neg",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // int64 位与（64 位路径）
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public int64 main(){ int64 x=0x1FFFFFFFFL; return x & 0xFFL; }") && c.BuildProgram(p);
+        Report(built,"i64","build int64 bitand");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(ran && vm.GetLastResult().ToInt64()==255,"i64","int64 bitand",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // uint64 左移（混合 uint64/int 操作数）
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public uint64 main(){ uint64 x=1UL; return x << 40; }") && c.BuildProgram(p);
+        Report(built,"u64","build uint64 shl");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(ran && vm.GetLastResult().ToUInt64()==1099511627776ULL,"u64","uint64 shl wide",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // int64 精度比较（>2^53，double 会失真）
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public int main(){ int64 a=9007199254740993L; if(a==9007199254740992L){ return 1; } return 0; }") && c.BuildProgram(p);
+        Report(built,"i64","build int64 precision cmp");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(ran && vm.GetLastResult().ToInt()==0,"i64","int64 precision distinct",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // double 声明 + 加法
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public double main(){ double d=1.5; return d+2.5; }") && c.BuildProgram(p);
+        Report(built,"f64","build double decl+add");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(ran && vm.GetLastResult().ToDouble()==4.0,"f64","double add",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // double 乘法
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public double main(){ double d=1.5; return d*2.0; }") && c.BuildProgram(p);
+        Report(built,"f64","build double mul");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(ran && vm.GetLastResult().ToDouble()==3.0,"f64","double mul",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // native int64 参数 + 返回
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public native int64 add64(int64 a,int64 b); public int64 main(){ return add64(4000000000L,3000000000L); }") && c.BuildProgram(p);
+        Report(built,"i64","build native int64");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            Report(BindNative(mod,"app::add64",&HostAdd64),"i64","bind native int64");
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(ran && vm.GetLastResult().ToInt64()==7000000000LL,"i64","native int64 wide return",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // native uint64 参数 + 返回
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public native uint64 mul64(uint64 a,uint64 b); public uint64 main(){ return mul64(4000000000UL,2UL); }") && c.BuildProgram(p);
+        Report(built,"u64","build native uint64");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            Report(BindNative(mod,"app::mul64",&HostMul64),"u64","bind native uint64");
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(ran && vm.GetLastResult().ToUInt64()==8000000000ULL,"u64","native uint64 wide return",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // native double 参数 + 返回（xmm0）
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public native double half(double x); public double main(){ return half(9.0); }") && c.BuildProgram(p);
+        Report(built,"f64","build native double");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            Report(BindNative(mod,"app::half",&HostHalf),"f64","bind native double");
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(ran && vm.GetLastResult().ToDouble()==4.5,"f64","native double xmm0 return",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // 严格 '+'：string + 数值 → 受控运行期错误
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public string main(){ return \"x\"+5; }") && c.BuildProgram(p);
+        Report(built,"strict","build mixed + compiles");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(!ran && vm.GetError().find("type mismatch")!=std::string::npos,"strict","string+numeric controlled error",ran?"unexpected success":vm.GetError().c_str());
+        }
+    }
+
+    // 严格 '+'：string 局部 + 数值（融合路径）→ 受控错误
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public string main(){ string s=\"x\"; return s+5; }") && c.BuildProgram(p);
+        Report(built,"strict","build mixed local + compiles");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(!ran && vm.GetError().find("type mismatch")!=std::string::npos,"strict","string local+numeric error",ran?"unexpected success":vm.GetError().c_str());
+        }
+    }
+
+    // 内建 itos：string + itos(5) 拼接
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public string main(){ return \"x\"+itos(5); }") && c.BuildProgram(p);
+        Report(built,"builtin","build itos concat");
+        if(built)
+        {
+            const BytecodeFunction *f=p.bytecode.GetFunction("app::main");
+            Report(HasCallNativeConst(f,"$builtin::itos"),"builtin","itos emits CallNative");
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(ran && vm.GetLastResult().ToString()=="x5","builtin","itos concat result",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // 内建 itos：int64 最大值格式化
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public string main(){ return itos(9223372036854775807L); }") && c.BuildProgram(p);
+        Report(built,"builtin","build itos int64 max");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(ran && vm.GetLastResult().ToString()=="9223372036854775807","builtin","itos int64 max",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // 内建 utos：uint64 最大值格式化
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public string main(){ return utos(18446744073709551615UL); }") && c.BuildProgram(p);
+        Report(built,"builtin","build utos uint64 max");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(ran && vm.GetLastResult().ToString()=="18446744073709551615","builtin","utos uint64 max",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // 内建 ftos / dtos
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public string main(){ return ftos(1.5f)+\",\"+dtos(2.5); }") && c.BuildProgram(p);
+        Report(built,"builtin","build ftos+dtos");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(ran && vm.GetLastResult().ToString()=="1.5,2.5","builtin","ftos/dtos result",ran?nullptr:vm.GetError().c_str());
+        }
     }
 
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;

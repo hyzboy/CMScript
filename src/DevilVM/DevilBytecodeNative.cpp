@@ -23,6 +23,12 @@ namespace hgl::devil
                 case TokenType::UInt16:
                     out_param.u=value.ToUInt();
                     return true;
+                case TokenType::Int64:
+                    out_param.si64=value.ToInt64();
+                    return true;
+                case TokenType::UInt64:
+                    out_param.ui64=value.ToUInt64();
+                    return true;
                 case TokenType::Float:
                     out_param.f=value.ToFloat();
                     return true;
@@ -96,6 +102,22 @@ namespace hgl::devil
             uint ret=0;
             map->Call(params.data(),param_size,&ret);
             out_value=AstValue::MakeUInt(ret);
+            return true;
+        }
+
+        if(map->result==TokenType::Int64)
+        {
+            int64 ret=0;
+            map->Call(params.data(),param_size,&ret);
+            out_value=AstValue::MakeInt64(ret);
+            return true;
+        }
+
+        if(map->result==TokenType::UInt64)
+        {
+            uint64 ret=0;
+            map->Call(params.data(),param_size,&ret);
+            out_value=AstValue::MakeUInt64(ret);
             return true;
         }
 

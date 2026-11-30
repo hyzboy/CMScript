@@ -25,10 +25,13 @@ namespace hgl::devil
             Int,
             Int8,
             Int16,
+            Int64,
             UInt,
             UInt8,
             UInt16,
+            UInt64,
             Float,
+            Double,
             String
         };
 
@@ -48,10 +51,13 @@ namespace hgl::devil
         template<> struct BindTypeTraits<int>           { static constexpr BindType value = BindType::Int; };
         template<> struct BindTypeTraits<std::int8_t>   { static constexpr BindType value = BindType::Int8; };
         template<> struct BindTypeTraits<std::int16_t>  { static constexpr BindType value = BindType::Int16; };
+        template<> struct BindTypeTraits<std::int64_t>  { static constexpr BindType value = BindType::Int64; };
         template<> struct BindTypeTraits<unsigned int>  { static constexpr BindType value = BindType::UInt; };
         template<> struct BindTypeTraits<std::uint8_t>  { static constexpr BindType value = BindType::UInt8; };
         template<> struct BindTypeTraits<std::uint16_t> { static constexpr BindType value = BindType::UInt16; };
+        template<> struct BindTypeTraits<std::uint64_t> { static constexpr BindType value = BindType::UInt64; };
         template<> struct BindTypeTraits<float>         { static constexpr BindType value = BindType::Float; };
+        template<> struct BindTypeTraits<double>        { static constexpr BindType value = BindType::Double; };
         template<> struct BindTypeTraits<char *>        { static constexpr BindType value = BindType::String; };
         template<> struct BindTypeTraits<const char *>  { static constexpr BindType value = BindType::String; };
 
