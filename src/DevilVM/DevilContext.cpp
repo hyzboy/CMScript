@@ -1,6 +1,7 @@
 ﻿#include <hgl/devil/DevilContext.h>
 #include <hgl/devil/DevilModule.h>
 #include "DevilFunc.h"
+#include "DevilNumber.h"
 
 namespace hgl::devil
 {
@@ -43,8 +44,8 @@ namespace hgl::devil
         if(args.size()!=params.size())
         {
             LogError("%s",("param count mismatch: func="+func->func_name
-                +" expected="+std::to_string(params.size())
-                +" got="+std::to_string(args.size())).c_str());
+                +" expected="+NumberToString(params.size())
+                +" got="+NumberToString(args.size())).c_str());
             return AstValue::MakeVoid();
         }
 
@@ -137,9 +138,9 @@ namespace hgl::devil
             if(res.flow==ExecFlow::Break || res.flow==ExecFlow::Continue)
             {
                 LogError("%s",("exec failed: func="+current_func
-                    +" index="+std::to_string(current_index)
-                    +(ctx.current_loc.line>0?" line="+std::to_string(ctx.current_loc.line):std::string())
-                    +(ctx.current_loc.column>0?" column="+std::to_string(ctx.current_loc.column):std::string())
+                    +" index="+NumberToString(current_index)
+                    +(ctx.current_loc.line>0?" line="+NumberToString(ctx.current_loc.line):std::string())
+                    +(ctx.current_loc.column>0?" column="+NumberToString(ctx.current_loc.column):std::string())
                     +(!ctx.current_loc.line_text.empty()?"\n"+ctx.current_loc.line_text+"\n"+ctx.current_loc.caret_line:std::string())
                     +" error=break/continue used outside loop").c_str());
                 State=dvsStop;
@@ -148,9 +149,9 @@ namespace hgl::devil
             }
 
             LogError("%s",("exec failed: func="+current_func
-                +" index="+std::to_string(current_index)
-                +(ctx.current_loc.line>0?" line="+std::to_string(ctx.current_loc.line):std::string())
-                +(ctx.current_loc.column>0?" column="+std::to_string(ctx.current_loc.column):std::string())
+                +" index="+NumberToString(current_index)
+                +(ctx.current_loc.line>0?" line="+NumberToString(ctx.current_loc.line):std::string())
+                +(ctx.current_loc.column>0?" column="+NumberToString(ctx.current_loc.column):std::string())
                 +(!ctx.current_loc.line_text.empty()?"\n"+ctx.current_loc.line_text+"\n"+ctx.current_loc.caret_line:std::string())
                 +" error="+res.error).c_str());
             State=dvsStop;

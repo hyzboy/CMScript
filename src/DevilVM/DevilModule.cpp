@@ -1,5 +1,6 @@
 ﻿#include <hgl/devil/DevilModule.h>
 #include "DevilCommand.h"
+#include "DevilNumber.h"
 #include "DevilParse.h"
 #include "DevilBytecodeBuilder.h"
 #include "DevilFunc.h"
@@ -111,7 +112,7 @@ namespace devil
 
             LogInfo("%s",
                 ("映射函数成功，参数"
-                 +std::to_string(static_cast<int>(dfm->param.size()))
+                 +NumberToString(static_cast<int>(dfm->param.size()))
                  +"个:"+func_intro).c_str());
         }
         #endif//_DEBUG
@@ -332,7 +333,7 @@ namespace devil
     {
         int n=static_cast<int>(prop_map.size());
 
-        LogInfo("%s",("\n映射属性列表数量:"+std::to_string(n)).c_str());
+        LogInfo("%s",("\n映射属性列表数量:"+NumberToString(n)).c_str());
 
         int i=0;
         for(const auto &kv:prop_map)
@@ -341,7 +342,7 @@ namespace devil
             const PropertyMap *dpm=kv.second;
 
             LogInfo("%s",
-                ("\t"+std::to_string(i)
+                ("\t"+NumberToString(i)
                  +"\t"+std::string(GetTokenName(dpm->type))
                  +"\t"+name).c_str());
             ++i;
@@ -352,7 +353,7 @@ namespace devil
     {
         int n=static_cast<int>(func_map.size());
 
-        LogInfo("%s",("\n映射函数列表数量:"+std::to_string(n)).c_str());
+        LogInfo("%s",("\n映射函数列表数量:"+NumberToString(n)).c_str());
 
         int i=0;
         for(const auto &kv:func_map)
@@ -363,7 +364,7 @@ namespace devil
 
             //str.Sprintf(u"\t%d\t%8s %s(",i,GetTokenName(dfm->result),name.wc_str());
             str.push_back('\t');
-            str+=std::to_string(i);
+            str+=NumberToString(i);
             str.push_back('\t');
             str+=GetTokenName(dfm->result);
             str.push_back(' ');
@@ -389,7 +390,7 @@ namespace devil
     {
         int n=static_cast<int>(script_func.size());
 
-        LogInfo("%s",("\n脚本函数列表数量:"+std::to_string(n)).c_str());
+        LogInfo("%s",("\n脚本函数列表数量:"+NumberToString(n)).c_str());
 
         int i=0;
         for(const auto &kv:script_func)
@@ -397,7 +398,7 @@ namespace devil
             const std::string &name=kv.first;
 
             LogInfo("%s",
-                ("\t"+std::to_string(i)+"\t"+name).c_str());
+                ("\t"+NumberToString(i)+"\t"+name).c_str());
             ++i;
         }
     }

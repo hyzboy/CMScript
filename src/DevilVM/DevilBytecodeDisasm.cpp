@@ -1,5 +1,6 @@
 ﻿#include <hgl/devil/DevilBytecode.h>
 #include "as_tokenizer.h"
+#include "DevilNumber.h"
 #include <sstream>
 
 namespace hgl::devil
@@ -13,12 +14,12 @@ namespace hgl::devil
                 case TokenType::Bool: return value.ToBool()?"true":"false";
                 case TokenType::Int:
                 case TokenType::Int8:
-                case TokenType::Int16: return std::to_string(value.ToInt());
+                case TokenType::Int16: return NumberToString(value.ToInt());
                 case TokenType::UInt:
                 case TokenType::UInt8:
-                case TokenType::UInt16: return std::to_string(value.ToUInt());
-                case TokenType::Float: return std::to_string(value.ToFloat());
-                case TokenType::Double: return std::to_string(value.ToDouble());
+                case TokenType::UInt16: return NumberToString(value.ToUInt());
+                case TokenType::Float: return NumberToString(value.ToFloat());
+                case TokenType::Double: return NumberToString(value.ToDouble());
                 case TokenType::String: return "\""+value.ToString()+"\"";
                 case TokenType::Void: return "void";
                 default: return "?";

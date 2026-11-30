@@ -1,6 +1,7 @@
 ﻿#include "DevilAst.h"
 #include "DevilCommand.h"
 #include "DevilFunc.h"
+#include "DevilNumber.h"
 #include <hgl/devil/DevilModule.h>
 #include <hgl/devil/DevilContext.h>
 #include <hgl/devil/DevilValue.h>
@@ -272,13 +273,13 @@ namespace hgl::devil
         if(type==TokenType::Bool)
             return data.b?"true":"false";
         if(type==TokenType::Int || type==TokenType::Int8 || type==TokenType::Int16)
-            return std::to_string(data.i);
+            return NumberToString(data.i);
         if(type==TokenType::UInt || type==TokenType::UInt8 || type==TokenType::UInt16)
-            return std::to_string(data.u);
+            return NumberToString(data.u);
         if(type==TokenType::Float)
-            return std::to_string(data.f);
+            return NumberToString(data.f);
         if(type==TokenType::Double)
-            return std::to_string(data.d);
+            return NumberToString(data.d);
         return std::string();
     }
 

@@ -1,5 +1,6 @@
 ﻿#include "DevilParse.h"
 #include "DevilFunc.h"
+#include "DevilNumber.h"
 #include <hgl/devil/DevilModule.h>
 #include <cstring>
 #include <unordered_set>
@@ -233,7 +234,7 @@ namespace hgl::devil
         {
             SourceLocationInfo loc=BuildSourceLocation(source_start,last_token_start?last_token_start:source_cur);
             LogWarning("%s",("explicit cast used at "
-                +std::to_string(loc.line)+":"+std::to_string(loc.column)
+                +NumberToString(loc.line)+":"+NumberToString(loc.column)
                 +"\n"+loc.line_text+"\n"+loc.caret_line).c_str());
 
             std::string tmp;
@@ -257,13 +258,37 @@ namespace hgl::devil
             return ParseCallOrIdentifier(name);
 
         if(type==TokenType::IntConstant)
-            return std::make_unique<LiteralExpr>(AstValue::MakeInt(static_cast<int32_t>(std::stoi(name))));
+        {
+            int32_t v=0;
+            if(!hgl::stoi(name.c_str(),v))
+            {
+                LogError("%s",("invalid integer constant: "+name).c_str());
+                return nullptr;
+            }
+            return std::make_unique<LiteralExpr>(AstValue::MakeInt(v));
+        }
 
         if(type==TokenType::FloatConstant)
-            return std::make_unique<LiteralExpr>(AstValue::MakeFloat(static_cast<float>(std::stof(name))));
+        {
+            float v=0;
+            if(!hgl::etof(name.c_str(),v))
+            {
+                LogError("%s",("invalid float constant: "+name).c_str());
+                return nullptr;
+            }
+            return std::make_unique<LiteralExpr>(AstValue::MakeFloat(v));
+        }
 
         if(type==TokenType::DoubleConstant)
-            return std::make_unique<LiteralExpr>(AstValue::MakeDouble(static_cast<double>(std::stod(name))));
+        {
+            double v=0;
+            if(!hgl::etof(name.c_str(),v))
+            {
+                LogError("%s",("invalid double constant: "+name).c_str());
+                return nullptr;
+            }
+            return std::make_unique<LiteralExpr>(AstValue::MakeDouble(v));
+        }
 
         if(type==TokenType::True)
             return std::make_unique<LiteralExpr>(AstValue::MakeBool(true));
@@ -291,7 +316,7 @@ namespace hgl::devil
                 GetToken(TokenType::CloseParanthesis,name);
                 SourceLocationInfo loc=BuildSourceLocation(source_start,paren_start?paren_start:source_cur);
                 LogWarning("%s",("explicit cast used at "
-                    +std::to_string(loc.line)+":"+std::to_string(loc.column)
+                    +NumberToString(loc.line)+":"+NumberToString(loc.column)
                     +"\n"+loc.line_text+"\n"+loc.caret_line).c_str());
 
                 std::unique_ptr<Expr> expr=ParseUnary();
@@ -804,7 +829,12 @@ namespace hgl::devil
 
             if(t==TokenType::IntConstant)
             {
-                long long v=std::stoll(tmp);
+                long long v=0;
+                if(!hgl::stoi(tmp.c_str(),v))
+                {
+                    LogError("%s",("invalid enum value: "+tmp).c_str());
+                    return false;
+                }
                 if(negative)
                     v=-v;
                 out_i=static_cast<int32_t>(v);
@@ -819,7 +849,15 @@ namespace hgl::devil
                     LogError("%s","enum value cannot be negative hex");
                     return false;
                 }
-                unsigned long long v=std::stoull(tmp,nullptr,0);
+                const char *hex=tmp.c_str();
+                if(tmp.size()>=2 && hex[0]=='0' && (hex[1]=='x'||hex[1]=='X'))
+                    hex+=2;
+                unsigned long long v=0;
+                if(!hgl::xtou(hex,v))
+                {
+                    LogError("%s",("invalid enum value: "+tmp).c_str());
+                    return false;
+                }
                 out_i=static_cast<int32_t>(v);
                 out_u=static_cast<uint32_t>(v);
                 return true;
@@ -1100,7 +1138,7 @@ namespace hgl::devil
                 +" intro='"+name+"' next="
                 +std::string(asGetTokenDefinition(next_type))
                 +" next_intro='"+next+"' top_level="+(top_level?"1":"0")
-                +" at "+std::to_string(loc.line)+":"+std::to_string(loc.column)
+                +" at "+NumberToString(loc.line)+":"+NumberToString(loc.column)
                 +"\n"+loc.line_text+"\n"+loc.caret_line).c_str());
         }
 
@@ -1115,9 +1153,9 @@ namespace hgl::devil
             +" intro='"+name+"' next="
             +std::string(asGetTokenDefinition(next_type))
             +" next_intro='"+next_intro+"' top_level="+(top_level?"1":"0")
-            +" remaining="+std::to_string(source_length)
+            +" remaining="+NumberToString(source_length)
             +" preview='"+preview+"'"
-            +" at "+std::to_string(loc.line)+":"+std::to_string(loc.column)
+            +" at "+NumberToString(loc.line)+":"+NumberToString(loc.column)
             +"\n"+loc.line_text+"\n"+loc.caret_line).c_str());
         return nullptr;
     }
@@ -1168,7 +1206,7 @@ namespace hgl::devil
                 {
                     SourceLocationInfo loc=BuildSourceLocation(source_start,last_token_start?last_token_start:source_cur);
                     LogError("%s",("function param type expected at "
-                        +std::to_string(loc.line)+":"+std::to_string(loc.column)
+                        +NumberToString(loc.line)+":"+NumberToString(loc.column)
                         +" got="+std::string(asGetTokenDefinition(type))
                         +" intro='"+type_name+"'\n"
                         +loc.line_text+"\n"+loc.caret_line).c_str());
@@ -1180,7 +1218,7 @@ namespace hgl::devil
                 {
                     SourceLocationInfo loc=BuildSourceLocation(source_start,last_token_start?last_token_start:source_cur);
                     LogError("%s",("function param name expected at "
-                        +std::to_string(loc.line)+":"+std::to_string(loc.column)
+                        +NumberToString(loc.line)+":"+NumberToString(loc.column)
                         +" intro='"+param_name+"'\n"
                         +loc.line_text+"\n"+loc.caret_line).c_str());
                     return false;

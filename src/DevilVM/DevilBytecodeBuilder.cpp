@@ -1,4 +1,5 @@
 ﻿#include "DevilBytecodeBuilder.h"
+#include "DevilNumber.h"
 #include <hgl/devil/DevilModule.h>
 
 namespace hgl::devil
@@ -797,7 +798,7 @@ namespace hgl::devil
             if(!BuildExpr(func,sw->GetExpr()))
                 return false;
 
-            const std::string temp_name="$switch_tmp_"+std::to_string(locals.size());
+            const std::string temp_name="$switch_tmp_"+NumberToString(locals.size());
             const int32_t temp_local=AddLocal(temp_name);
             Emit(func,OpCode::StoreLocal,temp_local);
 
