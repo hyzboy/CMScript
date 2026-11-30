@@ -246,6 +246,7 @@ namespace hgl::devil
         decl.name=name;
         decl.return_type=ResolveType(ret,loc);
         decl.is_public=(cur_visibility==DevilVisibility::Public);
+        decl.loc=MakeLoc(loc);
         cur_visibility=DevilVisibility::Package;
 
         for(size_t i=0;i<params.names.size();i++)
@@ -279,6 +280,7 @@ namespace hgl::devil
 
         cur_func=new Func(module,name);
         cur_func->is_public=(cur_visibility==DevilVisibility::Public);
+        cur_func->loc=MakeLoc(loc);
         cur_visibility=DevilVisibility::Package;
         cur_func->SetReturnType(ResolveType(ret,loc));
         if(has_error)
@@ -372,6 +374,7 @@ namespace hgl::devil
         enum_builder=ScriptEnum();
         enum_builder.underlying=underlying;
         enum_builder.is_public=(cur_visibility==DevilVisibility::Public);
+        enum_builder.loc=MakeLoc(loc);
         cur_visibility=DevilVisibility::Package;
         enum_next=0;
         return true;

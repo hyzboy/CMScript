@@ -12,6 +12,7 @@
 #include <hgl/log/Log.h>
 #include <hgl/platform/compiler/EventFunc.h>
 #include <hgl/devil/DevilBytecode.h>
+#include <hgl/devil/DevilSourceLocation.h>
 
 namespace hgl::devil
 {
@@ -70,6 +71,7 @@ namespace hgl::devil
     {
         TokenType underlying=TokenType::Int;
         bool is_public=false;
+        SourceLocation loc;
         ankerl::unordered_dense::map<std::string,AstValue> values;
     };
 
@@ -100,6 +102,7 @@ namespace hgl::devil
             std::string name;
             TokenType return_type=TokenType::Void;
             bool is_public=false;
+            SourceLocation loc;
             std::vector<std::pair<TokenType,std::string>> params;
         };
 
@@ -125,6 +128,8 @@ namespace hgl::devil
         virtual ~Module()=default;
 
         Func *GetScriptFunc(const std::string &);
+        const ankerl::unordered_dense::map<std::string,Func *> &GetScriptFuncs() const{return script_func;}
+        const ankerl::unordered_dense::map<std::string,ScriptEnum> &GetScriptEnums() const{return script_enums;}
         FuncMap *GetFuncMap(const std::string &);
         PropertyMap *GetPropertyMap(const std::string &);
         BytecodeModule *GetBytecodeModule(){return &bytecode_module;}

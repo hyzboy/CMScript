@@ -2,6 +2,7 @@
 
 #include <hgl/devil/DevilToken.h>
 #include <hgl/devil/DevilValue.h>
+#include <hgl/devil/DevilSourceLocation.h>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -15,14 +16,6 @@ namespace hgl::devil
     class Module;
     class Context;
     class Func;
-
-    struct SourceLocation
-    {
-        int line=0;
-        int column=0;
-        std::string line_text;
-        std::string caret_line;
-    };
 
     struct ExecContext
     {
