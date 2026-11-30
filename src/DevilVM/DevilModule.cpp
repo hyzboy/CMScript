@@ -249,6 +249,7 @@ namespace devil
         package_name.clear();
         imports.clear();
         native_decls.clear();
+        global_decls.clear();
     }
 
 #ifdef _DEBUG

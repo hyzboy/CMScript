@@ -28,6 +28,8 @@ namespace hgl::devil
             return false;
         }
 
+        for(const auto &kv:host_globals_)   // 重新应用宿主全局绑定（Clear 已清表；支持先 MapProperty 后 Load）
+            module_.BindGlobalAddress(kv.first,kv.second);
         return true;
     }
 
@@ -46,6 +48,8 @@ namespace hgl::devil
             return false;
         }
 
+        for(const auto &kv:host_globals_)   // 重新应用宿主全局绑定（Clear 已清表；支持先 MapProperty 后 Load）
+            module_.BindGlobalAddress(kv.first,kv.second);
         return true;
     }
 
@@ -61,6 +65,7 @@ namespace hgl::devil
         }
 
         host_globals_.emplace(qualified_name,addr);
+        module_.BindGlobalAddress(qualified_name,addr);   // 阶段9：接入执行（LoadGlobal/StoreGlobal 经此读写宿主）
         return true;
     }
 

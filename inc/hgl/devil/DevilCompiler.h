@@ -46,6 +46,7 @@ namespace hgl::devil
         std::vector<TokenType> param_types;
         SourceLocation loc;
         ankerl::unordered_dense::map<std::string,AstValue> enum_members; // 仅 Enum：成员名→值（跨包解析）
+        AstValue global_init=AstValue::MakeVoid();                       // 仅 Global：常量初始化值（解析期求值）
     };
 
     // 包 = 命名空间。可调用(func/native)、枚举、全局各自独立命名空间。

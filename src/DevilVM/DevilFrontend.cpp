@@ -267,6 +267,172 @@ namespace hgl::devil
         return true;
     }
 
+    namespace
+    {
+        // 按声明类型强转常量值（与 VM CastToType 语义一致）。
+        AstValue ConstCastValue(const AstValue &v,TokenType t)
+        {
+            switch(t)
+            {
+                case TokenType::Bool:return AstValue::MakeBool(v.ToBool());
+                case TokenType::Int:case TokenType::Int8:case TokenType::Int16:return AstValue::MakeInt(v.ToInt());
+                case TokenType::UInt:case TokenType::UInt8:case TokenType::UInt16:return AstValue::MakeUInt(v.ToUInt());
+                case TokenType::Int64:return AstValue::MakeInt64(v.ToInt64());
+                case TokenType::UInt64:return AstValue::MakeUInt64(v.ToUInt64());
+                case TokenType::Float:return AstValue::MakeFloat(v.ToFloat());
+                case TokenType::Double:return AstValue::MakeDouble(v.ToDouble());
+                case TokenType::String:return AstValue::MakeString(v.ToString());
+                default:return v;
+            }
+        }
+
+        bool EvalConstBinary(TokenType op,const AstValue &l,const AstValue &r,AstValue &out,std::string &err)
+        {
+            if(op==TokenType::And){out=AstValue::MakeBool(l.ToBool()&&r.ToBool());return true;}
+            if(op==TokenType::Or){out=AstValue::MakeBool(l.ToBool()||r.ToBool());return true;}
+            if(op==TokenType::Plus && l.type==TokenType::String && r.type==TokenType::String)
+            {out=AstValue::MakeString(l.ToString()+r.ToString());return true;}
+
+            const bool is_float=(l.type==TokenType::Float||l.type==TokenType::Double||
+                                 r.type==TokenType::Float||r.type==TokenType::Double);
+            if(is_float)
+            {
+                const double a=l.ToDouble(),b=r.ToDouble();
+                switch(op)
+                {
+                    case TokenType::Plus:out=AstValue::MakeDouble(a+b);return true;
+                    case TokenType::Minus:out=AstValue::MakeDouble(a-b);return true;
+                    case TokenType::Star:out=AstValue::MakeDouble(a*b);return true;
+                    case TokenType::Slash:
+                        if(b==0){err="division by zero in global initializer";return false;}
+                        out=AstValue::MakeDouble(a/b);return true;
+                    case TokenType::Equal:out=AstValue::MakeBool(a==b);return true;
+                    case TokenType::NotEqual:out=AstValue::MakeBool(a!=b);return true;
+                    case TokenType::LessThan:out=AstValue::MakeBool(a<b);return true;
+                    case TokenType::LessThanOrEqual:out=AstValue::MakeBool(a<=b);return true;
+                    case TokenType::GreaterThan:out=AstValue::MakeBool(a>b);return true;
+                    case TokenType::GreaterThanOrEqual:out=AstValue::MakeBool(a>=b);return true;
+                    default:err="unsupported operator in global initializer";return false;
+                }
+            }
+
+            const int64_t a=l.ToInt64(),b=r.ToInt64();
+            switch(op)
+            {
+                case TokenType::Plus:out=AstValue::MakeInt64(a+b);return true;
+                case TokenType::Minus:out=AstValue::MakeInt64(a-b);return true;
+                case TokenType::Star:out=AstValue::MakeInt64(a*b);return true;
+                case TokenType::Slash:
+                    if(b==0){err="division by zero in global initializer";return false;}
+                    out=AstValue::MakeInt64(a/b);return true;
+                case TokenType::Percent:
+                    if(b==0){err="division by zero in global initializer";return false;}
+                    out=AstValue::MakeInt64(a%b);return true;
+                case TokenType::Amp:out=AstValue::MakeInt64(a&b);return true;
+                case TokenType::BitOr:out=AstValue::MakeInt64(a|b);return true;
+                case TokenType::BitXor:out=AstValue::MakeInt64(a^b);return true;
+                case TokenType::BitShiftLeft:out=AstValue::MakeInt64(a<<b);return true;
+                case TokenType::BitShiftRight:
+                case TokenType::BitShiftRightArith:out=AstValue::MakeInt64(a>>b);return true;
+                case TokenType::Equal:out=AstValue::MakeBool(a==b);return true;
+                case TokenType::NotEqual:out=AstValue::MakeBool(a!=b);return true;
+                case TokenType::LessThan:out=AstValue::MakeBool(a<b);return true;
+                case TokenType::LessThanOrEqual:out=AstValue::MakeBool(a<=b);return true;
+                case TokenType::GreaterThan:out=AstValue::MakeBool(a>b);return true;
+                case TokenType::GreaterThanOrEqual:out=AstValue::MakeBool(a>=b);return true;
+                default:err="unsupported operator in global initializer";return false;
+            }
+        }
+
+        // 常量初始化求值（解析期）：字面量/枚举值/一元/二元/转换；
+        // 标识符/调用/赋值等非常量表达式返回 false（受控诊断）。
+        bool EvalConstExpr(const Expr *e,AstValue &out,std::string &err)
+        {
+            if(!e){err="missing global initializer";return false;}
+            if(const auto *lit=dynamic_cast<const LiteralExpr*>(e)){out=lit->GetValue();return true;}
+            if(const auto *ev=dynamic_cast<const EnumValueExpr*>(e))
+            {
+                const AstValue &v=ev->GetValue();
+                if(v.type==TokenType::Void){err="global initializer must be a constant expression";return false;}
+                out=v;return true;
+            }
+            if(const auto *u=dynamic_cast<const UnaryExpr*>(e))
+            {
+                AstValue v;
+                if(!EvalConstExpr(u->GetExpr(),v,err))return false;
+                switch(u->GetOp())
+                {
+                    case TokenType::Plus:out=v;return true;
+                    case TokenType::Minus:
+                        if(v.type==TokenType::Double)out=AstValue::MakeDouble(-v.ToDouble());
+                        else if(v.type==TokenType::Float)out=AstValue::MakeFloat(-v.ToFloat());
+                        else out=AstValue::MakeInt64(-v.ToInt64());
+                        return true;
+                    case TokenType::Not:out=AstValue::MakeBool(!v.ToBool());return true;
+                    case TokenType::BitNot:out=AstValue::MakeInt64(~v.ToInt64());return true;
+                    default:err="unsupported unary operator in global initializer";return false;
+                }
+            }
+            if(const auto *b=dynamic_cast<const BinaryExpr*>(e))
+            {
+                AstValue l,r;
+                if(!EvalConstExpr(b->GetLeft(),l,err))return false;
+                if(!EvalConstExpr(b->GetRight(),r,err))return false;
+                return EvalConstBinary(b->GetOp(),l,r,out,err);
+            }
+            if(const auto *c=dynamic_cast<const CastExpr*>(e))
+            {
+                AstValue v;
+                if(!EvalConstExpr(c->GetValue(),v,err))return false;
+                out=ConstCastValue(v,c->GetTargetType());
+                return true;
+            }
+            err="global initializer must be a constant expression";
+            return false;
+        }
+    }//anonymous namespace
+
+    bool DevilParseDriver::DeclareGlobal(const location_type &loc,const TypeSpec &type,const std::string &name,std::unique_ptr<Expr> init)
+    {
+        const TokenType resolved=ResolveType(type,loc);
+        if(resolved==TokenType::Void)
+        {
+            Error(loc,"global variable cannot have void type: "+name);
+            return false;
+        }
+        if(module->FindGlobalDecl(name) || module->GetScriptFunc(name) ||
+           module->FindNativeDecl(name) || module->GetScriptEnum(name))
+        {
+            Error(loc,"duplicate global name: "+name);
+            return false;
+        }
+
+        Module::GlobalDecl decl;
+        decl.name=name;
+        decl.type=resolved;
+        decl.is_public=(cur_visibility==DevilVisibility::Public);
+        decl.loc=MakeLoc(loc);
+        cur_visibility=DevilVisibility::Package;
+
+        if(init)
+        {
+            std::string err;
+            AstValue v;
+            if(!EvalConstExpr(init.get(),v,err))
+            {
+                Error(loc,err+": "+name);
+                return false;
+            }
+            decl.init_value=ConstCastValue(v,resolved);
+        }
+
+        if(has_error)
+            return false;
+
+        module->AddGlobalDecl(std::move(decl));
+        return true;
+    }
+
     // ── 函数 ──────────────────────────────────────────────────────────
 
     bool DevilParseDriver::BeginFunc(const location_type &loc,const TypeSpec &ret,const std::string &name,ParamList params)

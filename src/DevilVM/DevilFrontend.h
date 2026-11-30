@@ -81,6 +81,7 @@ namespace hgl::devil
         bool AddImport(const location_type &loc,const std::string &name);
         bool CheckPackagePrefix(const location_type &loc,const std::string &pkg);
         bool DeclareNative(const location_type &loc,const TypeSpec &ret,const std::string &name,ParamList params);
+        bool DeclareGlobal(const location_type &loc,const TypeSpec &type,const std::string &name,std::unique_ptr<Expr> init);
 
         // ── 函数 ──────────────────────────────────────────────────────
         bool BeginFunc(const location_type &loc,const TypeSpec &ret,const std::string &name,ParamList params);

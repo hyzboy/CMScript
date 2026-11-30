@@ -1011,133 +1011,142 @@ namespace hgl { namespace devil {
 #line 1012 "generated/DevilParser.cpp"
     break;
 
-  case 16: // native_decl: "native" ftype "identifier" "(" params ")" ";"
-#line 226 "DevilParser.y"
+  case 17: // global_var_decl: ftype "identifier" opt_init ";"
+#line 228 "DevilParser.y"
       {
-          if(!drv->DeclareNative(yystack_[4].location, yystack_[5].value.as < hgl::devil::TypeSpec > (), yystack_[4].value.as < std::string > (), std::move(yystack_[2].value.as < hgl::devil::ParamList > ())))
+          if(!drv->DeclareGlobal(yystack_[2].location, yystack_[3].value.as < hgl::devil::TypeSpec > (), yystack_[2].value.as < std::string > (), std::move(yystack_[1].value.as < std::unique_ptr<hgl::devil::Expr> > ())))
               YYABORT;
       }
 #line 1021 "generated/DevilParser.cpp"
     break;
 
-  case 17: // dotted_name: ident_like
-#line 235 "DevilParser.y"
-                                    { yylhs.value.as < std::string > () = std::move(yystack_[0].value.as < std::string > ()); }
-#line 1027 "generated/DevilParser.cpp"
-    break;
-
-  case 18: // dotted_name: dotted_name "." ident_like
-#line 236 "DevilParser.y"
-                                    { yylhs.value.as < std::string > () = yystack_[2].value.as < std::string > () + "." + yystack_[0].value.as < std::string > (); }
-#line 1033 "generated/DevilParser.cpp"
-    break;
-
-  case 19: // $@3: %empty
-#line 245 "DevilParser.y"
+  case 18: // native_decl: "native" ftype "identifier" "(" params ")" ";"
+#line 238 "DevilParser.y"
       {
-          if(!drv->BeginFunc(yystack_[3].location, yystack_[4].value.as < hgl::devil::TypeSpec > (), yystack_[3].value.as < std::string > (), std::move(yystack_[1].value.as < hgl::devil::ParamList > ())))
+          if(!drv->DeclareNative(yystack_[4].location, yystack_[5].value.as < hgl::devil::TypeSpec > (), yystack_[4].value.as < std::string > (), std::move(yystack_[2].value.as < hgl::devil::ParamList > ())))
               YYABORT;
       }
+#line 1030 "generated/DevilParser.cpp"
+    break;
+
+  case 19: // dotted_name: ident_like
+#line 247 "DevilParser.y"
+                                    { yylhs.value.as < std::string > () = std::move(yystack_[0].value.as < std::string > ()); }
+#line 1036 "generated/DevilParser.cpp"
+    break;
+
+  case 20: // dotted_name: dotted_name "." ident_like
+#line 248 "DevilParser.y"
+                                    { yylhs.value.as < std::string > () = yystack_[2].value.as < std::string > () + "." + yystack_[0].value.as < std::string > (); }
 #line 1042 "generated/DevilParser.cpp"
     break;
 
-  case 20: // func_def: ftype "identifier" "(" params ")" $@3 top_block
-#line 250 "DevilParser.y"
+  case 21: // $@3: %empty
+#line 257 "DevilParser.y"
       {
-          if(!drv->EndFunc(yystack_[0].location,std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::BlockStmt> > ())))
+          if(!drv->BeginFunc(yystack_[3].location, yystack_[4].value.as < hgl::devil::TypeSpec > (), yystack_[3].value.as < std::string > (), std::move(yystack_[1].value.as < hgl::devil::ParamList > ())))
               YYABORT;
       }
 #line 1051 "generated/DevilParser.cpp"
     break;
 
-  case 21: // $@4: %empty
-#line 260 "DevilParser.y"
+  case 22: // func_def: ftype "identifier" "(" params ")" $@3 top_block
+#line 262 "DevilParser.y"
       {
-          if(!drv->BeginEnum(yystack_[2].location, yystack_[2].value.as < std::string > (), static_cast<TokenType>(yystack_[0].value.as < int > ())))
+          if(!drv->EndFunc(yystack_[0].location,std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::BlockStmt> > ())))
               YYABORT;
       }
 #line 1060 "generated/DevilParser.cpp"
     break;
 
-  case 22: // enum_decl: "enum" ident_like ":" enum_utype $@4 "{" enum_items "}" opt_semi
-#line 265 "DevilParser.y"
+  case 23: // $@4: %empty
+#line 272 "DevilParser.y"
+      {
+          if(!drv->BeginEnum(yystack_[2].location, yystack_[2].value.as < std::string > (), static_cast<TokenType>(yystack_[0].value.as < int > ())))
+              YYABORT;
+      }
+#line 1069 "generated/DevilParser.cpp"
+    break;
+
+  case 24: // enum_decl: "enum" ident_like ":" enum_utype $@4 "{" enum_items "}" opt_semi
+#line 277 "DevilParser.y"
       {
           if(!drv->EndEnum(yystack_[8].location))
               YYABORT;
           yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = drv->MakeEnumDeclStmt();
       }
-#line 1070 "generated/DevilParser.cpp"
+#line 1079 "generated/DevilParser.cpp"
     break;
 
-  case 23: // enum_utype: "int"
-#line 273 "DevilParser.y"
+  case 25: // enum_utype: "int"
+#line 285 "DevilParser.y"
               { yylhs.value.as < int > () = static_cast<int>(TokenType::Int); }
-#line 1076 "generated/DevilParser.cpp"
+#line 1085 "generated/DevilParser.cpp"
     break;
 
-  case 24: // enum_utype: "uint"
-#line 274 "DevilParser.y"
+  case 26: // enum_utype: "uint"
+#line 286 "DevilParser.y"
               { yylhs.value.as < int > () = static_cast<int>(TokenType::UInt); }
-#line 1082 "generated/DevilParser.cpp"
+#line 1091 "generated/DevilParser.cpp"
     break;
 
-  case 30: // enum_item: ident_like
-#line 290 "DevilParser.y"
+  case 32: // enum_item: ident_like
+#line 302 "DevilParser.y"
       {
           EnumValueSpec none;
           if(!drv->AddEnumItem(yylhs.location, yystack_[0].value.as < std::string > (), none))
               YYABORT;
       }
-#line 1092 "generated/DevilParser.cpp"
+#line 1101 "generated/DevilParser.cpp"
     break;
 
-  case 31: // enum_item: ident_like "=" enum_value
-#line 296 "DevilParser.y"
+  case 33: // enum_item: ident_like "=" enum_value
+#line 308 "DevilParser.y"
       {
           if(!drv->AddEnumItem(yylhs.location, yystack_[2].value.as < std::string > (), std::move(yystack_[0].value.as < hgl::devil::EnumValueSpec > ())))
               YYABORT;
       }
-#line 1101 "generated/DevilParser.cpp"
-    break;
-
-  case 32: // enum_value: "integer constant"
-#line 304 "DevilParser.y"
-      {
-          EnumValueSpec v; v.kind=1; v.text=std::move(yystack_[0].value.as < std::string > ());
-          yylhs.value.as < hgl::devil::EnumValueSpec > () = std::move(v);
-      }
 #line 1110 "generated/DevilParser.cpp"
     break;
 
-  case 33: // enum_value: "-" "integer constant"
-#line 309 "DevilParser.y"
+  case 34: // enum_value: "integer constant"
+#line 316 "DevilParser.y"
       {
-          EnumValueSpec v; v.kind=1; v.negative=true; v.text=std::move(yystack_[0].value.as < std::string > ());
+          EnumValueSpec v; v.kind=1; v.text=std::move(yystack_[0].value.as < std::string > ());
           yylhs.value.as < hgl::devil::EnumValueSpec > () = std::move(v);
       }
 #line 1119 "generated/DevilParser.cpp"
     break;
 
-  case 34: // enum_value: "bit constant"
-#line 314 "DevilParser.y"
+  case 35: // enum_value: "-" "integer constant"
+#line 321 "DevilParser.y"
       {
-          EnumValueSpec v; v.kind=2; v.text=std::move(yystack_[0].value.as < std::string > ());
+          EnumValueSpec v; v.kind=1; v.negative=true; v.text=std::move(yystack_[0].value.as < std::string > ());
           yylhs.value.as < hgl::devil::EnumValueSpec > () = std::move(v);
       }
 #line 1128 "generated/DevilParser.cpp"
     break;
 
-  case 35: // enum_value: "-" "bit constant"
-#line 319 "DevilParser.y"
+  case 36: // enum_value: "bit constant"
+#line 326 "DevilParser.y"
       {
-          EnumValueSpec v; v.kind=2; v.negative=true; v.text=std::move(yystack_[0].value.as < std::string > ());
+          EnumValueSpec v; v.kind=2; v.text=std::move(yystack_[0].value.as < std::string > ());
           yylhs.value.as < hgl::devil::EnumValueSpec > () = std::move(v);
       }
 #line 1137 "generated/DevilParser.cpp"
     break;
 
-  case 36: // enum_value: dotted_name
-#line 324 "DevilParser.y"
+  case 37: // enum_value: "-" "bit constant"
+#line 331 "DevilParser.y"
+      {
+          EnumValueSpec v; v.kind=2; v.negative=true; v.text=std::move(yystack_[0].value.as < std::string > ());
+          yylhs.value.as < hgl::devil::EnumValueSpec > () = std::move(v);
+      }
+#line 1146 "generated/DevilParser.cpp"
+    break;
+
+  case 38: // enum_value: dotted_name
+#line 336 "DevilParser.y"
       {
           EnumValueSpec v; v.kind=3;
           const std::string &path=yystack_[0].value.as < std::string > ();
@@ -1151,315 +1160,315 @@ namespace hgl { namespace devil {
           v.ref_value=path.substr(pos+1);
           yylhs.value.as < hgl::devil::EnumValueSpec > () = std::move(v);
       }
-#line 1155 "generated/DevilParser.cpp"
+#line 1164 "generated/DevilParser.cpp"
     break;
 
-  case 37: // enum_value: dotted_name "::" ident_like "." ident_like
-#line 338 "DevilParser.y"
+  case 39: // enum_value: dotted_name "::" ident_like "." ident_like
+#line 350 "DevilParser.y"
       {
           if(!drv->CheckPackagePrefix(yystack_[4].location, yystack_[4].value.as < std::string > ()))
               YYABORT;
           EnumValueSpec v; v.kind=3; v.ref_enum=std::move(yystack_[2].value.as < std::string > ()); v.ref_value=std::move(yystack_[0].value.as < std::string > ());
           yylhs.value.as < hgl::devil::EnumValueSpec > () = std::move(v);
       }
-#line 1166 "generated/DevilParser.cpp"
+#line 1175 "generated/DevilParser.cpp"
     break;
 
-  case 38: // top_block: "{" top_stmt_seq "}"
-#line 350 "DevilParser.y"
+  case 40: // top_block: "{" top_stmt_seq "}"
+#line 362 "DevilParser.y"
       {
           yylhs.value.as < std::unique_ptr<hgl::devil::BlockStmt> > () = drv->MakeBlock(std::move(yystack_[1].value.as < hgl::devil::StmtSeq > ()));
       }
-#line 1174 "generated/DevilParser.cpp"
+#line 1183 "generated/DevilParser.cpp"
     break;
 
-  case 39: // block: "{" stmt_seq "}"
-#line 357 "DevilParser.y"
+  case 41: // block: "{" stmt_seq "}"
+#line 369 "DevilParser.y"
       {
           yylhs.value.as < std::unique_ptr<hgl::devil::BlockStmt> > () = drv->MakeBlock(std::move(yystack_[1].value.as < hgl::devil::StmtSeq > ()));
       }
-#line 1182 "generated/DevilParser.cpp"
+#line 1191 "generated/DevilParser.cpp"
     break;
 
-  case 40: // top_stmt_seq: %empty
-#line 363 "DevilParser.y"
+  case 42: // top_stmt_seq: %empty
+#line 375 "DevilParser.y"
                 { yylhs.value.as < hgl::devil::StmtSeq > () = StmtSeq(); }
-#line 1188 "generated/DevilParser.cpp"
-    break;
-
-  case 41: // top_stmt_seq: top_stmt_seq top_stmt
-#line 365 "DevilParser.y"
-      {
-          yystack_[1].value.as < hgl::devil::StmtSeq > ().Push(std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()), drv->MakeLoc(yystack_[0].location));
-          yylhs.value.as < hgl::devil::StmtSeq > () = std::move(yystack_[1].value.as < hgl::devil::StmtSeq > ());
-      }
 #line 1197 "generated/DevilParser.cpp"
     break;
 
-  case 42: // stmt_seq: %empty
-#line 372 "DevilParser.y"
-                { yylhs.value.as < hgl::devil::StmtSeq > () = StmtSeq(); }
-#line 1203 "generated/DevilParser.cpp"
-    break;
-
-  case 43: // stmt_seq: stmt_seq stmt
-#line 374 "DevilParser.y"
+  case 43: // top_stmt_seq: top_stmt_seq top_stmt
+#line 377 "DevilParser.y"
       {
           yystack_[1].value.as < hgl::devil::StmtSeq > ().Push(std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()), drv->MakeLoc(yystack_[0].location));
           yylhs.value.as < hgl::devil::StmtSeq > () = std::move(yystack_[1].value.as < hgl::devil::StmtSeq > ());
       }
+#line 1206 "generated/DevilParser.cpp"
+    break;
+
+  case 44: // stmt_seq: %empty
+#line 384 "DevilParser.y"
+                { yylhs.value.as < hgl::devil::StmtSeq > () = StmtSeq(); }
 #line 1212 "generated/DevilParser.cpp"
     break;
 
-  case 44: // top_stmt: stmt_common
-#line 381 "DevilParser.y"
-                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
-#line 1218 "generated/DevilParser.cpp"
+  case 45: // stmt_seq: stmt_seq stmt
+#line 386 "DevilParser.y"
+      {
+          yystack_[1].value.as < hgl::devil::StmtSeq > ().Push(std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()), drv->MakeLoc(yystack_[0].location));
+          yylhs.value.as < hgl::devil::StmtSeq > () = std::move(yystack_[1].value.as < hgl::devil::StmtSeq > ());
+      }
+#line 1221 "generated/DevilParser.cpp"
     break;
 
-  case 45: // top_stmt: label_stmt
-#line 382 "DevilParser.y"
-                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
-#line 1224 "generated/DevilParser.cpp"
-    break;
-
-  case 46: // top_stmt: top_block
-#line 383 "DevilParser.y"
-                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::BlockStmt> > ()); }
-#line 1230 "generated/DevilParser.cpp"
-    break;
-
-  case 47: // stmt: stmt_common
-#line 387 "DevilParser.y"
-                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
-#line 1236 "generated/DevilParser.cpp"
-    break;
-
-  case 48: // stmt: block
-#line 388 "DevilParser.y"
-                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::BlockStmt> > ()); }
-#line 1242 "generated/DevilParser.cpp"
-    break;
-
-  case 49: // label_stmt: "identifier" ":" opt_semi
+  case 46: // top_stmt: stmt_common
 #line 393 "DevilParser.y"
+                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
+#line 1227 "generated/DevilParser.cpp"
+    break;
+
+  case 47: // top_stmt: label_stmt
+#line 394 "DevilParser.y"
+                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
+#line 1233 "generated/DevilParser.cpp"
+    break;
+
+  case 48: // top_stmt: top_block
+#line 395 "DevilParser.y"
+                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::BlockStmt> > ()); }
+#line 1239 "generated/DevilParser.cpp"
+    break;
+
+  case 49: // stmt: stmt_common
+#line 399 "DevilParser.y"
+                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
+#line 1245 "generated/DevilParser.cpp"
+    break;
+
+  case 50: // stmt: block
+#line 400 "DevilParser.y"
+                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::BlockStmt> > ()); }
+#line 1251 "generated/DevilParser.cpp"
+    break;
+
+  case 51: // label_stmt: "identifier" ":" opt_semi
+#line 405 "DevilParser.y"
       {
           yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = drv->MakeLabelStmt(yystack_[2].value.as < std::string > ());
       }
-#line 1250 "generated/DevilParser.cpp"
+#line 1259 "generated/DevilParser.cpp"
     break;
 
-  case 50: // stmt_common: var_decl
-#line 399 "DevilParser.y"
+  case 52: // stmt_common: var_decl
+#line 411 "DevilParser.y"
                     { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
-#line 1256 "generated/DevilParser.cpp"
+#line 1265 "generated/DevilParser.cpp"
     break;
 
-  case 51: // stmt_common: expr_stmt
-#line 400 "DevilParser.y"
+  case 53: // stmt_common: expr_stmt
+#line 412 "DevilParser.y"
                     { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
-#line 1262 "generated/DevilParser.cpp"
+#line 1271 "generated/DevilParser.cpp"
     break;
 
-  case 52: // stmt_common: if_stmt
-#line 401 "DevilParser.y"
+  case 54: // stmt_common: if_stmt
+#line 413 "DevilParser.y"
                     { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
-#line 1268 "generated/DevilParser.cpp"
+#line 1277 "generated/DevilParser.cpp"
     break;
 
-  case 53: // stmt_common: while_stmt
-#line 402 "DevilParser.y"
+  case 55: // stmt_common: while_stmt
+#line 414 "DevilParser.y"
                     { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
-#line 1274 "generated/DevilParser.cpp"
+#line 1283 "generated/DevilParser.cpp"
     break;
 
-  case 54: // stmt_common: do_stmt
-#line 403 "DevilParser.y"
-                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
-#line 1280 "generated/DevilParser.cpp"
-    break;
-
-  case 55: // stmt_common: for_stmt
-#line 404 "DevilParser.y"
-                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
-#line 1286 "generated/DevilParser.cpp"
-    break;
-
-  case 56: // stmt_common: switch_stmt
-#line 405 "DevilParser.y"
-                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
-#line 1292 "generated/DevilParser.cpp"
-    break;
-
-  case 57: // stmt_common: enum_decl
-#line 406 "DevilParser.y"
-                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
-#line 1298 "generated/DevilParser.cpp"
-    break;
-
-  case 58: // stmt_common: return_stmt
-#line 407 "DevilParser.y"
-                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
-#line 1304 "generated/DevilParser.cpp"
-    break;
-
-  case 59: // stmt_common: goto_stmt
-#line 408 "DevilParser.y"
-                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
-#line 1310 "generated/DevilParser.cpp"
-    break;
-
-  case 60: // stmt_common: break_stmt
-#line 409 "DevilParser.y"
-                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
-#line 1316 "generated/DevilParser.cpp"
-    break;
-
-  case 61: // stmt_common: continue_stmt
-#line 410 "DevilParser.y"
-                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
-#line 1322 "generated/DevilParser.cpp"
-    break;
-
-  case 62: // var_decl: type "identifier" opt_init ";"
+  case 56: // stmt_common: do_stmt
 #line 415 "DevilParser.y"
+                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
+#line 1289 "generated/DevilParser.cpp"
+    break;
+
+  case 57: // stmt_common: for_stmt
+#line 416 "DevilParser.y"
+                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
+#line 1295 "generated/DevilParser.cpp"
+    break;
+
+  case 58: // stmt_common: switch_stmt
+#line 417 "DevilParser.y"
+                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
+#line 1301 "generated/DevilParser.cpp"
+    break;
+
+  case 59: // stmt_common: enum_decl
+#line 418 "DevilParser.y"
+                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
+#line 1307 "generated/DevilParser.cpp"
+    break;
+
+  case 60: // stmt_common: return_stmt
+#line 419 "DevilParser.y"
+                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
+#line 1313 "generated/DevilParser.cpp"
+    break;
+
+  case 61: // stmt_common: goto_stmt
+#line 420 "DevilParser.y"
+                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
+#line 1319 "generated/DevilParser.cpp"
+    break;
+
+  case 62: // stmt_common: break_stmt
+#line 421 "DevilParser.y"
+                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
+#line 1325 "generated/DevilParser.cpp"
+    break;
+
+  case 63: // stmt_common: continue_stmt
+#line 422 "DevilParser.y"
+                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()); }
+#line 1331 "generated/DevilParser.cpp"
+    break;
+
+  case 64: // var_decl: type "identifier" opt_init ";"
+#line 427 "DevilParser.y"
       {
           yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = drv->MakeVarDecl(yylhs.location, yystack_[3].value.as < hgl::devil::TypeSpec > (), yystack_[2].value.as < std::string > (), std::move(yystack_[1].value.as < std::unique_ptr<hgl::devil::Expr> > ()));
       }
-#line 1330 "generated/DevilParser.cpp"
+#line 1339 "generated/DevilParser.cpp"
     break;
 
-  case 63: // opt_init: %empty
-#line 421 "DevilParser.y"
+  case 65: // opt_init: %empty
+#line 433 "DevilParser.y"
                     { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = nullptr; }
-#line 1336 "generated/DevilParser.cpp"
+#line 1345 "generated/DevilParser.cpp"
     break;
 
-  case 64: // opt_init: "=" expr
-#line 422 "DevilParser.y"
+  case 66: // opt_init: "=" expr
+#line 434 "DevilParser.y"
                     { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ()); }
-#line 1342 "generated/DevilParser.cpp"
+#line 1351 "generated/DevilParser.cpp"
     break;
 
-  case 65: // expr_stmt: expr ";"
-#line 427 "DevilParser.y"
+  case 67: // expr_stmt: expr ";"
+#line 439 "DevilParser.y"
       {
           /* 语句级表达式；顶层 AssignExpr 转为 AssignStmt（与 VM 字节码路径对齐） */
           yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = drv->MakeStmtFromExpr(yylhs.location, std::move(yystack_[1].value.as < std::unique_ptr<hgl::devil::Expr> > ()));
       }
-#line 1351 "generated/DevilParser.cpp"
+#line 1360 "generated/DevilParser.cpp"
     break;
 
-  case 66: // if_stmt: "if" "(" expr ")" stmt
-#line 435 "DevilParser.y"
+  case 68: // if_stmt: "if" "(" expr ")" stmt
+#line 447 "DevilParser.y"
       {
           yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = drv->MakeIfStmt(yylhs.location, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), drv->WrapInBlock(std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()), yystack_[0].location), nullptr);
       }
-#line 1359 "generated/DevilParser.cpp"
+#line 1368 "generated/DevilParser.cpp"
     break;
 
-  case 67: // if_stmt: "if" "(" expr ")" stmt "else" stmt
-#line 439 "DevilParser.y"
+  case 69: // if_stmt: "if" "(" expr ")" stmt "else" stmt
+#line 451 "DevilParser.y"
       {
           yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = drv->MakeIfStmt(yylhs.location, std::move(yystack_[4].value.as < std::unique_ptr<hgl::devil::Expr> > ()),
               drv->WrapInBlock(std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Stmt> > ()), yystack_[2].location),
               drv->WrapInBlock(std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()), yystack_[0].location));
       }
-#line 1369 "generated/DevilParser.cpp"
+#line 1378 "generated/DevilParser.cpp"
     break;
 
-  case 68: // while_stmt: "while" "(" expr ")" stmt
-#line 448 "DevilParser.y"
+  case 70: // while_stmt: "while" "(" expr ")" stmt
+#line 460 "DevilParser.y"
       {
           yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = drv->MakeWhileStmt(yylhs.location, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), drv->WrapInBlock(std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()), yystack_[0].location));
       }
-#line 1377 "generated/DevilParser.cpp"
+#line 1386 "generated/DevilParser.cpp"
     break;
 
-  case 69: // do_stmt: "do" stmt "while" "(" expr ")" ";"
-#line 455 "DevilParser.y"
+  case 71: // do_stmt: "do" stmt "while" "(" expr ")" ";"
+#line 467 "DevilParser.y"
       {
           yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = drv->MakeDoWhileStmt(yylhs.location, drv->WrapInBlock(std::move(yystack_[5].value.as < std::unique_ptr<hgl::devil::Stmt> > ()), yystack_[5].location), std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()));
-      }
-#line 1385 "generated/DevilParser.cpp"
-    break;
-
-  case 70: // for_stmt: "for" "(" for_init ";" for_cond ";" for_post ")" stmt
-#line 462 "DevilParser.y"
-      {
-          yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = drv->MakeForStmt(yylhs.location, std::move(yystack_[6].value.as < std::unique_ptr<hgl::devil::Stmt> > ()), std::move(yystack_[4].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()),
-              drv->WrapInBlock(std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()), yystack_[0].location));
       }
 #line 1394 "generated/DevilParser.cpp"
     break;
 
-  case 71: // for_init: %empty
-#line 469 "DevilParser.y"
-                            { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = nullptr; }
-#line 1400 "generated/DevilParser.cpp"
+  case 72: // for_stmt: "for" "(" for_init ";" for_cond ";" for_post ")" stmt
+#line 474 "DevilParser.y"
+      {
+          yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = drv->MakeForStmt(yylhs.location, std::move(yystack_[6].value.as < std::unique_ptr<hgl::devil::Stmt> > ()), std::move(yystack_[4].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()),
+              drv->WrapInBlock(std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Stmt> > ()), yystack_[0].location));
+      }
+#line 1403 "generated/DevilParser.cpp"
     break;
 
-  case 72: // for_init: type "identifier" opt_init
-#line 470 "DevilParser.y"
-                            { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = drv->MakeForVarDecl(yylhs.location, yystack_[2].value.as < hgl::devil::TypeSpec > (), yystack_[1].value.as < std::string > (), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1406 "generated/DevilParser.cpp"
-    break;
-
-  case 73: // for_init: expr
-#line 471 "DevilParser.y"
-                            { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = drv->MakeExprStmt(std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1412 "generated/DevilParser.cpp"
-    break;
-
-  case 74: // for_cond: %empty
-#line 475 "DevilParser.y"
-                { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = nullptr; }
-#line 1418 "generated/DevilParser.cpp"
-    break;
-
-  case 75: // for_cond: expr
-#line 476 "DevilParser.y"
-                { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ()); }
-#line 1424 "generated/DevilParser.cpp"
-    break;
-
-  case 76: // for_post: %empty
-#line 480 "DevilParser.y"
-                { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = nullptr; }
-#line 1430 "generated/DevilParser.cpp"
-    break;
-
-  case 77: // for_post: expr
+  case 73: // for_init: %empty
 #line 481 "DevilParser.y"
-                { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ()); }
-#line 1436 "generated/DevilParser.cpp"
+                            { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = nullptr; }
+#line 1409 "generated/DevilParser.cpp"
     break;
 
-  case 78: // switch_stmt: "switch" "(" expr ")" "{" case_seq "}"
-#line 486 "DevilParser.y"
+  case 74: // for_init: type "identifier" opt_init
+#line 482 "DevilParser.y"
+                            { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = drv->MakeForVarDecl(yylhs.location, yystack_[2].value.as < hgl::devil::TypeSpec > (), yystack_[1].value.as < std::string > (), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1415 "generated/DevilParser.cpp"
+    break;
+
+  case 75: // for_init: expr
+#line 483 "DevilParser.y"
+                            { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = drv->MakeExprStmt(std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1421 "generated/DevilParser.cpp"
+    break;
+
+  case 76: // for_cond: %empty
+#line 487 "DevilParser.y"
+                { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = nullptr; }
+#line 1427 "generated/DevilParser.cpp"
+    break;
+
+  case 77: // for_cond: expr
+#line 488 "DevilParser.y"
+                { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ()); }
+#line 1433 "generated/DevilParser.cpp"
+    break;
+
+  case 78: // for_post: %empty
+#line 492 "DevilParser.y"
+                { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = nullptr; }
+#line 1439 "generated/DevilParser.cpp"
+    break;
+
+  case 79: // for_post: expr
+#line 493 "DevilParser.y"
+                { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ()); }
+#line 1445 "generated/DevilParser.cpp"
+    break;
+
+  case 80: // switch_stmt: "switch" "(" expr ")" "{" case_seq "}"
+#line 498 "DevilParser.y"
       {
           yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = drv->MakeSwitchStmt(yylhs.location, std::move(yystack_[4].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[1].value.as < std::unique_ptr<hgl::devil::SwitchData> > ()));
       }
-#line 1444 "generated/DevilParser.cpp"
+#line 1453 "generated/DevilParser.cpp"
     break;
 
-  case 79: // case_seq: %empty
-#line 492 "DevilParser.y"
+  case 81: // case_seq: %empty
+#line 504 "DevilParser.y"
                     { yylhs.value.as < std::unique_ptr<hgl::devil::SwitchData> > () = std::make_unique<SwitchData>(); }
-#line 1450 "generated/DevilParser.cpp"
+#line 1459 "generated/DevilParser.cpp"
     break;
 
-  case 80: // case_seq: case_seq case_clause
-#line 494 "DevilParser.y"
+  case 82: // case_seq: case_seq case_clause
+#line 506 "DevilParser.y"
       {
           yystack_[1].value.as < std::unique_ptr<hgl::devil::SwitchData> > ()->cases.push_back(std::move(*yystack_[0].value.as < std::unique_ptr<SwitchCase> > ()));
           yylhs.value.as < std::unique_ptr<hgl::devil::SwitchData> > () = std::move(yystack_[1].value.as < std::unique_ptr<hgl::devil::SwitchData> > ());
       }
-#line 1459 "generated/DevilParser.cpp"
+#line 1468 "generated/DevilParser.cpp"
     break;
 
-  case 81: // case_seq: case_seq default_clause
-#line 499 "DevilParser.y"
+  case 83: // case_seq: case_seq default_clause
+#line 511 "DevilParser.y"
       {
           if(yystack_[1].value.as < std::unique_ptr<hgl::devil::SwitchData> > ()->default_block)
           {
@@ -1469,527 +1478,527 @@ namespace hgl { namespace devil {
           yystack_[1].value.as < std::unique_ptr<hgl::devil::SwitchData> > ()->default_block = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::BlockStmt> > ());
           yylhs.value.as < std::unique_ptr<hgl::devil::SwitchData> > () = std::move(yystack_[1].value.as < std::unique_ptr<hgl::devil::SwitchData> > ());
       }
-#line 1473 "generated/DevilParser.cpp"
+#line 1482 "generated/DevilParser.cpp"
     break;
 
-  case 82: // case_clause: "case" expr ":" case_body
-#line 512 "DevilParser.y"
+  case 84: // case_clause: "case" expr ":" case_body
+#line 524 "DevilParser.y"
       {
           auto sc = std::make_unique<SwitchCase>();
           sc->expr = std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ());
           sc->block = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::BlockStmt> > ());
           yylhs.value.as < std::unique_ptr<SwitchCase> > () = std::move(sc);
       }
-#line 1484 "generated/DevilParser.cpp"
+#line 1493 "generated/DevilParser.cpp"
     break;
 
-  case 83: // default_clause: "default" ":" case_body
-#line 522 "DevilParser.y"
+  case 85: // default_clause: "default" ":" case_body
+#line 534 "DevilParser.y"
       {
           yylhs.value.as < std::unique_ptr<hgl::devil::BlockStmt> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::BlockStmt> > ());
       }
-#line 1492 "generated/DevilParser.cpp"
+#line 1501 "generated/DevilParser.cpp"
     break;
 
-  case 84: // case_body: stmt_seq
-#line 528 "DevilParser.y"
+  case 86: // case_body: stmt_seq
+#line 540 "DevilParser.y"
                   { yylhs.value.as < std::unique_ptr<hgl::devil::BlockStmt> > () = drv->MakeBlock(std::move(yystack_[0].value.as < hgl::devil::StmtSeq > ())); }
-#line 1498 "generated/DevilParser.cpp"
+#line 1507 "generated/DevilParser.cpp"
     break;
 
-  case 85: // return_stmt: "return" ";"
-#line 533 "DevilParser.y"
+  case 87: // return_stmt: "return" ";"
+#line 545 "DevilParser.y"
       {
           yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = drv->MakeReturnStmt(std::unique_ptr<Expr>(nullptr));
       }
-#line 1506 "generated/DevilParser.cpp"
+#line 1515 "generated/DevilParser.cpp"
     break;
 
-  case 86: // return_stmt: "return" expr ";"
-#line 537 "DevilParser.y"
+  case 88: // return_stmt: "return" expr ";"
+#line 549 "DevilParser.y"
       {
           yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = drv->MakeReturnStmt(std::move(yystack_[1].value.as < std::unique_ptr<hgl::devil::Expr> > ()));
       }
-#line 1514 "generated/DevilParser.cpp"
+#line 1523 "generated/DevilParser.cpp"
     break;
 
-  case 87: // goto_stmt: "goto" ident_like ";"
-#line 544 "DevilParser.y"
+  case 89: // goto_stmt: "goto" ident_like ";"
+#line 556 "DevilParser.y"
       {
           yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = drv->MakeGotoStmt(yystack_[1].value.as < std::string > ());
       }
-#line 1522 "generated/DevilParser.cpp"
+#line 1531 "generated/DevilParser.cpp"
     break;
 
-  case 88: // break_stmt: "break" ";"
-#line 550 "DevilParser.y"
+  case 90: // break_stmt: "break" ";"
+#line 562 "DevilParser.y"
                     { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = drv->MakeBreakStmt(); }
-#line 1528 "generated/DevilParser.cpp"
+#line 1537 "generated/DevilParser.cpp"
     break;
 
-  case 89: // continue_stmt: "continue" ";"
-#line 554 "DevilParser.y"
-                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = drv->MakeContinueStmt(); }
-#line 1534 "generated/DevilParser.cpp"
-    break;
-
-  case 92: // type: "bool"
-#line 565 "DevilParser.y"
-                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::Bool,   "bool"); }
-#line 1540 "generated/DevilParser.cpp"
-    break;
-
-  case 93: // type: "string"
+  case 91: // continue_stmt: "continue" ";"
 #line 566 "DevilParser.y"
-                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::String, "string"); }
-#line 1546 "generated/DevilParser.cpp"
+                    { yylhs.value.as < std::unique_ptr<hgl::devil::Stmt> > () = drv->MakeContinueStmt(); }
+#line 1543 "generated/DevilParser.cpp"
     break;
 
-  case 94: // type: "int"
-#line 567 "DevilParser.y"
-                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::Int,    "int"); }
-#line 1552 "generated/DevilParser.cpp"
-    break;
-
-  case 95: // type: "uint"
-#line 568 "DevilParser.y"
-                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::UInt,   "uint"); }
-#line 1558 "generated/DevilParser.cpp"
-    break;
-
-  case 96: // type: "int8"
-#line 569 "DevilParser.y"
-                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::Int8,   "int8"); }
-#line 1564 "generated/DevilParser.cpp"
-    break;
-
-  case 97: // type: "uint8"
-#line 570 "DevilParser.y"
-                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::UInt8,  "uint8"); }
-#line 1570 "generated/DevilParser.cpp"
-    break;
-
-  case 98: // type: "int16"
-#line 571 "DevilParser.y"
-                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::Int16,  "int16"); }
-#line 1576 "generated/DevilParser.cpp"
-    break;
-
-  case 99: // type: "uint16"
-#line 572 "DevilParser.y"
-                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::UInt16, "uint16"); }
-#line 1582 "generated/DevilParser.cpp"
-    break;
-
-  case 100: // type: "int64"
-#line 573 "DevilParser.y"
-                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::Int64,  "int64"); }
-#line 1588 "generated/DevilParser.cpp"
-    break;
-
-  case 101: // type: "uint64"
-#line 574 "DevilParser.y"
-                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::UInt64, "uint64"); }
-#line 1594 "generated/DevilParser.cpp"
-    break;
-
-  case 102: // type: "float"
-#line 575 "DevilParser.y"
-                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::Float,  "float"); }
-#line 1600 "generated/DevilParser.cpp"
-    break;
-
-  case 103: // type: "double"
-#line 576 "DevilParser.y"
-                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::Double, "double"); }
-#line 1606 "generated/DevilParser.cpp"
-    break;
-
-  case 104: // type: "enum type name"
+  case 94: // type: "bool"
 #line 577 "DevilParser.y"
-                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::Identifier, yystack_[0].value.as < std::string > ()); }
-#line 1612 "generated/DevilParser.cpp"
+                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::Bool,   "bool"); }
+#line 1549 "generated/DevilParser.cpp"
     break;
 
-  case 105: // ftype: type
+  case 95: // type: "string"
+#line 578 "DevilParser.y"
+                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::String, "string"); }
+#line 1555 "generated/DevilParser.cpp"
+    break;
+
+  case 96: // type: "int"
+#line 579 "DevilParser.y"
+                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::Int,    "int"); }
+#line 1561 "generated/DevilParser.cpp"
+    break;
+
+  case 97: // type: "uint"
+#line 580 "DevilParser.y"
+                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::UInt,   "uint"); }
+#line 1567 "generated/DevilParser.cpp"
+    break;
+
+  case 98: // type: "int8"
 #line 581 "DevilParser.y"
-      { yylhs.value.as < hgl::devil::TypeSpec > () = yystack_[0].value.as < hgl::devil::TypeSpec > (); }
-#line 1618 "generated/DevilParser.cpp"
+                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::Int8,   "int8"); }
+#line 1573 "generated/DevilParser.cpp"
     break;
 
-  case 106: // ftype: "void"
+  case 99: // type: "uint8"
 #line 582 "DevilParser.y"
-                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::Void, "void"); }
-#line 1624 "generated/DevilParser.cpp"
+                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::UInt8,  "uint8"); }
+#line 1579 "generated/DevilParser.cpp"
     break;
 
-  case 107: // params: %empty
+  case 100: // type: "int16"
+#line 583 "DevilParser.y"
+                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::Int16,  "int16"); }
+#line 1585 "generated/DevilParser.cpp"
+    break;
+
+  case 101: // type: "uint16"
+#line 584 "DevilParser.y"
+                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::UInt16, "uint16"); }
+#line 1591 "generated/DevilParser.cpp"
+    break;
+
+  case 102: // type: "int64"
+#line 585 "DevilParser.y"
+                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::Int64,  "int64"); }
+#line 1597 "generated/DevilParser.cpp"
+    break;
+
+  case 103: // type: "uint64"
+#line 586 "DevilParser.y"
+                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::UInt64, "uint64"); }
+#line 1603 "generated/DevilParser.cpp"
+    break;
+
+  case 104: // type: "float"
+#line 587 "DevilParser.y"
+                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::Float,  "float"); }
+#line 1609 "generated/DevilParser.cpp"
+    break;
+
+  case 105: // type: "double"
 #line 588 "DevilParser.y"
-                  { yylhs.value.as < hgl::devil::ParamList > () = ParamList(); }
-#line 1630 "generated/DevilParser.cpp"
+                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::Double, "double"); }
+#line 1615 "generated/DevilParser.cpp"
     break;
 
-  case 108: // params: param_list
+  case 106: // type: "enum type name"
 #line 589 "DevilParser.y"
-      { yylhs.value.as < hgl::devil::ParamList > () = yystack_[0].value.as < hgl::devil::ParamList > (); }
-#line 1636 "generated/DevilParser.cpp"
+                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::Identifier, yystack_[0].value.as < std::string > ()); }
+#line 1621 "generated/DevilParser.cpp"
     break;
 
-  case 109: // param_list: type "identifier"
+  case 107: // ftype: type
+#line 593 "DevilParser.y"
+      { yylhs.value.as < hgl::devil::TypeSpec > () = yystack_[0].value.as < hgl::devil::TypeSpec > (); }
+#line 1627 "generated/DevilParser.cpp"
+    break;
+
+  case 108: // ftype: "void"
 #line 594 "DevilParser.y"
+                { yylhs.value.as < hgl::devil::TypeSpec > () = drv->MakeType(TokenType::Void, "void"); }
+#line 1633 "generated/DevilParser.cpp"
+    break;
+
+  case 109: // params: %empty
+#line 600 "DevilParser.y"
+                  { yylhs.value.as < hgl::devil::ParamList > () = ParamList(); }
+#line 1639 "generated/DevilParser.cpp"
+    break;
+
+  case 110: // params: param_list
+#line 601 "DevilParser.y"
+      { yylhs.value.as < hgl::devil::ParamList > () = yystack_[0].value.as < hgl::devil::ParamList > (); }
+#line 1645 "generated/DevilParser.cpp"
+    break;
+
+  case 111: // param_list: type "identifier"
+#line 606 "DevilParser.y"
       {
           ParamList p;
           p.types.push_back(yystack_[1].value.as < hgl::devil::TypeSpec > ());
           p.names.push_back(std::move(yystack_[0].value.as < std::string > ()));
           yylhs.value.as < hgl::devil::ParamList > () = std::move(p);
       }
-#line 1647 "generated/DevilParser.cpp"
+#line 1656 "generated/DevilParser.cpp"
     break;
 
-  case 110: // param_list: param_list "," type "identifier"
-#line 601 "DevilParser.y"
+  case 112: // param_list: param_list "," type "identifier"
+#line 613 "DevilParser.y"
       {
           yystack_[3].value.as < hgl::devil::ParamList > ().types.push_back(yystack_[1].value.as < hgl::devil::TypeSpec > ());
           yystack_[3].value.as < hgl::devil::ParamList > ().names.push_back(std::move(yystack_[0].value.as < std::string > ()));
           yylhs.value.as < hgl::devil::ParamList > () = std::move(yystack_[3].value.as < hgl::devil::ParamList > ());
       }
-#line 1657 "generated/DevilParser.cpp"
+#line 1666 "generated/DevilParser.cpp"
     break;
 
-  case 111: // ident_like: "identifier"
-#line 609 "DevilParser.y"
-                { yylhs.value.as < std::string > () = std::move(yystack_[0].value.as < std::string > ()); }
-#line 1663 "generated/DevilParser.cpp"
-    break;
-
-  case 112: // ident_like: "enum type name"
-#line 610 "DevilParser.y"
-                { yylhs.value.as < std::string > () = std::move(yystack_[0].value.as < std::string > ()); }
-#line 1669 "generated/DevilParser.cpp"
-    break;
-
-  case 113: // expr: unary_expr
-#line 616 "DevilParser.y"
-                 { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ()); }
-#line 1675 "generated/DevilParser.cpp"
-    break;
-
-  case 114: // expr: expr "||" expr
-#line 617 "DevilParser.y"
-                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::Or,  std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1681 "generated/DevilParser.cpp"
-    break;
-
-  case 115: // expr: expr "&&" expr
-#line 618 "DevilParser.y"
-                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::And, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1687 "generated/DevilParser.cpp"
-    break;
-
-  case 116: // expr: expr "|" expr
-#line 619 "DevilParser.y"
-                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::BitOr,  std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1693 "generated/DevilParser.cpp"
-    break;
-
-  case 117: // expr: expr "^" expr
-#line 620 "DevilParser.y"
-                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::BitXor, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1699 "generated/DevilParser.cpp"
-    break;
-
-  case 118: // expr: expr "&" expr
+  case 113: // ident_like: "identifier"
 #line 621 "DevilParser.y"
-                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::Amp, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1705 "generated/DevilParser.cpp"
+                { yylhs.value.as < std::string > () = std::move(yystack_[0].value.as < std::string > ()); }
+#line 1672 "generated/DevilParser.cpp"
     break;
 
-  case 119: // expr: expr "==" expr
+  case 114: // ident_like: "enum type name"
 #line 622 "DevilParser.y"
-                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::Equal,   std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1711 "generated/DevilParser.cpp"
+                { yylhs.value.as < std::string > () = std::move(yystack_[0].value.as < std::string > ()); }
+#line 1678 "generated/DevilParser.cpp"
     break;
 
-  case 120: // expr: expr "!=" expr
-#line 623 "DevilParser.y"
-                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::NotEqual,std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1717 "generated/DevilParser.cpp"
-    break;
-
-  case 121: // expr: expr "<" expr
-#line 624 "DevilParser.y"
-                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::LessThan, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1723 "generated/DevilParser.cpp"
-    break;
-
-  case 122: // expr: expr ">" expr
-#line 625 "DevilParser.y"
-                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::GreaterThan, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1729 "generated/DevilParser.cpp"
-    break;
-
-  case 123: // expr: expr "<=" expr
-#line 626 "DevilParser.y"
-                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::LessThanOrEqual, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1735 "generated/DevilParser.cpp"
-    break;
-
-  case 124: // expr: expr ">=" expr
-#line 627 "DevilParser.y"
-                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::GreaterThanOrEqual, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1741 "generated/DevilParser.cpp"
-    break;
-
-  case 125: // expr: expr "<<" expr
+  case 115: // expr: unary_expr
 #line 628 "DevilParser.y"
-                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::BitShiftLeft, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1747 "generated/DevilParser.cpp"
+                 { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ()); }
+#line 1684 "generated/DevilParser.cpp"
     break;
 
-  case 126: // expr: expr ">>" expr
+  case 116: // expr: expr "||" expr
 #line 629 "DevilParser.y"
-                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::BitShiftRight, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1753 "generated/DevilParser.cpp"
+                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::Or,  std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1690 "generated/DevilParser.cpp"
     break;
 
-  case 127: // expr: expr ">>>" expr
+  case 117: // expr: expr "&&" expr
 #line 630 "DevilParser.y"
-                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::BitShiftRightArith, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1759 "generated/DevilParser.cpp"
+                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::And, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1696 "generated/DevilParser.cpp"
     break;
 
-  case 128: // expr: expr "+" expr
+  case 118: // expr: expr "|" expr
 #line 631 "DevilParser.y"
-                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::Plus,  std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1765 "generated/DevilParser.cpp"
+                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::BitOr,  std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1702 "generated/DevilParser.cpp"
     break;
 
-  case 129: // expr: expr "-" expr
+  case 119: // expr: expr "^" expr
 #line 632 "DevilParser.y"
-                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::Minus, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1771 "generated/DevilParser.cpp"
+                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::BitXor, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1708 "generated/DevilParser.cpp"
     break;
 
-  case 130: // expr: expr "*" expr
+  case 120: // expr: expr "&" expr
 #line 633 "DevilParser.y"
-                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::Star,   std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1777 "generated/DevilParser.cpp"
+                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::Amp, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1714 "generated/DevilParser.cpp"
     break;
 
-  case 131: // expr: expr "/" expr
+  case 121: // expr: expr "==" expr
 #line 634 "DevilParser.y"
-                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::Slash,  std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1783 "generated/DevilParser.cpp"
+                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::Equal,   std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1720 "generated/DevilParser.cpp"
     break;
 
-  case 132: // expr: expr "%" expr
+  case 122: // expr: expr "!=" expr
 #line 635 "DevilParser.y"
-                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::Percent,std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1789 "generated/DevilParser.cpp"
+                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::NotEqual,std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1726 "generated/DevilParser.cpp"
     break;
 
-  case 133: // expr: "identifier" "=" expr
+  case 123: // expr: expr "<" expr
+#line 636 "DevilParser.y"
+                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::LessThan, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1732 "generated/DevilParser.cpp"
+    break;
+
+  case 124: // expr: expr ">" expr
 #line 637 "DevilParser.y"
+                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::GreaterThan, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1738 "generated/DevilParser.cpp"
+    break;
+
+  case 125: // expr: expr "<=" expr
+#line 638 "DevilParser.y"
+                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::LessThanOrEqual, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1744 "generated/DevilParser.cpp"
+    break;
+
+  case 126: // expr: expr ">=" expr
+#line 639 "DevilParser.y"
+                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::GreaterThanOrEqual, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1750 "generated/DevilParser.cpp"
+    break;
+
+  case 127: // expr: expr "<<" expr
+#line 640 "DevilParser.y"
+                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::BitShiftLeft, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1756 "generated/DevilParser.cpp"
+    break;
+
+  case 128: // expr: expr ">>" expr
+#line 641 "DevilParser.y"
+                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::BitShiftRight, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1762 "generated/DevilParser.cpp"
+    break;
+
+  case 129: // expr: expr ">>>" expr
+#line 642 "DevilParser.y"
+                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::BitShiftRightArith, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1768 "generated/DevilParser.cpp"
+    break;
+
+  case 130: // expr: expr "+" expr
+#line 643 "DevilParser.y"
+                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::Plus,  std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1774 "generated/DevilParser.cpp"
+    break;
+
+  case 131: // expr: expr "-" expr
+#line 644 "DevilParser.y"
+                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::Minus, std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1780 "generated/DevilParser.cpp"
+    break;
+
+  case 132: // expr: expr "*" expr
+#line 645 "DevilParser.y"
+                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::Star,   std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1786 "generated/DevilParser.cpp"
+    break;
+
+  case 133: // expr: expr "/" expr
+#line 646 "DevilParser.y"
+                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::Slash,  std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1792 "generated/DevilParser.cpp"
+    break;
+
+  case 134: // expr: expr "%" expr
+#line 647 "DevilParser.y"
+                        { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBinary(yylhs.location, TokenType::Percent,std::move(yystack_[2].value.as < std::unique_ptr<hgl::devil::Expr> > ()), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1798 "generated/DevilParser.cpp"
+    break;
+
+  case 135: // expr: "identifier" "=" expr
+#line 649 "DevilParser.y"
       {
           /* 赋值是表达式：右结合，目标须为标识符 */
           yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeAssignExpr(yystack_[1].location, yystack_[2].value.as < std::string > (), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ()));
       }
-#line 1798 "generated/DevilParser.cpp"
+#line 1807 "generated/DevilParser.cpp"
     break;
 
-  case 134: // unary_expr: primary
-#line 644 "DevilParser.y"
-              { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ()); }
-#line 1804 "generated/DevilParser.cpp"
-    break;
-
-  case 135: // unary_expr: "-" unary_expr
-#line 645 "DevilParser.y"
-                                 { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeUnary(yylhs.location, TokenType::Minus, std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1810 "generated/DevilParser.cpp"
-    break;
-
-  case 136: // unary_expr: "+" unary_expr
-#line 646 "DevilParser.y"
-                                 { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeUnary(yylhs.location, TokenType::Plus,  std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1816 "generated/DevilParser.cpp"
-    break;
-
-  case 137: // unary_expr: "!" unary_expr
-#line 647 "DevilParser.y"
-                                 { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeUnary(yylhs.location, TokenType::Not,   std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
-#line 1822 "generated/DevilParser.cpp"
-    break;
-
-  case 138: // primary: "integer constant"
-#line 651 "DevilParser.y"
-                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeIntLiteral(yylhs.location, yystack_[0].value.as < std::string > ()); }
-#line 1828 "generated/DevilParser.cpp"
-    break;
-
-  case 139: // primary: "bit constant"
-#line 652 "DevilParser.y"
-                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeHexLiteral(yylhs.location, yystack_[0].value.as < std::string > ()); }
-#line 1834 "generated/DevilParser.cpp"
-    break;
-
-  case 140: // primary: "int64 constant"
-#line 653 "DevilParser.y"
-                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeInt64Literal(yylhs.location, yystack_[0].value.as < std::string > ()); }
-#line 1840 "generated/DevilParser.cpp"
-    break;
-
-  case 141: // primary: "uint64 constant"
-#line 654 "DevilParser.y"
-                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeUInt64Literal(yylhs.location, yystack_[0].value.as < std::string > ()); }
-#line 1846 "generated/DevilParser.cpp"
-    break;
-
-  case 142: // primary: "float constant"
-#line 655 "DevilParser.y"
-                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeFloatLiteral(yylhs.location, yystack_[0].value.as < std::string > ()); }
-#line 1852 "generated/DevilParser.cpp"
-    break;
-
-  case 143: // primary: "double constant"
+  case 136: // unary_expr: primary
 #line 656 "DevilParser.y"
-                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeDoubleLiteral(yylhs.location, yystack_[0].value.as < std::string > ()); }
-#line 1858 "generated/DevilParser.cpp"
+              { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ()); }
+#line 1813 "generated/DevilParser.cpp"
     break;
 
-  case 144: // primary: "string constant"
+  case 137: // unary_expr: "-" unary_expr
 #line 657 "DevilParser.y"
-                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeStringLiteral(std::move(yystack_[0].value.as < std::string > ())); }
-#line 1864 "generated/DevilParser.cpp"
+                                 { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeUnary(yylhs.location, TokenType::Minus, std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1819 "generated/DevilParser.cpp"
     break;
 
-  case 145: // primary: "heredoc string"
+  case 138: // unary_expr: "+" unary_expr
 #line 658 "DevilParser.y"
-                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeStringLiteral(std::move(yystack_[0].value.as < std::string > ())); }
-#line 1870 "generated/DevilParser.cpp"
+                                 { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeUnary(yylhs.location, TokenType::Plus,  std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1825 "generated/DevilParser.cpp"
     break;
 
-  case 146: // primary: "character constant"
+  case 139: // unary_expr: "!" unary_expr
 #line 659 "DevilParser.y"
-                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeCharLiteral(yystack_[0].value.as < int > ()); }
-#line 1876 "generated/DevilParser.cpp"
+                                 { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeUnary(yylhs.location, TokenType::Not,   std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ())); }
+#line 1831 "generated/DevilParser.cpp"
     break;
 
-  case 147: // primary: "true"
-#line 660 "DevilParser.y"
-                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBoolLiteral(true); }
-#line 1882 "generated/DevilParser.cpp"
-    break;
-
-  case 148: // primary: "false"
-#line 661 "DevilParser.y"
-                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBoolLiteral(false); }
-#line 1888 "generated/DevilParser.cpp"
-    break;
-
-  case 149: // primary: dotted_name
+  case 140: // primary: "integer constant"
 #line 663 "DevilParser.y"
+                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeIntLiteral(yylhs.location, yystack_[0].value.as < std::string > ()); }
+#line 1837 "generated/DevilParser.cpp"
+    break;
+
+  case 141: // primary: "bit constant"
+#line 664 "DevilParser.y"
+                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeHexLiteral(yylhs.location, yystack_[0].value.as < std::string > ()); }
+#line 1843 "generated/DevilParser.cpp"
+    break;
+
+  case 142: // primary: "int64 constant"
+#line 665 "DevilParser.y"
+                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeInt64Literal(yylhs.location, yystack_[0].value.as < std::string > ()); }
+#line 1849 "generated/DevilParser.cpp"
+    break;
+
+  case 143: // primary: "uint64 constant"
+#line 666 "DevilParser.y"
+                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeUInt64Literal(yylhs.location, yystack_[0].value.as < std::string > ()); }
+#line 1855 "generated/DevilParser.cpp"
+    break;
+
+  case 144: // primary: "float constant"
+#line 667 "DevilParser.y"
+                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeFloatLiteral(yylhs.location, yystack_[0].value.as < std::string > ()); }
+#line 1861 "generated/DevilParser.cpp"
+    break;
+
+  case 145: // primary: "double constant"
+#line 668 "DevilParser.y"
+                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeDoubleLiteral(yylhs.location, yystack_[0].value.as < std::string > ()); }
+#line 1867 "generated/DevilParser.cpp"
+    break;
+
+  case 146: // primary: "string constant"
+#line 669 "DevilParser.y"
+                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeStringLiteral(std::move(yystack_[0].value.as < std::string > ())); }
+#line 1873 "generated/DevilParser.cpp"
+    break;
+
+  case 147: // primary: "heredoc string"
+#line 670 "DevilParser.y"
+                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeStringLiteral(std::move(yystack_[0].value.as < std::string > ())); }
+#line 1879 "generated/DevilParser.cpp"
+    break;
+
+  case 148: // primary: "character constant"
+#line 671 "DevilParser.y"
+                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeCharLiteral(yystack_[0].value.as < int > ()); }
+#line 1885 "generated/DevilParser.cpp"
+    break;
+
+  case 149: // primary: "true"
+#line 672 "DevilParser.y"
+                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBoolLiteral(true); }
+#line 1891 "generated/DevilParser.cpp"
+    break;
+
+  case 150: // primary: "false"
+#line 673 "DevilParser.y"
+                   { yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeBoolLiteral(false); }
+#line 1897 "generated/DevilParser.cpp"
+    break;
+
+  case 151: // primary: dotted_name
+#line 675 "DevilParser.y"
       {
           /* 1 段=标识符；2 段=枚举成员 E.V；3+ 段=错误 */
           yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakePathExpr(yylhs.location, yystack_[0].value.as < std::string > ());
       }
-#line 1897 "generated/DevilParser.cpp"
+#line 1906 "generated/DevilParser.cpp"
     break;
 
-  case 150: // primary: dotted_name "(" args ")"
-#line 668 "DevilParser.y"
+  case 152: // primary: dotted_name "(" args ")"
+#line 680 "DevilParser.y"
       {
           yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeCallExpr(yylhs.location, yystack_[3].value.as < std::string > (), std::move(yystack_[1].value.as < std::vector<std::unique_ptr<hgl::devil::Expr>> > ()));
-      }
-#line 1905 "generated/DevilParser.cpp"
-    break;
-
-  case 151: // primary: dotted_name "::" ident_like "(" args ")"
-#line 672 "DevilParser.y"
-      {
-          /* 限定调用 pkg::func(...) */
-          yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeQualifiedCallExpr(yylhs.location, yystack_[5].value.as < std::string > (), yystack_[3].value.as < std::string > (), std::move(yystack_[1].value.as < std::vector<std::unique_ptr<hgl::devil::Expr>> > ()));
       }
 #line 1914 "generated/DevilParser.cpp"
     break;
 
-  case 152: // primary: dotted_name "::" ident_like "." ident_like
-#line 677 "DevilParser.y"
+  case 153: // primary: dotted_name "::" ident_like "(" args ")"
+#line 684 "DevilParser.y"
       {
-          /* 限定枚举成员 pkg::Enum.member */
-          yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeQualifiedEnumRefExpr(yylhs.location, yystack_[4].value.as < std::string > (), yystack_[2].value.as < std::string > (), yystack_[0].value.as < std::string > ());
+          /* 限定调用 pkg::func(...) */
+          yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeQualifiedCallExpr(yylhs.location, yystack_[5].value.as < std::string > (), yystack_[3].value.as < std::string > (), std::move(yystack_[1].value.as < std::vector<std::unique_ptr<hgl::devil::Expr>> > ()));
       }
 #line 1923 "generated/DevilParser.cpp"
     break;
 
-  case 153: // primary: dotted_name "::" ident_like
-#line 682 "DevilParser.y"
+  case 154: // primary: dotted_name "::" ident_like "." ident_like
+#line 689 "DevilParser.y"
       {
-          /* 限定标识符 pkg::name（全局量在后续阶段支持） */
-          yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeQualifiedIdentExpr(yylhs.location, yystack_[2].value.as < std::string > (), yystack_[0].value.as < std::string > ());
+          /* 限定枚举成员 pkg::Enum.member */
+          yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeQualifiedEnumRefExpr(yylhs.location, yystack_[4].value.as < std::string > (), yystack_[2].value.as < std::string > (), yystack_[0].value.as < std::string > ());
       }
 #line 1932 "generated/DevilParser.cpp"
     break;
 
-  case 154: // primary: "(" expr ")"
-#line 687 "DevilParser.y"
+  case 155: // primary: dotted_name "::" ident_like
+#line 694 "DevilParser.y"
       {
-          yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = std::move(yystack_[1].value.as < std::unique_ptr<hgl::devil::Expr> > ());
+          /* 限定标识符 pkg::name（全局量在后续阶段支持） */
+          yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeQualifiedIdentExpr(yylhs.location, yystack_[2].value.as < std::string > (), yystack_[0].value.as < std::string > ());
       }
-#line 1940 "generated/DevilParser.cpp"
+#line 1941 "generated/DevilParser.cpp"
     break;
 
-  case 155: // primary: "(" type ")" unary_expr
-#line 691 "DevilParser.y"
+  case 156: // primary: "(" expr ")"
+#line 699 "DevilParser.y"
       {
-          drv->WarnCast(yystack_[3].location);
-          yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeCastExpr(yylhs.location, yystack_[2].value.as < hgl::devil::TypeSpec > (), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ()));
+          yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = std::move(yystack_[1].value.as < std::unique_ptr<hgl::devil::Expr> > ());
       }
 #line 1949 "generated/DevilParser.cpp"
     break;
 
-  case 156: // primary: "cast" "(" type "," expr ")"
-#line 696 "DevilParser.y"
+  case 157: // primary: "(" type ")" unary_expr
+#line 703 "DevilParser.y"
       {
-          drv->WarnCast(yystack_[5].location);
-          yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeCastExpr(yylhs.location, yystack_[3].value.as < hgl::devil::TypeSpec > (), std::move(yystack_[1].value.as < std::unique_ptr<hgl::devil::Expr> > ()));
+          drv->WarnCast(yystack_[3].location);
+          yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeCastExpr(yylhs.location, yystack_[2].value.as < hgl::devil::TypeSpec > (), std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ()));
       }
 #line 1958 "generated/DevilParser.cpp"
     break;
 
-  case 157: // args: %empty
-#line 703 "DevilParser.y"
+  case 158: // primary: "cast" "(" type "," expr ")"
+#line 708 "DevilParser.y"
+      {
+          drv->WarnCast(yystack_[5].location);
+          yylhs.value.as < std::unique_ptr<hgl::devil::Expr> > () = drv->MakeCastExpr(yylhs.location, yystack_[3].value.as < hgl::devil::TypeSpec > (), std::move(yystack_[1].value.as < std::unique_ptr<hgl::devil::Expr> > ()));
+      }
+#line 1967 "generated/DevilParser.cpp"
+    break;
+
+  case 159: // args: %empty
+#line 715 "DevilParser.y"
                 { yylhs.value.as < std::vector<std::unique_ptr<hgl::devil::Expr>> > () = std::vector<std::unique_ptr<hgl::devil::Expr>>(); }
-#line 1964 "generated/DevilParser.cpp"
+#line 1973 "generated/DevilParser.cpp"
     break;
 
-  case 158: // args: arg_list
-#line 704 "DevilParser.y"
+  case 160: // args: arg_list
+#line 716 "DevilParser.y"
                 { yylhs.value.as < std::vector<std::unique_ptr<hgl::devil::Expr>> > () = std::move(yystack_[0].value.as < std::vector<std::unique_ptr<hgl::devil::Expr>> > ()); }
-#line 1970 "generated/DevilParser.cpp"
+#line 1979 "generated/DevilParser.cpp"
     break;
 
-  case 159: // arg_list: expr
-#line 709 "DevilParser.y"
+  case 161: // arg_list: expr
+#line 721 "DevilParser.y"
       {
           std::vector<std::unique_ptr<hgl::devil::Expr>> v;
           v.push_back(std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ()));
           yylhs.value.as < std::vector<std::unique_ptr<hgl::devil::Expr>> > () = std::move(v);
       }
-#line 1980 "generated/DevilParser.cpp"
+#line 1989 "generated/DevilParser.cpp"
     break;
 
-  case 160: // arg_list: arg_list "," expr
-#line 715 "DevilParser.y"
+  case 162: // arg_list: arg_list "," expr
+#line 727 "DevilParser.y"
       {
           yystack_[2].value.as < std::vector<std::unique_ptr<hgl::devil::Expr>> > ().push_back(std::move(yystack_[0].value.as < std::unique_ptr<hgl::devil::Expr> > ()));
           yylhs.value.as < std::vector<std::unique_ptr<hgl::devil::Expr>> > () = std::move(yystack_[2].value.as < std::vector<std::unique_ptr<hgl::devil::Expr>> > ());
       }
-#line 1989 "generated/DevilParser.cpp"
+#line 1998 "generated/DevilParser.cpp"
     break;
 
 
-#line 1993 "generated/DevilParser.cpp"
+#line 2002 "generated/DevilParser.cpp"
 
             default:
               break;
@@ -2341,365 +2350,361 @@ namespace hgl { namespace devil {
   }
 
 
-  const signed char DevilParser::yypact_ninf_ = -106;
+  const short DevilParser::yypact_ninf_ = -162;
 
-  const signed char DevilParser::yytable_ninf_ = -105;
+  const signed char DevilParser::yytable_ninf_ = -107;
 
   const short
   DevilParser::yypact_[] =
   {
-     -76,    16,    24,  -106,  -106,  -106,    -2,  -106,  -106,   -63,
-      16,  -106,    16,  -106,     2,  -106,     3,  -106,  -106,    29,
-    -106,    29,  -106,    16,  -106,  -106,  -106,  -106,  -106,  -106,
-    -106,  -106,  -106,  -106,  -106,  -106,  -106,   102,  -106,  -106,
-    -106,  -106,  -106,    42,  -106,     8,    60,    40,   -23,    46,
-     192,  -106,  -106,  -106,   192,    61,    49,    51,    53,    59,
-    -106,  -106,   192,    16,    62,    76,   123,    80,    85,  -106,
-     112,  -106,  -106,  -106,  -106,    90,    16,   194,   166,  -106,
-    -106,  -106,  -106,  -106,    56,    -9,  -106,     6,     0,  -106,
-    -106,  -106,  -106,  -106,  -106,  -106,  -106,  -106,   528,   528,
-     528,  -106,   436,    86,    89,    93,   346,   100,   101,   452,
-      16,    95,   116,  -106,  -106,    -5,  -106,  -106,  -106,  -106,
-    -106,  -106,  -106,  -106,  -106,  -106,  -106,  -106,  -106,  -106,
-    -106,  -106,   158,   744,  -106,  -106,  -106,  -106,    16,   541,
-      90,  -106,  -106,  -106,   143,   114,   350,   192,   541,   541,
-    -106,  -106,    99,  -106,   436,   541,  -106,   767,   124,  -106,
-    -106,    16,   541,   147,   541,   541,   541,   541,   541,   541,
-     541,   541,   541,   541,   541,   541,   541,   541,   541,   541,
-     541,   541,   541,  -106,   175,   812,  -106,   528,  -106,   157,
-     599,   628,   256,   154,   161,   202,   812,   657,  -106,  -106,
-      -4,   812,   159,   162,   541,   164,    38,    38,  -106,  -106,
-    -106,   129,   129,    75,    75,    75,    75,    12,    12,    12,
-     454,   545,   874,   855,   834,    16,  -106,   541,   346,   346,
-    -106,  -106,   541,   541,   147,   165,    16,   541,  -106,   541,
-     812,  -106,  -106,   686,   145,  -106,   715,   173,   812,  -106,
-    -106,  -106,   168,   812,  -106,   346,   176,   541,   -33,  -106,
-    -106,  -106,   169,   812,  -106,   541,   178,  -106,  -106,   346,
-     790,  -106,  -106,  -106,   346,  -106,  -106
+     -85,    25,    40,  -162,  -162,  -162,    59,  -162,  -162,   -21,
+      25,  -162,    25,  -162,     4,  -162,    90,  -162,  -162,    99,
+    -162,    99,  -162,    25,  -162,  -162,  -162,  -162,  -162,  -162,
+    -162,  -162,  -162,  -162,  -162,  -162,  -162,    35,  -162,  -162,
+    -162,  -162,  -162,  -162,    38,  -162,    32,    72,   -17,   -45,
+      36,   593,     5,    37,  -162,  -162,  -162,     5,    82,  -162,
+    -162,  -162,  -162,  -162,  -162,  -162,  -162,  -162,   606,   606,
+     606,   501,    65,  -162,  -162,   -15,   790,  -162,  -162,   102,
+      80,    86,  -162,    85,    83,   593,  -162,  -162,  -162,    15,
+      87,   198,     5,    25,   593,   593,   593,   593,   593,   593,
+     593,   593,   593,   593,   593,   593,   593,   593,   593,   593,
+     593,   593,   593,   593,  -162,  -162,     5,    25,    92,   790,
+     606,  -162,    94,   -14,   790,    91,    95,    -6,    -6,  -162,
+    -162,  -162,   634,   634,   348,   348,   348,   348,    54,    54,
+      54,   519,   610,   852,   833,   812,    96,   138,    97,   103,
+    -162,   124,  -162,  -162,   593,    25,   593,  -162,   593,  -162,
+    -162,  -162,   105,    25,    21,   235,  -162,   101,   790,   231,
+    -162,  -162,  -162,  -162,  -162,    60,   -13,  -162,  -162,  -162,
+      58,  -162,    98,   104,   411,   106,   107,   517,    25,   108,
+     113,  -162,  -162,  -162,  -162,  -162,  -162,  -162,  -162,  -162,
+    -162,  -162,  -162,  -162,  -162,  -162,  -162,   154,   722,  -162,
+    -162,    25,   105,   593,   593,  -162,  -162,    93,  -162,   501,
+     593,  -162,   745,   115,  -162,  -162,   141,  -162,   142,  -162,
+     325,   415,   321,   117,   118,   164,   790,   664,  -162,  -162,
+     125,    25,   411,   411,  -162,  -162,   593,   593,   141,   126,
+    -162,  -162,   109,  -162,   693,   132,   790,  -162,  -162,   411,
+     133,   593,   -28,  -162,  -162,   128,   790,  -162,   593,   150,
+    -162,  -162,   411,   768,  -162,  -162,  -162,   411,  -162,  -162
   };
 
   const unsigned char
   DevilParser::yydefact_[] =
   {
-       0,     0,     0,     4,   111,   112,     0,    17,     1,     7,
-       0,     3,     0,     5,     9,    18,     0,    11,     8,     0,
-       6,     0,   104,     0,    92,    93,    94,    95,    96,    97,
-      98,    99,   102,   106,   103,   100,   101,     0,    10,    15,
-      13,    14,   105,     0,    12,     0,     0,     0,     0,     0,
-     107,    23,    24,    21,   107,     0,     0,   108,     0,     0,
-     109,    19,     0,    25,     0,     0,     0,     0,    26,    27,
-      30,    16,    40,    20,   110,    90,    29,     0,     0,    91,
-      22,    28,    32,    34,     0,    36,    31,   111,   112,   138,
-     139,   142,   143,   140,   141,   144,   145,   146,     0,     0,
-       0,    38,     0,     0,     0,     0,     0,     0,     0,     0,
-       0,     0,     0,   147,   148,   149,    57,    46,    41,    45,
-      44,    50,    51,    52,    53,    54,    55,    56,    58,    59,
-      60,    61,     0,     0,   113,   134,    33,    35,     0,     0,
-      90,   136,   135,   137,   111,     0,     0,     0,     0,     0,
-      42,    48,     0,    47,    71,     0,    85,     0,     0,    88,
-      89,     0,   157,    63,     0,     0,     0,     0,     0,     0,
+       0,     0,     0,     4,   113,   114,     0,    19,     1,     7,
+       0,     3,     0,     5,     9,    20,     0,    11,     8,     0,
+       6,     0,   106,     0,    94,    95,    96,    97,    98,    99,
+     100,   101,   104,   108,   105,   102,   103,     0,    10,    16,
+      15,    13,    14,   107,     0,    12,     0,     0,    65,     0,
+       0,     0,   109,     0,    25,    26,    23,   109,   113,   140,
+     141,   144,   145,   142,   143,   146,   147,   148,     0,     0,
+       0,     0,     0,   149,   150,   151,    66,   115,   136,     0,
+       0,   110,    17,     0,     0,     0,   138,   137,   139,   114,
+       0,     0,     0,     0,   159,     0,     0,     0,     0,     0,
        0,     0,     0,     0,     0,     0,     0,     0,     0,     0,
-       0,     0,     0,    65,     0,   133,    49,     0,   154,     0,
-       0,     0,     0,     0,     0,     0,    73,     0,    86,    87,
-     153,   159,     0,   158,     0,     0,   128,   129,   130,   131,
-     132,   119,   120,   121,   122,   123,   124,   125,   126,   127,
-     118,   116,   117,   115,   114,     0,   155,     0,     0,     0,
-      39,    43,     0,    74,    63,     0,     0,   157,   150,     0,
-      64,    62,    37,     0,    66,    68,     0,     0,    75,    72,
-      79,   152,     0,   160,   156,     0,     0,    76,     0,   151,
-      67,    69,     0,    77,    78,     0,     0,    80,    81,     0,
-       0,    42,    70,    42,    84,    83,    82
+       0,     0,     0,     0,   111,    21,     0,    27,     0,   135,
+       0,   156,     0,   155,   161,     0,   160,   130,   131,   132,
+     133,   134,   121,   122,   123,   124,   125,   126,   127,   128,
+     129,   120,   118,   119,   117,   116,     0,     0,     0,    28,
+      29,    32,    18,   157,     0,     0,   159,   152,     0,    42,
+      22,   112,    92,    31,     0,     0,   154,     0,   162,     0,
+      93,    24,    30,    34,    36,     0,    38,    33,   158,   153,
+     113,    40,     0,     0,     0,     0,     0,     0,     0,     0,
+       0,    59,    48,    43,    47,    46,    52,    53,    54,    55,
+      56,    57,    58,    60,    61,    62,    63,     0,     0,    35,
+      37,     0,    92,     0,     0,    44,    50,     0,    49,    73,
+       0,    87,     0,     0,    90,    91,    65,    67,     0,    51,
+       0,     0,     0,     0,     0,     0,    75,     0,    88,    89,
+       0,     0,     0,     0,    41,    45,     0,    76,    65,     0,
+      64,    39,    68,    70,     0,     0,    77,    74,    81,     0,
+       0,    78,     0,    69,    71,     0,    79,    80,     0,     0,
+      82,    83,     0,     0,    44,    72,    44,    86,    85,    84
   };
 
   const short
   DevilParser::yypgoto_[] =
   {
-    -106,  -106,  -106,  -106,  -106,  -106,  -106,  -106,  -106,   200,
-    -106,     9,  -106,  -106,    13,  -106,  -106,  -106,  -106,   146,
-    -106,   149,  -106,  -106,    73,  -106,  -105,  -106,   150,  -106,
-      -3,  -106,  -106,  -106,  -106,  -106,  -106,  -106,  -106,  -106,
-    -106,  -106,  -106,   -49,  -106,  -106,  -106,  -106,    96,   -15,
-     188,   183,  -106,   -10,   -97,   -91,  -106,    18,  -106
+    -162,  -162,  -162,  -162,  -162,  -162,  -162,  -162,  -162,   172,
+    -162,  -162,     2,  -162,  -162,     1,  -162,  -162,  -162,  -162,
+      31,  -162,    29,  -162,  -162,   -16,  -162,  -161,  -162,    33,
+    -162,  -114,  -162,  -162,  -162,  -162,  -162,  -162,  -162,  -162,
+    -162,  -162,  -162,  -162,   -76,  -162,  -162,  -162,  -162,    -9,
+      57,   167,   148,  -162,   -10,   -50,   -53,  -162,    50,  -162
   };
 
   const short
   DevilParser::yydefgoto_[] =
   {
        0,     2,     3,     9,    13,    14,    18,    19,    21,    38,
-      39,   115,    40,    65,   116,    58,    53,    67,    68,    69,
-      86,    73,   151,    78,   274,   118,   231,   119,   153,   121,
-     205,   122,   123,   124,   125,   126,   194,   247,   262,   127,
-     258,   267,   268,   275,   128,   129,   130,   131,    80,   132,
-      43,    56,    57,     7,   133,   134,   135,   202,   203
+      39,    40,    75,    41,   146,   191,    83,    56,   148,   149,
+     150,   177,   160,   216,   169,   277,   193,   245,   194,   218,
+     196,    53,   197,   198,   199,   200,   201,   234,   255,   265,
+     202,   262,   270,   271,   278,   203,   204,   205,   206,   171,
+     207,    44,    80,    81,     7,   208,    77,    78,   125,   126
   };
 
   const short
   DevilParser::yytable_[] =
   {
-      15,   152,    -2,  -104,    42,   146,    42,   141,   142,   143,
-       6,    10,   157,    45,   264,    10,   236,     1,    10,     4,
-       5,    16,    42,    10,     8,   139,   164,   165,   166,   167,
-     168,    12,    41,    22,    41,    55,   138,   265,   266,    55,
-     161,    11,   185,   162,   237,    47,    20,    66,   140,  -104,
-      48,   190,   191,    70,   166,   167,   168,   196,   197,    51,
-      52,   136,   137,    49,    60,   201,    70,   206,   207,   208,
-     209,   210,   211,   212,   213,   214,   215,   216,   217,   218,
-     219,   220,   221,   222,   223,   224,    85,   145,    50,   164,
-     165,   166,   167,   168,    54,    62,   226,    17,    61,    63,
-     158,    23,   175,   176,   177,    71,    22,   240,    64,    24,
+      15,    76,    51,     6,    -2,    10,   155,    10,     1,    22,
+      97,    98,    99,    46,    16,    86,    87,    88,  -106,   267,
+      42,    91,    42,   217,     4,     5,   173,   174,     4,     5,
+      93,    52,   211,    94,   156,   119,   175,    54,    55,    22,
+       8,    48,   268,   269,   124,   127,   128,   129,   130,   131,
+     132,   133,   134,   135,   136,   137,   138,   139,   140,   141,
+     142,   143,   144,   145,  -106,   209,   210,   153,    95,    96,
+      97,    98,    99,    12,    49,    50,    43,    85,    43,    10,
+      82,   252,   253,   123,    57,    24,    25,    26,    27,    28,
+      29,    30,    31,    32,    43,    34,    35,    36,   263,    17,
+     212,    85,    11,    22,   165,   114,   124,   151,   168,    79,
+      10,   275,   240,    92,    79,    24,    25,    26,    27,    28,
+      29,    30,    31,    32,    33,    34,    35,    36,    90,   115,
+     116,   117,   118,    20,   257,   152,   120,   222,   154,   158,
+     157,   161,   159,   164,   162,   166,   213,   163,   170,   122,
+     179,   224,   214,   151,   219,   220,   225,   226,   239,   233,
+      51,   247,   241,   230,   231,   246,   176,   248,   250,   236,
+     237,    23,   258,   147,   259,   261,   264,   272,   223,    24,
       25,    26,    27,    28,    29,    30,    31,    32,    33,    34,
-      35,    36,    72,   244,   245,    37,    74,    75,   184,    76,
-     243,    77,   189,    79,   147,   246,   248,   148,   159,   195,
-     201,   149,   253,   164,   165,   166,   167,   168,   154,   155,
-     260,   200,   171,   172,   173,   174,   175,   176,   177,   160,
-     263,   163,   139,   187,   272,   193,   204,   199,   270,    87,
-      88,    89,    90,    91,    92,    93,    94,    95,    96,    97,
-      98,    99,    24,    25,    26,    27,    28,    29,    30,    31,
-      32,    33,    34,    35,    36,   225,    22,     4,     5,    82,
-      83,   227,   232,   100,   233,   234,   239,   241,   238,    84,
-     255,   250,    72,   101,   102,   242,   257,   259,   269,   261,
-     271,    44,    81,   192,   276,    46,   251,   117,   120,   103,
-     104,   249,   105,   106,   107,   108,   186,    59,    23,   109,
-     110,   111,   112,   113,   114,     0,    24,    25,    26,    27,
-      28,    29,    30,    31,    32,   252,    34,    35,    36,   144,
-      88,    89,    90,    91,    92,    93,    94,    95,    96,    97,
-      98,    99,    24,    25,    26,    27,    28,    29,    30,    31,
-      32,     0,    34,    35,    36,     0,     0,     0,     0,     0,
-       0,     0,     0,   100,     0,     0,     0,     0,     0,     0,
-       0,     0,   150,   230,   102,     0,     0,     0,     0,     0,
-       0,     0,     0,     0,     0,     0,     0,     0,     0,   103,
-     104,     0,   105,   106,   107,   108,     0,     0,    23,   109,
-     110,   111,   112,   113,   114,     0,    24,    25,    26,    27,
-      28,    29,    30,    31,    32,     0,    34,    35,    36,   144,
-      88,    89,    90,    91,    92,    93,    94,    95,    96,    97,
-      98,    99,     0,     0,   164,   165,   166,   167,   168,     0,
-       0,   169,   170,   171,   172,   173,   174,   175,   176,   177,
-     178,   179,   180,   100,   181,   182,     0,     0,     0,     0,
-       0,     0,   150,     0,   102,     0,     0,     0,     0,   188,
-       0,     0,     0,     0,     0,     0,     0,     0,     0,   103,
-     104,     0,   105,   106,   107,   108,     0,     0,    23,   109,
-     110,   111,   112,   113,   114,     0,    24,    25,    26,    27,
-      28,    29,    30,    31,    32,     0,    34,    35,    36,   144,
-      88,    89,    90,    91,    92,    93,    94,    95,    96,    97,
-      98,    99,     0,     0,     0,   144,     5,    89,    90,    91,
-      92,    93,    94,    95,    96,    97,    98,    99,   164,   165,
-     166,   167,   168,   100,     0,   169,   170,   171,   172,   173,
-     174,   175,   176,   177,   102,     0,     0,     0,     0,   100,
-       0,     0,     0,     0,     0,   156,     0,     0,     0,   103,
-     102,     0,     0,     0,     0,     0,     0,     0,     0,     0,
-       0,     0,     0,   113,   114,   103,    24,    25,    26,    27,
-      28,    29,    30,    31,    32,     0,    34,    35,    36,   113,
-     114,     4,     5,    89,    90,    91,    92,    93,    94,    95,
-      96,    97,    98,    99,   144,     5,    89,    90,    91,    92,
-      93,    94,    95,    96,    97,    98,    99,     0,     0,   164,
-     165,   166,   167,   168,     0,   100,   169,   170,   171,   172,
-     173,   174,   175,   176,   177,   178,   102,   180,   100,     0,
-       0,     0,     0,     0,     0,     0,     0,     0,     0,   102,
-       0,   103,     0,     0,     0,     0,     0,     0,     0,     0,
-       0,     0,     0,     0,   103,   113,   114,     0,     0,     0,
-       0,     0,     0,   164,   165,   166,   167,   168,   113,   114,
-     169,   170,   171,   172,   173,   174,   175,   176,   177,   178,
-     179,   180,     0,   181,   182,     0,     0,     0,     0,     0,
-       0,     0,   164,   165,   166,   167,   168,     0,   228,   169,
-     170,   171,   172,   173,   174,   175,   176,   177,   178,   179,
-     180,     0,   181,   182,     0,     0,     0,     0,     0,     0,
-       0,   164,   165,   166,   167,   168,     0,   229,   169,   170,
-     171,   172,   173,   174,   175,   176,   177,   178,   179,   180,
-       0,   181,   182,     0,     0,     0,     0,     0,     0,     0,
-     164,   165,   166,   167,   168,     0,   235,   169,   170,   171,
-     172,   173,   174,   175,   176,   177,   178,   179,   180,     0,
-     181,   182,     0,     0,     0,     0,     0,     0,     0,   164,
-     165,   166,   167,   168,     0,   254,   169,   170,   171,   172,
-     173,   174,   175,   176,   177,   178,   179,   180,     0,   181,
-     182,     0,     0,     0,     0,     0,     0,     0,   164,   165,
-     166,   167,   168,     0,   256,   169,   170,   171,   172,   173,
-     174,   175,   176,   177,   178,   179,   180,     0,   181,   182,
-       0,   164,   165,   166,   167,   168,     0,   183,   169,   170,
-     171,   172,   173,   174,   175,   176,   177,   178,   179,   180,
-       0,   181,   182,     0,   164,   165,   166,   167,   168,     0,
-     198,   169,   170,   171,   172,   173,   174,   175,   176,   177,
-     178,   179,   180,     0,   181,   182,   164,   165,   166,   167,
-     168,     0,   273,   169,   170,   171,   172,   173,   174,   175,
-     176,   177,   178,   179,   180,     0,   181,   182,   164,   165,
-     166,   167,   168,     0,     0,   169,   170,   171,   172,   173,
-     174,   175,   176,   177,   178,   179,   180,     0,   181,   164,
-     165,   166,   167,   168,     0,     0,   169,   170,   171,   172,
-     173,   174,   175,   176,   177,   178,   179,   180,   164,   165,
-     166,   167,   168,     0,     0,   169,   170,   171,   172,   173,
-     174,   175,   176,   177,   178
+      35,    36,   274,    45,   172,    37,   254,   256,   192,   232,
+     279,   228,   195,   229,    47,    84,   167,     0,     0,     0,
+       0,   266,    95,    96,    97,    98,    99,     0,   273,   100,
+     101,   102,   103,   104,   105,   106,   107,   108,   109,   110,
+     111,   251,   112,   113,   180,    89,    59,    60,    61,    62,
+      63,    64,    65,    66,    67,    68,    69,   121,     0,    95,
+      96,    97,    98,    99,     0,     0,   100,   101,   102,   103,
+     104,   105,   106,   107,   108,   109,   110,   111,    70,   112,
+     113,     0,     0,     0,     0,     0,   235,   159,   181,    71,
+       0,     0,     0,     0,   178,     0,     0,     0,     0,     0,
+       0,     0,     0,     0,    72,   182,     0,   183,   184,   185,
+     186,     0,     0,    23,   187,   188,   189,   190,    73,    74,
+       0,    24,    25,    26,    27,    28,    29,    30,    31,    32,
+       0,    34,    35,    36,    58,    89,    59,    60,    61,    62,
+      63,    64,    65,    66,    67,    68,    69,     0,     0,    95,
+      96,    97,    98,    99,     0,     0,   100,   101,   102,   103,
+     104,   105,   106,   107,   108,   109,   110,   111,    70,   112,
+     113,     0,    95,    96,    97,    98,    99,   215,   244,    71,
+       0,     0,     0,     0,   242,   106,   107,   108,     0,     0,
+       0,     0,     0,     0,    72,   182,     0,   183,   184,   185,
+     186,     0,     0,    23,   187,   188,   189,   190,    73,    74,
+       0,    24,    25,    26,    27,    28,    29,    30,    31,    32,
+       0,    34,    35,    36,    58,    89,    59,    60,    61,    62,
+      63,    64,    65,    66,    67,    68,    69,     0,     0,    95,
+      96,    97,    98,    99,     0,     0,   100,   101,   102,   103,
+     104,   105,   106,   107,   108,   109,   110,   111,    70,   112,
+     113,     0,     0,     0,     0,     0,     0,   215,     0,    71,
+       0,     0,     0,     0,   243,     0,     0,     0,     0,     0,
+       0,     0,     0,     0,    72,   182,     0,   183,   184,   185,
+     186,     0,     0,    23,   187,   188,   189,   190,    73,    74,
+       0,    24,    25,    26,    27,    28,    29,    30,    31,    32,
+       0,    34,    35,    36,    58,    89,    59,    60,    61,    62,
+      63,    64,    65,    66,    67,    68,    69,     0,     0,     0,
+      58,     5,    59,    60,    61,    62,    63,    64,    65,    66,
+      67,    68,    69,    95,    96,    97,    98,    99,    70,     0,
+     100,   101,   102,   103,   104,   105,   106,   107,   108,    71,
+       0,     0,     0,     0,    70,     0,     0,     0,     0,     0,
+     221,     0,     0,     0,    72,    71,     0,     0,     0,     0,
+       0,     0,     0,     0,     0,     0,     0,     0,    73,    74,
+      72,    24,    25,    26,    27,    28,    29,    30,    31,    32,
+       0,    34,    35,    36,    73,    74,    58,     5,    59,    60,
+      61,    62,    63,    64,    65,    66,    67,    68,    69,     4,
+       5,    59,    60,    61,    62,    63,    64,    65,    66,    67,
+      68,    69,     0,     0,    95,    96,    97,    98,    99,     0,
+      70,   100,   101,   102,   103,   104,   105,   106,   107,   108,
+     109,    71,   111,    70,     0,     0,     0,     0,    95,    96,
+      97,    98,    99,     0,    71,     0,    72,   102,   103,   104,
+     105,   106,   107,   108,     0,     0,     0,     0,     0,    72,
+      73,    74,     0,     0,     0,     0,     0,     0,    95,    96,
+      97,    98,    99,    73,    74,   100,   101,   102,   103,   104,
+     105,   106,   107,   108,   109,   110,   111,     0,   112,   113,
+       0,     0,     0,     0,     0,     0,     0,    95,    96,    97,
+      98,    99,     0,   249,   100,   101,   102,   103,   104,   105,
+     106,   107,   108,   109,   110,   111,     0,   112,   113,     0,
+       0,     0,     0,     0,     0,     0,    95,    96,    97,    98,
+      99,     0,   260,   100,   101,   102,   103,   104,   105,   106,
+     107,   108,   109,   110,   111,     0,   112,   113,     0,    95,
+      96,    97,    98,    99,     0,   227,   100,   101,   102,   103,
+     104,   105,   106,   107,   108,   109,   110,   111,     0,   112,
+     113,     0,    95,    96,    97,    98,    99,     0,   238,   100,
+     101,   102,   103,   104,   105,   106,   107,   108,   109,   110,
+     111,     0,   112,   113,    95,    96,    97,    98,    99,     0,
+     276,   100,   101,   102,   103,   104,   105,   106,   107,   108,
+     109,   110,   111,     0,   112,   113,    95,    96,    97,    98,
+      99,     0,     0,   100,   101,   102,   103,   104,   105,   106,
+     107,   108,   109,   110,   111,     0,   112,    95,    96,    97,
+      98,    99,     0,     0,   100,   101,   102,   103,   104,   105,
+     106,   107,   108,   109,   110,   111,    95,    96,    97,    98,
+      99,     0,     0,   100,   101,   102,   103,   104,   105,   106,
+     107,   108,   109
   };
 
   const short
   DevilParser::yycheck_[] =
   {
-      10,   106,     0,     3,    19,   102,    21,    98,    99,   100,
-       1,    20,   109,    23,    47,    20,    20,    93,    20,     3,
-       4,    12,    37,    20,     0,    19,    14,    15,    16,    17,
-      18,    94,    19,     4,    21,    50,    45,    70,    71,    54,
-      45,    43,   139,    48,    48,     3,    43,    62,    42,    49,
-      42,   148,   149,    63,    16,    17,    18,   154,   155,    82,
-      83,     5,     6,     3,     3,   162,    76,   164,   165,   166,
-     167,   168,   169,   170,   171,   172,   173,   174,   175,   176,
-     177,   178,   179,   180,   181,   182,    77,   102,    48,    14,
-      15,    16,    17,    18,    48,    44,   187,    95,    49,    46,
-     110,    72,    27,    28,    29,    43,     4,   204,    49,    80,
+      10,    51,    19,     1,     0,    20,    20,    20,    93,     4,
+      16,    17,    18,    23,    12,    68,    69,    70,     3,    47,
+      19,    71,    21,   184,     3,     4,     5,     6,     3,     4,
+      45,    48,    45,    48,    48,    85,    15,    82,    83,     4,
+       0,     3,    70,    71,    94,    95,    96,    97,    98,    99,
+     100,   101,   102,   103,   104,   105,   106,   107,   108,   109,
+     110,   111,   112,   113,    49,     5,     6,   120,    14,    15,
+      16,    17,    18,    94,    42,     3,    19,    19,    21,    20,
+      43,   242,   243,    93,    48,    80,    81,    82,    83,    84,
+      85,    86,    87,    88,    37,    90,    91,    92,   259,    95,
+      42,    19,    43,     4,   154,     3,   156,   117,   158,    52,
+      20,   272,   226,    48,    57,    80,    81,    82,    83,    84,
+      85,    86,    87,    88,    89,    90,    91,    92,    71,    49,
+      44,    46,    49,    43,   248,    43,    49,   187,    44,    44,
+      49,     3,    46,    19,    47,   155,    48,    44,    43,    92,
+      49,    43,    48,   163,    48,    48,    43,     3,    43,    66,
+      19,    43,    20,   213,   214,    48,   164,     3,    43,   219,
+     220,    72,    46,   116,    65,    43,    43,    49,   188,    80,
       81,    82,    83,    84,    85,    86,    87,    88,    89,    90,
-      91,    92,    46,   228,   229,    96,     3,    47,   138,    44,
-     227,    19,   147,    43,    48,   232,   233,    48,    43,   154,
-     237,    48,   239,    14,    15,    16,    17,    18,    48,    48,
-     255,   161,    23,    24,    25,    26,    27,    28,    29,    43,
-     257,     3,    19,    49,   269,    66,    19,    43,   265,     3,
-       4,     5,     6,     7,     8,     9,    10,    11,    12,    13,
-      14,    15,    80,    81,    82,    83,    84,    85,    86,    87,
-      88,    89,    90,    91,    92,    20,     4,     3,     4,     5,
-       6,    44,    48,    37,    43,     3,    44,    43,    49,    15,
-      65,    46,    46,    47,    48,   225,    43,    49,    49,    43,
-      42,    21,    76,   150,   273,    37,   236,    78,    78,    63,
-      64,   234,    66,    67,    68,    69,   140,    54,    72,    73,
-      74,    75,    76,    77,    78,    -1,    80,    81,    82,    83,
-      84,    85,    86,    87,    88,   237,    90,    91,    92,     3,
-       4,     5,     6,     7,     8,     9,    10,    11,    12,    13,
-      14,    15,    80,    81,    82,    83,    84,    85,    86,    87,
-      88,    -1,    90,    91,    92,    -1,    -1,    -1,    -1,    -1,
-      -1,    -1,    -1,    37,    -1,    -1,    -1,    -1,    -1,    -1,
-      -1,    -1,    46,    47,    48,    -1,    -1,    -1,    -1,    -1,
-      -1,    -1,    -1,    -1,    -1,    -1,    -1,    -1,    -1,    63,
-      64,    -1,    66,    67,    68,    69,    -1,    -1,    72,    73,
-      74,    75,    76,    77,    78,    -1,    80,    81,    82,    83,
-      84,    85,    86,    87,    88,    -1,    90,    91,    92,     3,
+      91,    92,    42,    21,   163,    96,   246,   247,   169,   215,
+     276,   211,   169,   212,    37,    57,   156,    -1,    -1,    -1,
+      -1,   261,    14,    15,    16,    17,    18,    -1,   268,    21,
+      22,    23,    24,    25,    26,    27,    28,    29,    30,    31,
+      32,   241,    34,    35,     3,     4,     5,     6,     7,     8,
+       9,    10,    11,    12,    13,    14,    15,    49,    -1,    14,
+      15,    16,    17,    18,    -1,    -1,    21,    22,    23,    24,
+      25,    26,    27,    28,    29,    30,    31,    32,    37,    34,
+      35,    -1,    -1,    -1,    -1,    -1,   219,    46,    47,    48,
+      -1,    -1,    -1,    -1,    49,    -1,    -1,    -1,    -1,    -1,
+      -1,    -1,    -1,    -1,    63,    64,    -1,    66,    67,    68,
+      69,    -1,    -1,    72,    73,    74,    75,    76,    77,    78,
+      -1,    80,    81,    82,    83,    84,    85,    86,    87,    88,
+      -1,    90,    91,    92,     3,     4,     5,     6,     7,     8,
+       9,    10,    11,    12,    13,    14,    15,    -1,    -1,    14,
+      15,    16,    17,    18,    -1,    -1,    21,    22,    23,    24,
+      25,    26,    27,    28,    29,    30,    31,    32,    37,    34,
+      35,    -1,    14,    15,    16,    17,    18,    46,    47,    48,
+      -1,    -1,    -1,    -1,    49,    27,    28,    29,    -1,    -1,
+      -1,    -1,    -1,    -1,    63,    64,    -1,    66,    67,    68,
+      69,    -1,    -1,    72,    73,    74,    75,    76,    77,    78,
+      -1,    80,    81,    82,    83,    84,    85,    86,    87,    88,
+      -1,    90,    91,    92,     3,     4,     5,     6,     7,     8,
+       9,    10,    11,    12,    13,    14,    15,    -1,    -1,    14,
+      15,    16,    17,    18,    -1,    -1,    21,    22,    23,    24,
+      25,    26,    27,    28,    29,    30,    31,    32,    37,    34,
+      35,    -1,    -1,    -1,    -1,    -1,    -1,    46,    -1,    48,
+      -1,    -1,    -1,    -1,    49,    -1,    -1,    -1,    -1,    -1,
+      -1,    -1,    -1,    -1,    63,    64,    -1,    66,    67,    68,
+      69,    -1,    -1,    72,    73,    74,    75,    76,    77,    78,
+      -1,    80,    81,    82,    83,    84,    85,    86,    87,    88,
+      -1,    90,    91,    92,     3,     4,     5,     6,     7,     8,
+       9,    10,    11,    12,    13,    14,    15,    -1,    -1,    -1,
+       3,     4,     5,     6,     7,     8,     9,    10,    11,    12,
+      13,    14,    15,    14,    15,    16,    17,    18,    37,    -1,
+      21,    22,    23,    24,    25,    26,    27,    28,    29,    48,
+      -1,    -1,    -1,    -1,    37,    -1,    -1,    -1,    -1,    -1,
+      43,    -1,    -1,    -1,    63,    48,    -1,    -1,    -1,    -1,
+      -1,    -1,    -1,    -1,    -1,    -1,    -1,    -1,    77,    78,
+      63,    80,    81,    82,    83,    84,    85,    86,    87,    88,
+      -1,    90,    91,    92,    77,    78,     3,     4,     5,     6,
+       7,     8,     9,    10,    11,    12,    13,    14,    15,     3,
        4,     5,     6,     7,     8,     9,    10,    11,    12,    13,
       14,    15,    -1,    -1,    14,    15,    16,    17,    18,    -1,
-      -1,    21,    22,    23,    24,    25,    26,    27,    28,    29,
-      30,    31,    32,    37,    34,    35,    -1,    -1,    -1,    -1,
-      -1,    -1,    46,    -1,    48,    -1,    -1,    -1,    -1,    49,
-      -1,    -1,    -1,    -1,    -1,    -1,    -1,    -1,    -1,    63,
-      64,    -1,    66,    67,    68,    69,    -1,    -1,    72,    73,
-      74,    75,    76,    77,    78,    -1,    80,    81,    82,    83,
-      84,    85,    86,    87,    88,    -1,    90,    91,    92,     3,
-       4,     5,     6,     7,     8,     9,    10,    11,    12,    13,
-      14,    15,    -1,    -1,    -1,     3,     4,     5,     6,     7,
-       8,     9,    10,    11,    12,    13,    14,    15,    14,    15,
-      16,    17,    18,    37,    -1,    21,    22,    23,    24,    25,
-      26,    27,    28,    29,    48,    -1,    -1,    -1,    -1,    37,
-      -1,    -1,    -1,    -1,    -1,    43,    -1,    -1,    -1,    63,
-      48,    -1,    -1,    -1,    -1,    -1,    -1,    -1,    -1,    -1,
-      -1,    -1,    -1,    77,    78,    63,    80,    81,    82,    83,
-      84,    85,    86,    87,    88,    -1,    90,    91,    92,    77,
-      78,     3,     4,     5,     6,     7,     8,     9,    10,    11,
-      12,    13,    14,    15,     3,     4,     5,     6,     7,     8,
-       9,    10,    11,    12,    13,    14,    15,    -1,    -1,    14,
-      15,    16,    17,    18,    -1,    37,    21,    22,    23,    24,
-      25,    26,    27,    28,    29,    30,    48,    32,    37,    -1,
-      -1,    -1,    -1,    -1,    -1,    -1,    -1,    -1,    -1,    48,
-      -1,    63,    -1,    -1,    -1,    -1,    -1,    -1,    -1,    -1,
-      -1,    -1,    -1,    -1,    63,    77,    78,    -1,    -1,    -1,
-      -1,    -1,    -1,    14,    15,    16,    17,    18,    77,    78,
-      21,    22,    23,    24,    25,    26,    27,    28,    29,    30,
-      31,    32,    -1,    34,    35,    -1,    -1,    -1,    -1,    -1,
-      -1,    -1,    14,    15,    16,    17,    18,    -1,    49,    21,
-      22,    23,    24,    25,    26,    27,    28,    29,    30,    31,
-      32,    -1,    34,    35,    -1,    -1,    -1,    -1,    -1,    -1,
-      -1,    14,    15,    16,    17,    18,    -1,    49,    21,    22,
-      23,    24,    25,    26,    27,    28,    29,    30,    31,    32,
-      -1,    34,    35,    -1,    -1,    -1,    -1,    -1,    -1,    -1,
-      14,    15,    16,    17,    18,    -1,    49,    21,    22,    23,
-      24,    25,    26,    27,    28,    29,    30,    31,    32,    -1,
-      34,    35,    -1,    -1,    -1,    -1,    -1,    -1,    -1,    14,
-      15,    16,    17,    18,    -1,    49,    21,    22,    23,    24,
-      25,    26,    27,    28,    29,    30,    31,    32,    -1,    34,
-      35,    -1,    -1,    -1,    -1,    -1,    -1,    -1,    14,    15,
-      16,    17,    18,    -1,    49,    21,    22,    23,    24,    25,
+      37,    21,    22,    23,    24,    25,    26,    27,    28,    29,
+      30,    48,    32,    37,    -1,    -1,    -1,    -1,    14,    15,
+      16,    17,    18,    -1,    48,    -1,    63,    23,    24,    25,
+      26,    27,    28,    29,    -1,    -1,    -1,    -1,    -1,    63,
+      77,    78,    -1,    -1,    -1,    -1,    -1,    -1,    14,    15,
+      16,    17,    18,    77,    78,    21,    22,    23,    24,    25,
       26,    27,    28,    29,    30,    31,    32,    -1,    34,    35,
-      -1,    14,    15,    16,    17,    18,    -1,    43,    21,    22,
-      23,    24,    25,    26,    27,    28,    29,    30,    31,    32,
-      -1,    34,    35,    -1,    14,    15,    16,    17,    18,    -1,
-      43,    21,    22,    23,    24,    25,    26,    27,    28,    29,
+      -1,    -1,    -1,    -1,    -1,    -1,    -1,    14,    15,    16,
+      17,    18,    -1,    49,    21,    22,    23,    24,    25,    26,
+      27,    28,    29,    30,    31,    32,    -1,    34,    35,    -1,
+      -1,    -1,    -1,    -1,    -1,    -1,    14,    15,    16,    17,
+      18,    -1,    49,    21,    22,    23,    24,    25,    26,    27,
+      28,    29,    30,    31,    32,    -1,    34,    35,    -1,    14,
+      15,    16,    17,    18,    -1,    43,    21,    22,    23,    24,
+      25,    26,    27,    28,    29,    30,    31,    32,    -1,    34,
+      35,    -1,    14,    15,    16,    17,    18,    -1,    43,    21,
+      22,    23,    24,    25,    26,    27,    28,    29,    30,    31,
+      32,    -1,    34,    35,    14,    15,    16,    17,    18,    -1,
+      42,    21,    22,    23,    24,    25,    26,    27,    28,    29,
       30,    31,    32,    -1,    34,    35,    14,    15,    16,    17,
-      18,    -1,    42,    21,    22,    23,    24,    25,    26,    27,
-      28,    29,    30,    31,    32,    -1,    34,    35,    14,    15,
-      16,    17,    18,    -1,    -1,    21,    22,    23,    24,    25,
-      26,    27,    28,    29,    30,    31,    32,    -1,    34,    14,
-      15,    16,    17,    18,    -1,    -1,    21,    22,    23,    24,
-      25,    26,    27,    28,    29,    30,    31,    32,    14,    15,
-      16,    17,    18,    -1,    -1,    21,    22,    23,    24,    25,
-      26,    27,    28,    29,    30
+      18,    -1,    -1,    21,    22,    23,    24,    25,    26,    27,
+      28,    29,    30,    31,    32,    -1,    34,    14,    15,    16,
+      17,    18,    -1,    -1,    21,    22,    23,    24,    25,    26,
+      27,    28,    29,    30,    31,    32,    14,    15,    16,    17,
+      18,    -1,    -1,    21,    22,    23,    24,    25,    26,    27,
+      28,    29,    30
   };
 
   const unsigned char
   DevilParser::yystos_[] =
   {
-       0,    93,   109,   110,     3,     4,   119,   161,     0,   111,
-      20,    43,    94,   112,   113,   161,   119,    95,   114,   115,
+       0,    93,   109,   110,     3,     4,   120,   162,     0,   111,
+      20,    43,    94,   112,   113,   162,   120,    95,   114,   115,
       43,   116,     4,    72,    80,    81,    82,    83,    84,    85,
       86,    87,    88,    89,    90,    91,    92,    96,   117,   118,
-     120,   122,   157,   158,   117,   161,   158,     3,    42,     3,
-      48,    82,    83,   124,    48,   157,   159,   160,   123,   159,
-       3,    49,    44,    46,    49,   121,   157,   125,   126,   127,
-     161,    43,    46,   129,     3,    47,    44,    19,   131,    43,
-     156,   127,     5,     6,    15,   119,   128,     3,     4,     5,
+     119,   121,   123,   158,   159,   117,   162,   159,     3,    42,
+       3,    19,    48,   139,    82,    83,   125,    48,     3,     5,
        6,     7,     8,     9,    10,    11,    12,    13,    14,    15,
-      37,    47,    48,    63,    64,    66,    67,    68,    69,    73,
-      74,    75,    76,    77,    78,   119,   122,   129,   133,   135,
-     136,   137,   139,   140,   141,   142,   143,   147,   152,   153,
-     154,   155,   157,   162,   163,   164,     5,     6,    45,    19,
-      42,   163,   163,   163,     3,   157,   162,    48,    48,    48,
-      46,   130,   134,   136,    48,    48,    43,   162,   161,    43,
-      43,    45,    48,     3,    14,    15,    16,    17,    18,    21,
-      22,    23,    24,    25,    26,    27,    28,    29,    30,    31,
-      32,    34,    35,    43,   161,   162,   156,    49,    49,   157,
-     162,   162,   132,    66,   144,   157,   162,   162,    43,    43,
-     161,   162,   165,   166,    19,   138,   162,   162,   162,   162,
-     162,   162,   162,   162,   162,   162,   162,   162,   162,   162,
-     162,   162,   162,   162,   162,    20,   163,    44,    49,    49,
-      47,   134,    48,    43,     3,    49,    20,    48,    49,    44,
-     162,    43,   161,   162,   134,   134,   162,   145,   162,   138,
-      46,   161,   165,   162,    49,    65,    49,    43,   148,    49,
-     134,    43,   146,   162,    47,    70,    71,   149,   150,    49,
-     162,    42,   134,    42,   132,   151,   151
+      37,    48,    63,    77,    78,   120,   163,   164,   165,   158,
+     160,   161,    43,   124,   160,    19,   164,   164,   164,     4,
+     158,   163,    48,    45,    48,    14,    15,    16,    17,    18,
+      21,    22,    23,    24,    25,    26,    27,    28,    29,    30,
+      31,    32,    34,    35,     3,    49,    44,    46,    49,   163,
+      49,    49,   158,   162,   163,   166,   167,   163,   163,   163,
+     163,   163,   163,   163,   163,   163,   163,   163,   163,   163,
+     163,   163,   163,   163,   163,   163,   122,   158,   126,   127,
+     128,   162,    43,   164,    44,    20,    48,    49,    44,    46,
+     130,     3,    47,    44,    19,   163,   162,   166,   163,   132,
+      43,   157,   128,     5,     6,    15,   120,   129,    49,    49,
+       3,    47,    64,    66,    67,    68,    69,    73,    74,    75,
+      76,   123,   130,   134,   136,   137,   138,   140,   141,   142,
+     143,   144,   148,   153,   154,   155,   156,   158,   163,     5,
+       6,    45,    42,    48,    48,    46,   131,   135,   137,    48,
+      48,    43,   163,   162,    43,    43,     3,    43,   162,   157,
+     163,   163,   133,    66,   145,   158,   163,   163,    43,    43,
+     139,    20,    49,    49,    47,   135,    48,    43,     3,    49,
+      43,   162,   135,   135,   163,   146,   163,   139,    46,    65,
+      49,    43,   149,   135,    43,   147,   163,    47,    70,    71,
+     150,   151,    49,   163,    42,   135,    42,   133,   152,   152
   };
 
   const unsigned char
   DevilParser::yyr1_[] =
   {
        0,   108,   109,   110,   111,   111,   112,   113,   113,   115,
-     114,   116,   114,   117,   117,   117,   118,   119,   119,   121,
-     120,   123,   122,   124,   124,   125,   125,   126,   126,   126,
-     127,   127,   128,   128,   128,   128,   128,   128,   129,   130,
-     131,   131,   132,   132,   133,   133,   133,   134,   134,   135,
-     136,   136,   136,   136,   136,   136,   136,   136,   136,   136,
-     136,   136,   137,   138,   138,   139,   140,   140,   141,   142,
-     143,   144,   144,   144,   145,   145,   146,   146,   147,   148,
-     148,   148,   149,   150,   151,   152,   152,   153,   154,   155,
-     156,   156,   157,   157,   157,   157,   157,   157,   157,   157,
-     157,   157,   157,   157,   157,   158,   158,   159,   159,   160,
-     160,   161,   161,   162,   162,   162,   162,   162,   162,   162,
-     162,   162,   162,   162,   162,   162,   162,   162,   162,   162,
-     162,   162,   162,   162,   163,   163,   163,   163,   164,   164,
-     164,   164,   164,   164,   164,   164,   164,   164,   164,   164,
-     164,   164,   164,   164,   164,   164,   164,   165,   165,   166,
-     166
+     114,   116,   114,   117,   117,   117,   117,   118,   119,   120,
+     120,   122,   121,   124,   123,   125,   125,   126,   126,   127,
+     127,   127,   128,   128,   129,   129,   129,   129,   129,   129,
+     130,   131,   132,   132,   133,   133,   134,   134,   134,   135,
+     135,   136,   137,   137,   137,   137,   137,   137,   137,   137,
+     137,   137,   137,   137,   138,   139,   139,   140,   141,   141,
+     142,   143,   144,   145,   145,   145,   146,   146,   147,   147,
+     148,   149,   149,   149,   150,   151,   152,   153,   153,   154,
+     155,   156,   157,   157,   158,   158,   158,   158,   158,   158,
+     158,   158,   158,   158,   158,   158,   158,   159,   159,   160,
+     160,   161,   161,   162,   162,   163,   163,   163,   163,   163,
+     163,   163,   163,   163,   163,   163,   163,   163,   163,   163,
+     163,   163,   163,   163,   163,   163,   164,   164,   164,   164,
+     165,   165,   165,   165,   165,   165,   165,   165,   165,   165,
+     165,   165,   165,   165,   165,   165,   165,   165,   165,   166,
+     166,   167,   167
   };
 
   const signed char
   DevilParser::yyr2_[] =
   {
        0,     2,     3,     3,     0,     2,     3,     0,     2,     0,
-       2,     0,     3,     1,     1,     1,     7,     1,     3,     0,
-       7,     0,     9,     1,     1,     0,     1,     1,     3,     2,
-       1,     3,     1,     2,     1,     2,     1,     5,     3,     3,
-       0,     2,     0,     2,     1,     1,     1,     1,     1,     3,
-       1,     1,     1,     1,     1,     1,     1,     1,     1,     1,
-       1,     1,     4,     0,     2,     2,     5,     7,     5,     7,
-       9,     0,     3,     1,     0,     1,     0,     1,     7,     0,
-       2,     2,     4,     3,     1,     2,     3,     3,     2,     2,
-       0,     1,     1,     1,     1,     1,     1,     1,     1,     1,
-       1,     1,     1,     1,     1,     1,     1,     0,     1,     2,
-       4,     1,     1,     1,     3,     3,     3,     3,     3,     3,
+       2,     0,     3,     1,     1,     1,     1,     4,     7,     1,
+       3,     0,     7,     0,     9,     1,     1,     0,     1,     1,
+       3,     2,     1,     3,     1,     2,     1,     2,     1,     5,
+       3,     3,     0,     2,     0,     2,     1,     1,     1,     1,
+       1,     3,     1,     1,     1,     1,     1,     1,     1,     1,
+       1,     1,     1,     1,     4,     0,     2,     2,     5,     7,
+       5,     7,     9,     0,     3,     1,     0,     1,     0,     1,
+       7,     0,     2,     2,     4,     3,     1,     2,     3,     3,
+       2,     2,     0,     1,     1,     1,     1,     1,     1,     1,
+       1,     1,     1,     1,     1,     1,     1,     1,     1,     0,
+       1,     2,     4,     1,     1,     1,     3,     3,     3,     3,
        3,     3,     3,     3,     3,     3,     3,     3,     3,     3,
-       3,     3,     3,     3,     1,     2,     2,     2,     1,     1,
+       3,     3,     3,     3,     3,     3,     1,     2,     2,     2,
        1,     1,     1,     1,     1,     1,     1,     1,     1,     1,
-       4,     6,     5,     3,     3,     4,     6,     0,     1,     1,
-       3
+       1,     1,     4,     6,     5,     3,     3,     4,     6,     0,
+       1,     1,     3
   };
 
 
@@ -2730,16 +2735,16 @@ namespace hgl { namespace devil {
   "\"interface\"", "\"private\"", "\"in\"", "\"inout\"", "\"out\"",
   "\"null\"", "NEG", "CASTP", "NOELSE", "$accept", "program",
   "package_decl", "import_list", "import_decl", "top_items", "top_item",
-  "$@1", "$@2", "top_decl", "native_decl", "dotted_name", "func_def",
-  "$@3", "enum_decl", "$@4", "enum_utype", "enum_items", "enum_item_list",
-  "enum_item", "enum_value", "top_block", "block", "top_stmt_seq",
-  "stmt_seq", "top_stmt", "stmt", "label_stmt", "stmt_common", "var_decl",
-  "opt_init", "expr_stmt", "if_stmt", "while_stmt", "do_stmt", "for_stmt",
-  "for_init", "for_cond", "for_post", "switch_stmt", "case_seq",
-  "case_clause", "default_clause", "case_body", "return_stmt", "goto_stmt",
-  "break_stmt", "continue_stmt", "opt_semi", "type", "ftype", "params",
-  "param_list", "ident_like", "expr", "unary_expr", "primary", "args",
-  "arg_list", YY_NULLPTR
+  "$@1", "$@2", "top_decl", "global_var_decl", "native_decl",
+  "dotted_name", "func_def", "$@3", "enum_decl", "$@4", "enum_utype",
+  "enum_items", "enum_item_list", "enum_item", "enum_value", "top_block",
+  "block", "top_stmt_seq", "stmt_seq", "top_stmt", "stmt", "label_stmt",
+  "stmt_common", "var_decl", "opt_init", "expr_stmt", "if_stmt",
+  "while_stmt", "do_stmt", "for_stmt", "for_init", "for_cond", "for_post",
+  "switch_stmt", "case_seq", "case_clause", "default_clause", "case_body",
+  "return_stmt", "goto_stmt", "break_stmt", "continue_stmt", "opt_semi",
+  "type", "ftype", "params", "param_list", "ident_like", "expr",
+  "unary_expr", "primary", "args", "arg_list", YY_NULLPTR
   };
 #endif
 
@@ -2749,22 +2754,22 @@ namespace hgl { namespace devil {
   DevilParser::yyrline_[] =
   {
        0,   182,   182,   186,   194,   195,   199,   207,   208,   212,
-     212,   213,   213,   217,   218,   219,   225,   235,   236,   245,
-     244,   260,   259,   273,   274,   278,   279,   283,   284,   285,
-     289,   295,   303,   308,   313,   318,   323,   337,   349,   356,
-     363,   364,   372,   373,   381,   382,   383,   387,   388,   392,
-     399,   400,   401,   402,   403,   404,   405,   406,   407,   408,
-     409,   410,   414,   421,   422,   426,   434,   438,   447,   454,
-     461,   469,   470,   471,   475,   476,   480,   481,   485,   492,
-     493,   498,   511,   521,   528,   532,   536,   543,   550,   554,
-     558,   559,   565,   566,   567,   568,   569,   570,   571,   572,
-     573,   574,   575,   576,   577,   581,   582,   588,   589,   593,
-     600,   609,   610,   616,   617,   618,   619,   620,   621,   622,
-     623,   624,   625,   626,   627,   628,   629,   630,   631,   632,
-     633,   634,   635,   636,   644,   645,   646,   647,   651,   652,
-     653,   654,   655,   656,   657,   658,   659,   660,   661,   662,
-     667,   671,   676,   681,   686,   690,   695,   703,   704,   708,
-     714
+     212,   213,   213,   217,   218,   219,   220,   227,   237,   247,
+     248,   257,   256,   272,   271,   285,   286,   290,   291,   295,
+     296,   297,   301,   307,   315,   320,   325,   330,   335,   349,
+     361,   368,   375,   376,   384,   385,   393,   394,   395,   399,
+     400,   404,   411,   412,   413,   414,   415,   416,   417,   418,
+     419,   420,   421,   422,   426,   433,   434,   438,   446,   450,
+     459,   466,   473,   481,   482,   483,   487,   488,   492,   493,
+     497,   504,   505,   510,   523,   533,   540,   544,   548,   555,
+     562,   566,   570,   571,   577,   578,   579,   580,   581,   582,
+     583,   584,   585,   586,   587,   588,   589,   593,   594,   600,
+     601,   605,   612,   621,   622,   628,   629,   630,   631,   632,
+     633,   634,   635,   636,   637,   638,   639,   640,   641,   642,
+     643,   644,   645,   646,   647,   648,   656,   657,   658,   659,
+     663,   664,   665,   666,   667,   668,   669,   670,   671,   672,
+     673,   674,   679,   683,   688,   693,   698,   702,   707,   715,
+     716,   720,   726
   };
 
   void
@@ -2797,7 +2802,7 @@ namespace hgl { namespace devil {
 
 #line 19 "DevilParser.y"
 } } // hgl::devil
-#line 2801 "generated/DevilParser.cpp"
+#line 2806 "generated/DevilParser.cpp"
 
-#line 721 "DevilParser.y"
+#line 733 "DevilParser.y"
 

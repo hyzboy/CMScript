@@ -829,55 +829,56 @@ namespace hgl { namespace devil {
         S_115_1 = 115,                           // $@1
         S_116_2 = 116,                           // $@2
         S_top_decl = 117,                        // top_decl
-        S_native_decl = 118,                     // native_decl
-        S_dotted_name = 119,                     // dotted_name
-        S_func_def = 120,                        // func_def
-        S_121_3 = 121,                           // $@3
-        S_enum_decl = 122,                       // enum_decl
-        S_123_4 = 123,                           // $@4
-        S_enum_utype = 124,                      // enum_utype
-        S_enum_items = 125,                      // enum_items
-        S_enum_item_list = 126,                  // enum_item_list
-        S_enum_item = 127,                       // enum_item
-        S_enum_value = 128,                      // enum_value
-        S_top_block = 129,                       // top_block
-        S_block = 130,                           // block
-        S_top_stmt_seq = 131,                    // top_stmt_seq
-        S_stmt_seq = 132,                        // stmt_seq
-        S_top_stmt = 133,                        // top_stmt
-        S_stmt = 134,                            // stmt
-        S_label_stmt = 135,                      // label_stmt
-        S_stmt_common = 136,                     // stmt_common
-        S_var_decl = 137,                        // var_decl
-        S_opt_init = 138,                        // opt_init
-        S_expr_stmt = 139,                       // expr_stmt
-        S_if_stmt = 140,                         // if_stmt
-        S_while_stmt = 141,                      // while_stmt
-        S_do_stmt = 142,                         // do_stmt
-        S_for_stmt = 143,                        // for_stmt
-        S_for_init = 144,                        // for_init
-        S_for_cond = 145,                        // for_cond
-        S_for_post = 146,                        // for_post
-        S_switch_stmt = 147,                     // switch_stmt
-        S_case_seq = 148,                        // case_seq
-        S_case_clause = 149,                     // case_clause
-        S_default_clause = 150,                  // default_clause
-        S_case_body = 151,                       // case_body
-        S_return_stmt = 152,                     // return_stmt
-        S_goto_stmt = 153,                       // goto_stmt
-        S_break_stmt = 154,                      // break_stmt
-        S_continue_stmt = 155,                   // continue_stmt
-        S_opt_semi = 156,                        // opt_semi
-        S_type = 157,                            // type
-        S_ftype = 158,                           // ftype
-        S_params = 159,                          // params
-        S_param_list = 160,                      // param_list
-        S_ident_like = 161,                      // ident_like
-        S_expr = 162,                            // expr
-        S_unary_expr = 163,                      // unary_expr
-        S_primary = 164,                         // primary
-        S_args = 165,                            // args
-        S_arg_list = 166                         // arg_list
+        S_global_var_decl = 118,                 // global_var_decl
+        S_native_decl = 119,                     // native_decl
+        S_dotted_name = 120,                     // dotted_name
+        S_func_def = 121,                        // func_def
+        S_122_3 = 122,                           // $@3
+        S_enum_decl = 123,                       // enum_decl
+        S_124_4 = 124,                           // $@4
+        S_enum_utype = 125,                      // enum_utype
+        S_enum_items = 126,                      // enum_items
+        S_enum_item_list = 127,                  // enum_item_list
+        S_enum_item = 128,                       // enum_item
+        S_enum_value = 129,                      // enum_value
+        S_top_block = 130,                       // top_block
+        S_block = 131,                           // block
+        S_top_stmt_seq = 132,                    // top_stmt_seq
+        S_stmt_seq = 133,                        // stmt_seq
+        S_top_stmt = 134,                        // top_stmt
+        S_stmt = 135,                            // stmt
+        S_label_stmt = 136,                      // label_stmt
+        S_stmt_common = 137,                     // stmt_common
+        S_var_decl = 138,                        // var_decl
+        S_opt_init = 139,                        // opt_init
+        S_expr_stmt = 140,                       // expr_stmt
+        S_if_stmt = 141,                         // if_stmt
+        S_while_stmt = 142,                      // while_stmt
+        S_do_stmt = 143,                         // do_stmt
+        S_for_stmt = 144,                        // for_stmt
+        S_for_init = 145,                        // for_init
+        S_for_cond = 146,                        // for_cond
+        S_for_post = 147,                        // for_post
+        S_switch_stmt = 148,                     // switch_stmt
+        S_case_seq = 149,                        // case_seq
+        S_case_clause = 150,                     // case_clause
+        S_default_clause = 151,                  // default_clause
+        S_case_body = 152,                       // case_body
+        S_return_stmt = 153,                     // return_stmt
+        S_goto_stmt = 154,                       // goto_stmt
+        S_break_stmt = 155,                      // break_stmt
+        S_continue_stmt = 156,                   // continue_stmt
+        S_opt_semi = 157,                        // opt_semi
+        S_type = 158,                            // type
+        S_ftype = 159,                           // ftype
+        S_params = 160,                          // params
+        S_param_list = 161,                      // param_list
+        S_ident_like = 162,                      // ident_like
+        S_expr = 163,                            // expr
+        S_unary_expr = 164,                      // unary_expr
+        S_primary = 165,                         // primary
+        S_args = 166,                            // args
+        S_arg_list = 167                         // arg_list
       };
     };
 
@@ -3151,7 +3152,7 @@ switch (yykind)
     /// \param yyvalue   the value to check
     static bool yy_table_value_is_error_ (int yyvalue) YY_NOEXCEPT;
 
-    static const signed char yypact_ninf_;
+    static const short yypact_ninf_;
     static const signed char yytable_ninf_;
 
     /// Convert a scanner token kind \a t to a symbol kind.
@@ -3429,8 +3430,8 @@ switch (yykind)
     /// Constants.
     enum
     {
-      yylast_ = 904,     ///< Last index in yytable_.
-      yynnts_ = 59,  ///< Number of nonterminal symbols.
+      yylast_ = 882,     ///< Last index in yytable_.
+      yynnts_ = 60,  ///< Number of nonterminal symbols.
       yyfinal_ = 8 ///< Termination state number.
     };
 
@@ -3783,7 +3784,7 @@ switch (yykind)
 
 #line 19 "DevilParser.y"
 } } // hgl::devil
-#line 3787 "generated/DevilParser.hpp"
+#line 3788 "generated/DevilParser.hpp"
 
 
 

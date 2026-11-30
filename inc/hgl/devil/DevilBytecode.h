@@ -162,6 +162,9 @@ namespace hgl::devil
         // 惰性 native 绑定表：qualified_name → 宿主实现（接管所有权；加载时为空）。
         ankerl::unordered_dense::map<std::string,FuncMap *> native_bindings;
 
+        // 阶段9：宿主全局地址绑定表 qualified_name → 宿主内存（不接管所有权；加载时为空）。
+        ankerl::unordered_dense::map<std::string,void *> global_bindings;
+
     public:
         void SetHostModule(Module *module){host_module=module;}
         Module *GetHostModule() const{return host_module;}
@@ -189,6 +192,9 @@ namespace hgl::devil
         // 惰性 native 绑定：始终接管 map 所有权；空名/重名返回 false 并释放 map。
         bool BindNativeMap(const std::string &qualified_name,FuncMap *map);
         FuncMap *GetNativeBinding(const std::string &qualified_name) const;
+        // 阶段9：宿主全局地址绑定（不接管所有权）；空名/空址/重名返回 false。
+        bool BindGlobalAddress(const std::string &qualified_name,void *addr);
+        void *GetGlobalAddress(const std::string &qualified_name) const;
         // opt-in 严格校验：每个 native 导入都已绑定（本表或宿主 FuncMap）。
         bool VerifyBindings(std::string &error) const;
 
@@ -215,6 +221,10 @@ namespace hgl::devil
         std::vector<std::string> string_list;   // native 字符串实参生命周期保持
         AstValue last_result=AstValue::MakeVoid();
         std::string error;
+
+        // 阶段9：全局槽位存储（惰性初始化自 module.globals 的 init_value；跨 Execute 持久）。
+        std::vector<AstValue> global_values;
+        void EnsureGlobals();
 
     public:
         explicit BytecodeVM(BytecodeModule *m=nullptr):module(m){}

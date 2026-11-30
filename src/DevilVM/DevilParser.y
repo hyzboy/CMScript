@@ -217,6 +217,18 @@ top_decl
     : func_def
     | enum_decl   {}   /* 顶层 enum：注册在动作内完成；结果语句丢弃（与旧 AddScript 一致） */
     | native_decl
+    | global_var_decl
+    ;
+
+/* 顶层全局变量声明：与 func_def 共享 ftype IDENT 前缀，由 IDENT 后的
+   LPAREN（函数）vs ASSIGN/SEMI（全局）区分，LALR(1) 无新增冲突。
+   常量初始化在 DeclareGlobal 内求值；void 类型被拒绝。 */
+global_var_decl
+    : ftype IDENT opt_init SEMI
+      {
+          if(!drv->DeclareGlobal(@2, $1, $2, std::move($3)))
+              YYABORT;
+      }
     ;
 
 /* native 声明：仅记录签名与可见性，不生成可执行函数体；

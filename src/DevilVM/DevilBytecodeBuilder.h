@@ -44,6 +44,8 @@ namespace hgl::devil
 
         int32_t AddLocal(const std::string &name);
         int32_t GetLocal(const std::string &name) const;
+        // 阶段9：按限定名 pkg::name 在输出模块全局表中查槽位；未找到返回 -1。
+        int32_t ResolveGlobal(const std::string &pkg,const std::string &name) const;
 
         int32_t AddConst(BytecodeFunction &func,AstValue value);
         size_t Emit(BytecodeFunction &func,OpCode op,int32_t a=0,int32_t b=0,int32_t c=0);

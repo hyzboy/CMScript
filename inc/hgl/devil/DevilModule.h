@@ -117,9 +117,20 @@ namespace hgl::devil
             std::vector<std::pair<TokenType,std::string>> params;
         };
 
+        // 顶层全局变量声明：类型/可见性 + 常量初始化值（解析期求值；无初始化则为 Void）。
+        struct GlobalDecl
+        {
+            std::string name;
+            TokenType type=TokenType::Void;
+            bool is_public=false;
+            SourceLocation loc;
+            AstValue init_value=AstValue::MakeVoid();
+        };
+
     private:
 
         std::vector<NativeDecl>                                   native_decls;
+        std::vector<GlobalDecl>                                   global_decls;
 
     private:
 
@@ -159,6 +170,17 @@ namespace hgl::devil
             return nullptr;
         }
         const std::vector<NativeDecl> &GetNativeDecls() const{return native_decls;}
+
+        void AddGlobalDecl(GlobalDecl decl){global_decls.push_back(std::move(decl));}
+
+        const GlobalDecl *FindGlobalDecl(const std::string &name) const
+        {
+            for(const auto &d:global_decls)
+                if(d.name==name)return &d;
+            return nullptr;
+        }
+
+        const std::vector<GlobalDecl> &GetGlobalDecls() const{return global_decls;}
 
         virtual bool MapProperty(const char *,void *);                         ///<映射属性(真实变量的映射，在整个模块中全局有效)
         template<typename R,typename... Args>

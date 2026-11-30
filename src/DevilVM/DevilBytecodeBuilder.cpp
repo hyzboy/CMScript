@@ -335,6 +335,18 @@ namespace hgl::devil
         return it->second;
     }
 
+    int32_t BytecodeBuilder::ResolveGlobal(const std::string &pkg,const std::string &name) const
+    {
+        if(!bytecode_module)
+            return -1;
+        const std::string qn=pkg+"::"+name;
+        const auto &globals=bytecode_module->GetGlobals();
+        for(size_t i=0;i<globals.size();++i)
+            if(globals[i].qualified_name==qn)
+                return static_cast<int32_t>(i);
+        return -1;
+    }
+
     int32_t BytecodeBuilder::AddConst(BytecodeFunction &func,AstValue value)
     {
         func.constants.push_back(std::move(value));
@@ -372,13 +384,27 @@ namespace hgl::devil
         if(const auto *ident=dynamic_cast<const IdentifierExpr *>(expr))
         {
             const int32_t local=GetLocal(ident->GetName());
-            if(local<0)
+            if(local>=0)
             {
-                error="unknown local: "+ident->GetName();
+                Emit(func,OpCode::LoadLocal,local);
+                return true;
+            }
+            // 阶段9：非局部 → 本包/限定包全局（仅编译器产物路径；旧低层路径保持裸名诊断）。
+            if(qualify_calls && bytecode_module)
+            {
+                std::string gpkg=ident->GetPackage();
+                if(gpkg.empty() && host_module) gpkg=host_module->GetPackageName();
+                const int32_t g=ResolveGlobal(gpkg,ident->GetName());
+                if(g>=0)
+                {
+                    Emit(func,OpCode::LoadGlobal,g);
+                    return true;
+                }
+                error="unknown local or global: "+ident->GetName();
                 return false;
             }
-            Emit(func,OpCode::LoadLocal,local);
-            return true;
+            error="unknown local: "+ident->GetName();
+            return false;
         }
 
         if(const auto *unary=dynamic_cast<const UnaryExpr *>(expr))
@@ -475,16 +501,32 @@ namespace hgl::devil
         if(const auto *assign=dynamic_cast<const AssignExpr *>(expr))
         {
             const int32_t local=GetLocal(assign->GetName());
-            if(local<0)
+            if(local>=0)
             {
-                error="unknown local: "+assign->GetName();
+                if(!BuildExpr(func,assign->GetValue()))
+                    return false;
+                Emit(func,OpCode::StoreLocal,local);
+                Emit(func,OpCode::LoadLocal,local);
+                return true;
+            }
+            // 阶段9：赋值目标为裸名 → 仅本包全局；StoreGlobal 后 LoadGlobal 保留表达式值语义。
+            if(qualify_calls && bytecode_module)
+            {
+                const std::string gpkg=host_module?host_module->GetPackageName():"";
+                const int32_t g=ResolveGlobal(gpkg,assign->GetName());
+                if(g>=0)
+                {
+                    if(!BuildExpr(func,assign->GetValue()))
+                        return false;
+                    Emit(func,OpCode::StoreGlobal,g);
+                    Emit(func,OpCode::LoadGlobal,g);
+                    return true;
+                }
+                error="unknown local or global: "+assign->GetName();
                 return false;
             }
-            if(!BuildExpr(func,assign->GetValue()))
-                return false;
-            Emit(func,OpCode::StoreLocal,local);
-            Emit(func,OpCode::LoadLocal,local);
-            return true;
+            error="unknown local: "+assign->GetName();
+            return false;
         }
 
         if(const auto *cast=dynamic_cast<const CastExpr *>(expr))
@@ -584,15 +626,29 @@ namespace hgl::devil
         if(const auto *assign=dynamic_cast<const AssignStmt *>(stmt))
         {
             const int32_t local=GetLocal(assign->GetName());
-            if(local<0)
+            if(local>=0)
             {
-                error="unknown local: "+assign->GetName();
+                if(!BuildExpr(func,assign->GetValue()))
+                    return false;
+                Emit(func,OpCode::StoreLocal,local);
+                return true;
+            }
+            if(qualify_calls && bytecode_module)
+            {
+                const std::string gpkg=host_module?host_module->GetPackageName():"";
+                const int32_t g=ResolveGlobal(gpkg,assign->GetName());
+                if(g>=0)
+                {
+                    if(!BuildExpr(func,assign->GetValue()))
+                        return false;
+                    Emit(func,OpCode::StoreGlobal,g);
+                    return true;
+                }
+                error="unknown local or global: "+assign->GetName();
                 return false;
             }
-            if(!BuildExpr(func,assign->GetValue()))
-                return false;
-            Emit(func,OpCode::StoreLocal,local);
-            return true;
+            error="unknown local: "+assign->GetName();
+            return false;
         }
 
         if(const auto *expr_stmt=dynamic_cast<const ExprStmt *>(stmt))

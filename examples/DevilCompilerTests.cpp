@@ -5,6 +5,7 @@
 
 #include <hgl/devil/DevilCompiler.h>
 #include <hgl/devil/DevilModule.h>
+#include <hgl/devil/DevilRuntime.h>
 #include <iostream>
 #include <string>
 #include <cstring>
@@ -757,6 +758,117 @@ int main()
             Report(ran && vm.GetLastResult().ToString()=="1.5,2.5","builtin","ftos/dtos result",ran?nullptr:vm.GetError().c_str());
         }
     }
+
+    // ── 阶段9：包级全局变量 ──────────────────────────────────────────────
+
+    // 全局声明 + 常量初始化 + 读取（含符号/字节码检查）
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; int g=42; public int main(){ return g; }") && c.BuildProgram(p);
+        Report(built,"global","build global decl+init");
+        if(built)
+        {
+            const Symbol *g=p.FindSymbol("app","g");
+            Report(g && g->kind==Symbol::Kind::Global && !g->is_public,"symbol","global symbol private");
+            Report(p.bytecode.FindSymbol("app::g")!=nullptr,"bytecode","global symbol emitted");
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            Report(mod.GetGlobals().size()==1,"bytecode","one global def round-trip");
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(ran && vm.GetLastResult().ToInt()==42,"global","global init read",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // 全局无初始化器 → 类型零值
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; int g; public int main(){ return g; }") && c.BuildProgram(p);
+        Report(built,"global","build global default zero");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(ran && vm.GetLastResult().ToInt()==0,"global","global default zero read",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // 全局写入跨函数持久（同一 VM 多次 Execute）
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; int counter=0; public int bump(){ counter=counter+1; return counter; } public int getc(){ return counter; }") && c.BuildProgram(p);
+        Report(built,"global","build global write across functions");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            const bool r1=vm.Execute("app::bump",{});
+            const bool r2=vm.Execute("app::bump",{});
+            const bool r3=vm.Execute("app::getc",{});
+            Report(r1&&r2&&r3 && vm.GetLastResult().ToInt()==2,"global","global persists across Execute",
+                   (r1&&r2&&r3)?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // public 全局跨包读取
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package lib; public int shared=99;")
+                      && c.AddSource("package app; import lib; public int main(){ return lib::shared; }")
+                      && c.BuildProgram(p);
+        Report(built,"global","build public cross-package global");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(ran && vm.GetLastResult().ToInt()==99,"global","public cross-package read",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // 包私有全局跨包读取 → 拒绝（not public）
+    ExpectBuild("private cross-package global rejected",
+        {"package lib; int secret=5;","package app; import lib; public int main(){ return lib::secret; }"},
+        false,"not public");
+
+    // 未 import 的跨包全局读取 → 拒绝（not imported）
+    ExpectBuild("cross-package global without import rejected",
+        {"package lib; public int shared=5;","package app; public int main(){ return lib::shared; }"},
+        false,"not imported");
+
+    // 宿主 MapProperty 全局读写（经运行时 VM + Context）
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public int g=0; public int readg(){ return g; } public int writeg(){ g=55; return g; }") && c.BuildProgram(p);
+        Report(built,"global","build host-bound global");
+        if(built)
+        {
+            VM vm;
+            Report(vm.Load(p),"global","VM load host-bound program");
+            int host=100;
+            Report(vm.MapProperty("app::g",&host),"global","MapProperty bind global");
+            Context *ctx=vm.CreateContext();
+            const AstValue r=ctx->Call("app::readg");
+            Report(r.ToInt()==100,"global","host-bound read sees host value");
+            const AstValue w=ctx->Call("app::writeg");
+            Report(w.ToInt()==55 && host==55,"global","host-bound write updates host");
+            delete ctx;
+        }
+    }
+
+    // 非常量初始化器 → 受控拒绝（解析期语义错误，具体原因经 LogError 输出）
+    ExpectBuild("non-constant global init rejected",
+        {"package app; int x=1; int g=x; public int main(){ return g; }"},
+        false,"syntax error");
+
+    // 同包全局重名（跨源合并查重）→ 拒绝
+    ExpectBuild("duplicate global rejected",
+        {"package app; int g=1;","package app; int g=2; public int main(){ return g; }"},
+        false,"duplicate");
 
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;
     return g_fail==0?0:1;

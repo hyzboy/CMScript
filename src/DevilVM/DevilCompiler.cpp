@@ -16,6 +16,7 @@ namespace hgl::devil
         {
             std::vector<CallExpr *> calls;
             std::vector<EnumValueExpr *> enums;
+            std::vector<IdentifierExpr *> idents;   // 阶段9：限定名全局引用（跨包门禁）
         };
 
         void CollectRefs(Expr *e,Refs &out)
@@ -32,7 +33,8 @@ namespace hgl::devil
             if(auto b=dynamic_cast<BinaryExpr *>(e)){ CollectRefs(const_cast<Expr *>(b->GetLeft()),out); CollectRefs(const_cast<Expr *>(b->GetRight()),out); return; }
             if(auto a=dynamic_cast<AssignExpr *>(e)){ CollectRefs(const_cast<Expr *>(a->GetValue()),out); return; }
             if(auto c=dynamic_cast<CastExpr *>(e)){ CollectRefs(const_cast<Expr *>(c->GetValue()),out); return; }
-            // Literal / Identifier：无跨包引用子节点（全局标识符阶段9处理）
+            if(auto id=dynamic_cast<IdentifierExpr *>(e)){ out.idents.push_back(id); return; }
+            // Literal：无跨包引用子节点
         }
 
         void CollectRefs(Stmt *s,Refs &out)
@@ -272,6 +274,20 @@ namespace hgl::devil
                 for(const auto &mv:e.values) s.enum_members.emplace(mv.first,mv.second);
                 add_symbol(P.enums,std::move(s));
             }
+
+            for(const auto &gd:m->GetGlobalDecls())
+            {
+                Symbol s;
+                s.kind=Symbol::Kind::Global;
+                s.name=gd.name;
+                s.package=pkg;
+                s.qualified_name=pkg+"::"+gd.name;
+                s.is_public=gd.is_public;
+                s.result_type=gd.type;
+                s.loc=gd.loc;
+                s.global_init=gd.init_value;
+                add_symbol(P.globals,std::move(s));
+            }
         }
 
         // ── 2. 引用解析 + 跨包门禁：裸名补全为本包；跨包要求 import + public + 存在 ──
@@ -358,11 +374,55 @@ namespace hgl::devil
                     e->SetPackage(tpkg);
                     e->SetValue(mv->second);   // 链接期定值（含本包，幂等）
                 }
+
+                // 阶段9：限定名标识符必为跨包全局引用（局部变量不可限定），门禁 import + public + 存在。
+                // 裸名标识符（本包全局/局部）留给发射期解析，无需门禁。
+                for(IdentifierExpr *id:refs.idents)
+                {
+                    if(id->GetPackage().empty()) continue;
+                    const std::string tpkg=id->GetPackage();
+                    const std::string qn=tpkg+"::"+id->GetName();
+                    const Package *target=resolve_pkg(P,tpkg,qn,f->loc);
+                    if(!target) continue;
+                    auto gs=target->globals.find(id->GetName());
+                    if(gs==target->globals.end())
+                    {
+                        add_diag("unresolved reference '"+qn+"'",pkg,qn,f->loc);
+                        continue;
+                    }
+                    if(tpkg!=pkg && !gs->second.is_public)
+                    {
+                        add_diag("'"+qn+"' is not public",pkg,qn,f->loc);
+                        continue;
+                    }
+                }
             }
         }
 
         if(!ok)
             return false;   // 语义错误：不发射字节码
+
+        // ── 3a. 全局表预填充（阶段9）：按包序 + 包内按名排序，确定 global 槽位。──
+        // 槽位先于函数发射分配，供发射期 LoadGlobal/StoreGlobal 与符号表 index 引用。
+        auto &bglobals=out.bytecode.GetGlobals();
+        ankerl::unordered_dense::map<std::string,int32_t> global_index;
+        for(const Package &P:out.packages)
+        {
+            std::vector<std::string> global_names;
+            global_names.reserve(P.globals.size());
+            for(const auto &kv:P.globals) global_names.push_back(kv.first);
+            std::sort(global_names.begin(),global_names.end());
+            for(const auto &nm:global_names)
+            {
+                const Symbol &s=P.globals.at(nm);
+                GlobalDef gd;
+                gd.qualified_name=s.qualified_name;
+                gd.type=s.result_type;
+                gd.init_value=s.global_init;
+                global_index.emplace(s.qualified_name,static_cast<int32_t>(bglobals.size()));
+                bglobals.push_back(std::move(gd));
+            }
+        }
 
         // ── 3. 发射字节码（函数体沿用 v2 编码；函数表键与调用操作数均用限定名 pkg::name）──
         // 全程序 native 限定名集合：供发射期判定跨包 native 调用（走 CallNative）。
@@ -398,7 +458,7 @@ namespace hgl::devil
             }
         }
 
-        // ── 4. 组装 v3 段表（包/符号/native 导入/枚举；全局表阶段9 填充）──
+        // ── 4. 组装 v3 段表（包/符号/native 导入/枚举/全局；全局槽位见 3a）──
         // 函数表序号与 Serialize 的按名排序一致，供 SymbolEntry.index 引用。
         std::vector<std::string> func_order;
         func_order.reserve(out.bytecode.GetFunctions().size());
@@ -473,6 +533,17 @@ namespace hgl::devil
                     ed.members.emplace_back(mv.first,mv.second);
                 benums.push_back(std::move(ed));
                 add_sym(s,SymbolKind::Enum,-1);
+            }
+
+            std::vector<std::string> global_names;
+            global_names.reserve(P.globals.size());
+            for(const auto &kv:P.globals) global_names.push_back(kv.first);
+            std::sort(global_names.begin(),global_names.end());
+            for(const auto &nm:global_names)
+            {
+                const Symbol &s=P.globals.at(nm);
+                auto gi=global_index.find(s.qualified_name);
+                add_sym(s,SymbolKind::Global,gi!=global_index.end()?gi->second:-1);
             }
 
             pe.symbol_end=static_cast<uint32_t>(bsyms.size());

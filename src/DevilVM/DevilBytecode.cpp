@@ -290,6 +290,46 @@ namespace hgl::devil
             }
         }
 
+        // 阶段9：按声明类型从宿主地址读取全局值（类型正确宽度）。String/Void 不支持 → false。
+        bool ReadHostGlobal(TokenType type,void *addr,AstValue &out)
+        {
+            switch(type)
+            {
+                case TokenType::Bool:   out=AstValue::MakeBool(*static_cast<bool *>(addr));return true;
+                case TokenType::Int8:   out=AstValue::MakeInt(*static_cast<int8_t *>(addr));return true;
+                case TokenType::UInt8:  out=AstValue::MakeUInt(*static_cast<uint8_t *>(addr));return true;
+                case TokenType::Int16:  out=AstValue::MakeInt(*static_cast<int16_t *>(addr));return true;
+                case TokenType::UInt16: out=AstValue::MakeUInt(*static_cast<uint16_t *>(addr));return true;
+                case TokenType::Int:    out=AstValue::MakeInt(*static_cast<int32_t *>(addr));return true;
+                case TokenType::UInt:   out=AstValue::MakeUInt(*static_cast<uint32_t *>(addr));return true;
+                case TokenType::Int64:  out=AstValue::MakeInt64(*static_cast<int64_t *>(addr));return true;
+                case TokenType::UInt64: out=AstValue::MakeUInt64(*static_cast<uint64_t *>(addr));return true;
+                case TokenType::Float:  out=AstValue::MakeFloat(*static_cast<float *>(addr));return true;
+                case TokenType::Double: out=AstValue::MakeDouble(*static_cast<double *>(addr));return true;
+                default:                return false;
+            }
+        }
+
+        // 阶段9：按声明类型向宿主地址写入全局值（类型正确宽度）。String/Void 不支持 → false。
+        bool WriteHostGlobal(TokenType type,void *addr,const AstValue &v)
+        {
+            switch(type)
+            {
+                case TokenType::Bool:   *static_cast<bool *>(addr)=v.ToBool();return true;
+                case TokenType::Int8:   *static_cast<int8_t *>(addr)=static_cast<int8_t>(v.ToInt());return true;
+                case TokenType::UInt8:  *static_cast<uint8_t *>(addr)=static_cast<uint8_t>(v.ToUInt());return true;
+                case TokenType::Int16:  *static_cast<int16_t *>(addr)=static_cast<int16_t>(v.ToInt());return true;
+                case TokenType::UInt16: *static_cast<uint16_t *>(addr)=static_cast<uint16_t>(v.ToUInt());return true;
+                case TokenType::Int:    *static_cast<int32_t *>(addr)=v.ToInt();return true;
+                case TokenType::UInt:   *static_cast<uint32_t *>(addr)=v.ToUInt();return true;
+                case TokenType::Int64:  *static_cast<int64_t *>(addr)=v.ToInt64();return true;
+                case TokenType::UInt64: *static_cast<uint64_t *>(addr)=v.ToUInt64();return true;
+                case TokenType::Float:  *static_cast<float *>(addr)=v.ToFloat();return true;
+                case TokenType::Double: *static_cast<double *>(addr)=v.ToDouble();return true;
+                default:                return false;
+            }
+        }
+
         //严格 '+'：string+string 拼接；数值+数值 算术；string 与数值混合 → 受控运行期错误。
         bool StrictAdd(const AstValue &lhs,const AstValue &rhs,AstValue &out,std::string &err)
         {
@@ -338,6 +378,7 @@ namespace hgl::devil
         for(const auto &kv:native_bindings)
             delete kv.second;
         native_bindings.clear();
+        global_bindings.clear();   // 宿主全局地址不接管所有权，仅清表
 
         functions.clear();
         packages.clear();
@@ -375,6 +416,24 @@ namespace hgl::devil
     {
         const auto it=native_bindings.find(qualified_name);
         if(it==native_bindings.end())
+            return nullptr;
+        return it->second;
+    }
+
+    bool BytecodeModule::BindGlobalAddress(const std::string &qualified_name,void *addr)
+    {
+        if(qualified_name.empty()||!addr)
+            return false;
+        if(global_bindings.find(qualified_name)!=global_bindings.end())
+            return false;
+        global_bindings.emplace(qualified_name,addr);
+        return true;
+    }
+
+    void *BytecodeModule::GetGlobalAddress(const std::string &qualified_name) const
+    {
+        const auto it=global_bindings.find(qualified_name);
+        if(it==global_bindings.end())
             return nullptr;
         return it->second;
     }
@@ -421,6 +480,18 @@ namespace hgl::devil
         return nullptr;
     }
 
+    void BytecodeVM::EnsureGlobals()
+    {
+        if(!module)
+            return;
+        const auto &gs=module->GetGlobals();
+        if(global_values.size()==gs.size())
+            return;   // 已初始化：保留既有值（含宿主写入后的脚本写入），跨 Execute 持久
+        global_values.resize(gs.size());
+        for(size_t i=0;i<gs.size();++i)
+            global_values[i]=CastToType(gs[i].init_value,gs[i].type);
+    }
+
     bool BytecodeVM::Execute(const std::string &func_name,const std::vector<AstValue> &args)
     {
         error.clear();
@@ -452,6 +523,8 @@ namespace hgl::devil
         callstack.clear();
         arg_buffer.clear();
         string_list.clear();
+
+        EnsureGlobals();   // 阶段9：惰性初始化全局槽位（跨 Execute 持久，不在此重置）
 
         if(static_cast<int32_t>(args.size())!=func.param_count)
         {
@@ -1844,6 +1917,61 @@ namespace hgl::devil
                     return false;
                 }
                 value_stack[index]=std::move(v);
+                return true;
+            }
+
+            case OpCode::LoadGlobal:
+            {
+                if(!module || ins.a<0 || static_cast<size_t>(ins.a)>=module->GetGlobals().size())
+                {
+                    error="bytecode load global out of range";
+                    return false;
+                }
+                EnsureGlobals();
+                const GlobalDef &gd=module->GetGlobals()[static_cast<size_t>(ins.a)];
+                void *addr=module->GetGlobalAddress(gd.qualified_name);
+                if(addr)
+                {
+                    AstValue v;
+                    if(!ReadHostGlobal(gd.type,addr,v))
+                    {
+                        error="bytecode host-bound global type unsupported: "+gd.qualified_name;
+                        return false;
+                    }
+                    value_stack.push_back(std::move(v));
+                }
+                else
+                    value_stack.push_back(global_values[static_cast<size_t>(ins.a)]);
+                return true;
+            }
+
+            case OpCode::StoreGlobal:
+            {
+                if(!module || ins.a<0 || static_cast<size_t>(ins.a)>=module->GetGlobals().size())
+                {
+                    error="bytecode store global out of range";
+                    return false;
+                }
+                EnsureGlobals();
+                bool ok=false;
+                AstValue v=PopValue(value_stack,ok);
+                if(!ok)
+                {
+                    error="bytecode store global underflow";
+                    return false;
+                }
+                const GlobalDef &gd=module->GetGlobals()[static_cast<size_t>(ins.a)];
+                void *addr=module->GetGlobalAddress(gd.qualified_name);
+                if(addr)
+                {
+                    if(!WriteHostGlobal(gd.type,addr,v))
+                    {
+                        error="bytecode host-bound global type unsupported: "+gd.qualified_name;
+                        return false;
+                    }
+                }
+                else
+                    global_values[static_cast<size_t>(ins.a)]=CastToType(v,gd.type);
                 return true;
             }
             case OpCode::AddLocalConst:
