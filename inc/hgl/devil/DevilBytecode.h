@@ -10,6 +10,7 @@
 namespace hgl::devil
 {
     class Module;
+    struct FuncMap;
 
     enum class OpCode : uint8_t
     {
@@ -158,6 +159,9 @@ namespace hgl::devil
         std::vector<GlobalDef> globals;
         std::vector<EnumDef> enums;
 
+        // 惰性 native 绑定表：qualified_name → 宿主实现（接管所有权；加载时为空）。
+        ankerl::unordered_dense::map<std::string,FuncMap *> native_bindings;
+
     public:
         void SetHostModule(Module *module){host_module=module;}
         Module *GetHostModule() const{return host_module;}
@@ -165,6 +169,7 @@ namespace hgl::devil
         bool AddFunction(BytecodeFunction func);
         BytecodeFunction *GetFunction(const std::string &name);
         void Clear();
+        ~BytecodeModule();
         const ankerl::unordered_dense::map<std::string,BytecodeFunction> &GetFunctions() const{return functions;}
 
         std::vector<PackageEntry> &GetPackages(){return packages;}
@@ -180,6 +185,12 @@ namespace hgl::devil
 
         const SymbolEntry *FindSymbol(const std::string &qualified_name) const;
         const NativeImport *FindNativeImport(const std::string &qualified_name) const;
+
+        // 惰性 native 绑定：始终接管 map 所有权；空名/重名返回 false 并释放 map。
+        bool BindNativeMap(const std::string &qualified_name,FuncMap *map);
+        FuncMap *GetNativeBinding(const std::string &qualified_name) const;
+        // opt-in 严格校验：每个 native 导入都已绑定（本表或宿主 FuncMap）。
+        bool VerifyBindings(std::string &error) const;
 
         // 加载期校验（常量下标/跳转目标/局部下标/调用目标声明/参数计数）。
         bool Verify(std::string &error) const;
@@ -201,6 +212,7 @@ namespace hgl::devil
         std::vector<AstValue> value_stack;
         std::vector<Frame> callstack;
         std::vector<AstValue> arg_buffer;
+        std::vector<std::string> string_list;   // native 字符串实参生命周期保持
         AstValue last_result=AstValue::MakeVoid();
         std::string error;
 

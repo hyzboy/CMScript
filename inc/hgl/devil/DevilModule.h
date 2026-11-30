@@ -67,6 +67,12 @@ namespace hgl::devil
     struct PropertyMap;
     struct FuncMap;
 
+    namespace detail
+    {
+        // 由函数指针与类型签名构造 FuncMap（trampoline 载体）；调用方接管所有权。
+        FuncMap *CreateFuncMap(void *base,void *func,BindType result,std::initializer_list<BindType> params);
+    }
+
     struct ScriptEnum
     {
         TokenType underlying=TokenType::Int;
@@ -202,4 +208,16 @@ namespace hgl::devil
 
         #endif//_DEBUG
     };//class Module
+
+    /**
+     * 将真实函数绑定到纯字节码模块的惰性 native 表（按限定名）。
+     * 加载后可任意时刻调用；未绑定的 native 调用在运行时报可控 Devil 错误。
+     */
+    template<typename R,typename... Args>
+    bool BindNative(BytecodeModule &mod,const char *qualified_name,R (*func)(Args...))
+    {
+        FuncMap *map=detail::CreateFuncMap(nullptr,reinterpret_cast<void *>(func),
+                                           detail::BindTypeOf<R>(),{detail::BindTypeOf<Args>()...});
+        return mod.BindNativeMap(qualified_name,map);
+    }
 }//namespace hgl::devil

@@ -4,8 +4,10 @@
 // 失败时进程返回非零。
 
 #include <hgl/devil/DevilCompiler.h>
+#include <hgl/devil/DevilModule.h>
 #include <iostream>
 #include <string>
+#include <cstring>
 #include <initializer_list>
 
 using namespace hgl::devil;
@@ -65,6 +67,22 @@ namespace
         if(!f) return false;
         for(const auto &c:f->constants)
             if(c.type==TokenType::Int && c.data.i==v) return true;
+        return false;
+    }
+
+    // 阶段5：宿主真实函数（供 BindNative 绑定）。
+    int HostAdd(int a,int b){ return a+b; }
+    int HostTwice(int x){ return x*2; }
+    int HostStrlen(const char *s){ return s?static_cast<int>(std::strlen(s)):0; }
+
+    bool HasCallNativeConst(const BytecodeFunction *f,const char *name)
+    {
+        if(!f) return false;
+        for(const auto &ins:f->code)
+            if(ins.op==OpCode::CallNative && ins.a>=0
+               && static_cast<size_t>(ins.a)<f->constants.size()
+               && f->constants[static_cast<size_t>(ins.a)].s==name)
+                return true;
         return false;
     }
 }//namespace
@@ -364,6 +382,77 @@ int main()
         mod.AddFunction(std::move(f));
         std::string err;
         Report(!mod.Verify(err),"v3","reject out-of-range const index");
+    }
+
+    // ── 阶段5：纯字节码 + 惰性 native 绑定 + 执行（无宿主 Module）──
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public native int add(int a,int b); public int main(){ return add(2,3); }") && c.BuildProgram(p);
+        Report(built,"native","build native program");
+        if(built)
+        {
+            std::vector<uint8_t> bytes;
+            Report(p.bytecode.Serialize(bytes),"native","serialize native program");
+            BytecodeModule mod;
+            Report(mod.Deserialize(bytes),"native","deserialize pure bytecode");
+
+            // 未绑定：VerifyBindings 失败；执行报可控错误（不崩溃）。
+            std::string err;
+            Report(!mod.VerifyBindings(err) && err.find("app::add")!=std::string::npos,"native","verify bindings unbound");
+            BytecodeVM vm(&mod);
+            Report(!vm.Execute("app::main",{}) && vm.GetError().find("unbound native")!=std::string::npos,"native","unbound call controlled error");
+
+            // 绑定后：VerifyBindings 通过；执行得到 5。
+            Report(BindNative(mod,"app::add",&HostAdd),"native","bind native");
+            Report(mod.VerifyBindings(err),"native","verify bindings bound");
+            BytecodeVM vm2(&mod);
+            const bool ran=vm2.Execute("app::main",{});
+            Report(ran && vm2.GetLastResult().ToInt()==5,"native","execute bound native",ran?nullptr:vm2.GetError().c_str());
+        }
+    }
+
+    // ── 阶段5：跨包 native 发射 CallNative 并可分派 ──
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package a; public native int twice(int x);")
+                      && c.AddSource("package b; import a; public int main(){ return a::twice(4); }")
+                      && c.BuildProgram(p);
+        Report(built,"native","build cross-package native");
+        if(built)
+        {
+            const BytecodeFunction *main=p.bytecode.GetFunction("b::main");
+            Report(HasCallNativeConst(main,"a::twice"),"native","cross-pkg native emits CallNative");
+
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            Report(BindNative(mod,"a::twice",&HostTwice),"native","bind cross-pkg native");
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("b::main",{});
+            Report(ran && vm.GetLastResult().ToInt()==8,"native","execute cross-pkg native",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // ── 阶段5：native 字符串实参生命周期保持（无宿主 Module）──
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public native int slen(string s); public int main(){ return slen(\"hello\"); }") && c.BuildProgram(p);
+        Report(built,"native","build native string param");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BindNative(mod,"app::slen",&HostStrlen);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("app::main",{});
+            Report(ran && vm.GetLastResult().ToInt()==5,"native","native string param keep-alive",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // ── 阶段5：重复绑定被拒（所有权释放，不泄漏）──
+    {
+        BytecodeModule mod;
+        Report(BindNative(mod,"app::add",&HostAdd),"native","first bind");
+        Report(!BindNative(mod,"app::add",&HostAdd),"native","duplicate bind rejected");
     }
 
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;

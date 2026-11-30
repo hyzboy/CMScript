@@ -17,7 +17,7 @@
 
 namespace hgl::devil
 {
-    bool CallNativeFunc(FuncMap *map,const std::vector<AstValue> &args,Module &module,AstValue &out_value);
+    bool CallNativeFunc(FuncMap *map,const std::vector<AstValue> &args,std::vector<std::string> &string_list,AstValue &out_value);
 
     namespace
     {
@@ -180,12 +180,66 @@ namespace hgl::devil
 
     void BytecodeModule::Clear()
     {
+        for(const auto &kv:native_bindings)
+            delete kv.second;
+        native_bindings.clear();
+
         functions.clear();
         packages.clear();
         symbols.clear();
         native_imports.clear();
         globals.clear();
         enums.clear();
+    }
+
+    BytecodeModule::~BytecodeModule()
+    {
+        Clear();
+    }
+
+    bool BytecodeModule::BindNativeMap(const std::string &qualified_name,FuncMap *map)
+    {
+        // 无论成败均接管 map 所有权（失败时释放，避免调用方泄漏）。
+        if(qualified_name.empty()||!map)
+        {
+            delete map;
+            return false;
+        }
+
+        if(native_bindings.find(qualified_name)!=native_bindings.end())
+        {
+            delete map;
+            return false;
+        }
+
+        native_bindings.emplace(qualified_name,map);
+        return true;
+    }
+
+    FuncMap *BytecodeModule::GetNativeBinding(const std::string &qualified_name) const
+    {
+        const auto it=native_bindings.find(qualified_name);
+        if(it==native_bindings.end())
+            return nullptr;
+        return it->second;
+    }
+
+    bool BytecodeModule::VerifyBindings(std::string &error) const
+    {
+        for(const NativeImport &n:native_imports)
+        {
+            if(GetNativeBinding(n.qualified_name))
+                continue;
+
+            if(host_module&&host_module->GetFuncMap(n.qualified_name))
+                continue;
+
+            error="unbound native function: "+n.qualified_name;
+            return false;
+        }
+
+        error.clear();
+        return true;
     }
 
     BytecodeFunction *BytecodeModule::GetFunction(const std::string &name)
@@ -242,6 +296,7 @@ namespace hgl::devil
         value_stack.clear();
         callstack.clear();
         arg_buffer.clear();
+        string_list.clear();
 
         if(static_cast<int32_t>(args.size())!=func.param_count)
         {
@@ -1993,9 +2048,9 @@ namespace hgl::devil
 
             case OpCode::CallNative:
             {
-                if(!module || !module->GetHostModule())
+                if(!module)
                 {
-                    error="bytecode host module not set";
+                    error="bytecode module not set";
                     return false;
                 }
                 if(ins.a<0 || static_cast<size_t>(ins.a)>=frame.func->constants.size())
@@ -2005,10 +2060,13 @@ namespace hgl::devil
                 }
                 const AstValue &name_value=frame.func->constants[static_cast<size_t>(ins.a)];
                 const std::string name=name_value.ToString();
-                FuncMap *map=module->GetHostModule()->GetFuncMap(name);
+                // 惰性绑定表优先；其次回退宿主 FuncMap（兼容旧 MapFunc 路径）。
+                FuncMap *map=module->GetNativeBinding(name);
+                if(!map && module->GetHostModule())
+                    map=module->GetHostModule()->GetFuncMap(name);
                 if(!map)
                 {
-                    error="bytecode native function not found: "+name;
+                    error="bytecode unbound native function: "+name;
                     return false;
                 }
 
@@ -2032,7 +2090,7 @@ namespace hgl::devil
                 }
 
                 AstValue out;
-                if(!CallNativeFunc(map,arg_buffer,*module->GetHostModule(),out))
+                if(!CallNativeFunc(map,arg_buffer,string_list,out))
                 {
                     error="bytecode call native failed: "+name;
                     return false;

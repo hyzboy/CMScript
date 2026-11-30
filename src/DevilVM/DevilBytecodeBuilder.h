@@ -39,6 +39,8 @@ namespace hgl::devil
         std::vector<LoopContext> loop_stack;
         bool switch_auto_break=false;
         bool qualify_calls=false;   // 编译器产物：调用操作数用限定名 pkg::name（默认旧引擎裸名）
+        // 全程序 native 限定名集合（跨包 native 也走 CallNative）；为空时仅按宿主裸名判定。
+        const ankerl::unordered_dense::set<std::string> *native_names=nullptr;
 
         int32_t AddLocal(const std::string &name);
         int32_t GetLocal(const std::string &name) const;
@@ -59,6 +61,7 @@ namespace hgl::devil
         void SetOutput(BytecodeModule *out){bytecode_module=out;}
         void SetSwitchAutoBreak(bool value){switch_auto_break=value;}
         void SetQualifyCalls(bool value){qualify_calls=value;}
+        void SetNativeNames(const ankerl::unordered_dense::set<std::string> *names){native_names=names;}
         const std::string &GetError() const{return error;}
 
         bool BuildFunction(const Func *func,BytecodeFunction &out_func);

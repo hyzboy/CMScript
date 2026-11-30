@@ -6,7 +6,7 @@ namespace hgl::devil
 {
     namespace
     {
-        bool SetParamFromValue(SystemFuncParam &out_param,TokenType expected,const AstValue &value,Module &module)
+        bool SetParamFromValue(SystemFuncParam &out_param,TokenType expected,const AstValue &value,std::vector<std::string> &string_list)
         {
             switch(expected)
             {
@@ -32,8 +32,8 @@ namespace hgl::devil
                 case TokenType::String:
                 {
                     std::string str=value.ToString();
-                    module.string_list.push_back(str);
-                    out_param.str=const_cast<char *>(module.string_list.back().c_str());
+                    string_list.push_back(str);
+                    out_param.str=const_cast<char *>(string_list.back().c_str());
                     return true;
                 }
                 default:
@@ -42,7 +42,7 @@ namespace hgl::devil
         }
     }
 
-    bool CallNativeFunc(FuncMap *map,const std::vector<AstValue> &args,Module &module,AstValue &out_value)
+    bool CallNativeFunc(FuncMap *map,const std::vector<AstValue> &args,std::vector<std::string> &string_list,AstValue &out_value)
     {
         const size_t param_count=map->param.size();
         if(args.size()!=param_count)
@@ -61,7 +61,7 @@ namespace hgl::devil
 
         for(size_t i=0;i<param_count;++i)
         {
-            if(!SetParamFromValue(params[i+offset],map->param[i],args[i],module))
+            if(!SetParamFromValue(params[i+offset],map->param[i],args[i],string_list))
                 return false;
         }
 

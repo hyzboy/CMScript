@@ -1,6 +1,7 @@
 ﻿#include"DevilCommand.h"
 #include <hgl/devil/DevilContext.h>
 #include"DevilFunc.h"
+#include <cstdint>
 
 namespace hgl
 {
@@ -24,8 +25,38 @@ namespace devil
 
     bool FuncMap::Call(const SystemFuncParam *call_param,const int param_size,void *return_result)
     {
-        //X86-64位情况下，this放入参数的第一个，在解析代码时已经确定，所以无需再次处理
-        *(void **)return_result=CallX64(func,param_size,call_param,call_param);
+        //X86-64位情况下，this放入参数的第一个，在解析代码时已经确定，所以无需再次处理。
+        //CallX64 经 rax 返回 8 字节结果；必须按 result 的实际宽度写回调用方缓冲，
+        //否则向 int/bool/float 等窄缓冲写入 8 字节会越界破坏调用方栈帧。
+        void *r=CallX64(func,param_size,call_param,call_param);
+
+        switch(result)
+        {
+            case TokenType::Bool:
+                *static_cast<bool *>(return_result)=(r!=nullptr);
+                break;
+
+            case TokenType::Int:
+            case TokenType::Int8:
+            case TokenType::Int16:
+                *static_cast<int32_t *>(return_result)=static_cast<int32_t>(reinterpret_cast<intptr_t>(r));
+                break;
+
+            case TokenType::UInt:
+            case TokenType::UInt8:
+            case TokenType::UInt16:
+                *static_cast<uint32_t *>(return_result)=static_cast<uint32_t>(reinterpret_cast<uintptr_t>(r));
+                break;
+
+            case TokenType::Float:
+                //浮点返回实际位于 xmm0，此 thunk 仅经 rax 取回，故仅写回低 32 位以避免越界。
+                *static_cast<uint32_t *>(return_result)=static_cast<uint32_t>(reinterpret_cast<uintptr_t>(r));
+                break;
+
+            default:
+                *static_cast<void **>(return_result)=r;
+                break;
+        }
 
         return(true);
     }

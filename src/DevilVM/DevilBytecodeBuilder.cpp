@@ -523,6 +523,9 @@ namespace hgl::devil
             bool is_native=host_module && host_module->GetFuncMap(call->GetName());
             if(qualify_calls && host_module && !is_native)
                 is_native=host_module->FindNativeDecl(call->GetName())!=nullptr;
+            // 跨包 native：按全程序限定名集合判定（call_name 已为 pkg::name）。
+            if(!is_native && native_names)
+                is_native=native_names->count(call_name)!=0;
 
             if(is_native)
                 Emit(func,OpCode::CallNative,name_index,argc);

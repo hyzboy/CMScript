@@ -354,12 +354,20 @@ namespace hgl::devil
             return false;   // 语义错误：不发射字节码
 
         // ── 3. 发射字节码（函数体沿用 v2 编码；函数表键与调用操作数均用限定名 pkg::name）──
+        // 全程序 native 限定名集合：供发射期判定跨包 native 调用（走 CallNative）。
+        ankerl::unordered_dense::set<std::string> native_names;
+        for(const Package &P:out.packages)
+            for(const auto &kv:P.callables)
+                if(kv.second.kind==Symbol::Kind::Native)
+                    native_names.insert(kv.second.qualified_name);
+
         for(size_t si=0;si<sources_.size();++si)
         {
             Module *m=sources_[si].get();
             const std::string pkg=m->GetPackageName();
             BytecodeBuilder builder(m,&out.bytecode);
             builder.SetQualifyCalls(true);
+            builder.SetNativeNames(&native_names);
             for(const auto &kv:m->GetScriptFuncs())
             {
                 BytecodeFunction bf;

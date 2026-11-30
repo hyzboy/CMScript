@@ -74,6 +74,24 @@ namespace devil
         }
     }
 
+    namespace detail
+    {
+        FuncMap *CreateFuncMap(void *base,void *func,BindType result,std::initializer_list<BindType> params)
+        {
+            FuncMap *dfm=new FuncMap;
+
+            dfm->base=base;
+            dfm->func=func;
+            dfm->result=ToToken(result);
+
+            dfm->param.reserve(params.size());
+            for(const BindType type:params)
+                dfm->param.push_back(ToToken(type));
+
+            return dfm;
+        }
+    }//namespace detail
+
     bool Module::_MapFuncTyped(const char *name,void *this_pointer,void *func_pointer,detail::BindType result,std::initializer_list<detail::BindType> params)
     {
         if(!name||!(*name))
@@ -86,15 +104,7 @@ namespace devil
             return(false);
         }
 
-        FuncMap *dfm=new FuncMap;
-
-        dfm->base=this_pointer;
-        dfm->func=func_pointer;
-        dfm->result=ToToken(result);
-
-        dfm->param.reserve(params.size());
-        for(const detail::BindType type:params)
-            dfm->param.push_back(ToToken(type));
+        FuncMap *dfm=detail::CreateFuncMap(this_pointer,func_pointer,result,params);
 
         func_map.emplace(name,dfm);
 
