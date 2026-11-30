@@ -37,7 +37,8 @@ namespace
     }
 
     // 期望接受；expect_result 非 nullopt 时执行 main 并校验 int 返回值
-    void ExpectAccept(const char *name,const char *script,bool has_result=false,int expect_result=0,bool bytecode=false)
+    // 默认自动补 `package test;` 头；需要自定义包/导入/native 语法时用 Raw 版本。
+    void ExpectAcceptRaw(const char *name,const char *script,bool has_result=false,int expect_result=0,bool bytecode=false)
     {
         Module module;
         module.MapFunc("print_int",&PrintInt);
@@ -64,8 +65,13 @@ namespace
         Report(true,"accept",name);
     }
 
+    void ExpectAccept(const char *name,const char *script,bool has_result=false,int expect_result=0,bool bytecode=false)
+    {
+        ExpectAcceptRaw(name,(std::string("package test;\n")+script).c_str(),has_result,expect_result,bytecode);
+    }
+
     // 期望拒绝
-    void ExpectReject(const char *name,const char *script)
+    void ExpectRejectRaw(const char *name,const char *script)
     {
         Module module;
         module.SetUseBytecode(false);
@@ -77,6 +83,11 @@ namespace
         }
 
         Report(true,"reject",name);
+    }
+
+    void ExpectReject(const char *name,const char *script)
+    {
+        ExpectRejectRaw(name,(std::string("package test;\n")+script).c_str());
     }
 }
 
@@ -98,14 +109,14 @@ int main(int,char **)
     ExpectAccept("bitwise_ops",         R"(int main(){ return (0xF0 & 0x3C) ^ (1 << 4); })",true,32);
 
     // ── 正例：枚举 ────────────────────────────────────────────────────
-    ExpectAccept("enum_top_level",      R"(enum Color:int{Red,Green=3,Blue}; int main(){ return Color::Blue; })",true,4);
-    ExpectAccept("enum_trailing_comma", R"(enum E:int{A,B,}; int main(){ return E::B; })",true,1);
-    ExpectAccept("enum_negative",       R"(enum E:int{A=-2,B}; int main(){ return E::B; })",true,-1);
-    ExpectAccept("enum_negative_cross_zero", R"(enum E:int{A=-1,B,C}; int main(){ return E::C; })",true,1);
-    ExpectAccept("enum_hex_value",      R"(enum E:int{A=0x10}; int main(){ return E::A; })",true,16);
-    ExpectAccept("enum_cross_ref",      R"(enum A:int{X=5}; enum B:int{Y=A::X}; int main(){ return B::Y; })",true,5);
+    ExpectAccept("enum_top_level",      R"(enum Color:int{Red,Green=3,Blue}; int main(){ return Color.Blue; })",true,4);
+    ExpectAccept("enum_trailing_comma", R"(enum E:int{A,B,}; int main(){ return E.B; })",true,1);
+    ExpectAccept("enum_negative",       R"(enum E:int{A=-2,B}; int main(){ return E.B; })",true,-1);
+    ExpectAccept("enum_negative_cross_zero", R"(enum E:int{A=-1,B,C}; int main(){ return E.C; })",true,1);
+    ExpectAccept("enum_hex_value",      R"(enum E:int{A=0x10}; int main(){ return E.A; })",true,16);
+    ExpectAccept("enum_cross_ref",      R"(enum A:int{X=5}; enum B:int{Y=A.X}; int main(){ return B.Y; })",true,5);
     ExpectAccept("enum_uint",           R"(enum E:uint{A=4000000000,B}; int main(){ return 0; })",true,0);
-    ExpectAccept("enum_in_func",        R"(int main(){ enum E:int{A,B=7}; return E::B; })",true,7);
+    ExpectAccept("enum_in_func",        R"(int main(){ enum E:int{A,B=7}; return E.B; })",true,7);
 
     // ── 正例：语句与控制流 ────────────────────────────────────────────
     ExpectAccept("goto_loop",           R"(int main(){ int i=0; L: i=i+1; if(i<5) goto L; return i; })",true,5);
@@ -150,6 +161,32 @@ int main(int,char **)
     ExpectReject("enum_uint_negative",  R"(enum E:uint{A=-1}; int main(){ return 0; })");
     ExpectReject("int_overflow",        R"(int main(){ return 99999999999999999999; })");
     ExpectReject("hex_overflow",        R"(int main(){ return 0x1FFFFFFFF; })");
+
+    // ── 阶段1：包 / 导入 / 可见性 / native / 限定名 / 枚举点号 ──────────
+    ExpectAcceptRaw("package_header",       R"(package test; int main(){ return 0; })",true,0);
+    ExpectAcceptRaw("dotted_package",       R"(package a.b.c; int main(){ return 2; })",true,2);
+    ExpectAcceptRaw("public_func",          R"(package test; public int main(){ return 5; })",true,5);
+    ExpectAcceptRaw("default_package_func", R"(package test; int main(){ return 6; })",true,6);
+    ExpectAcceptRaw("import_unused",        R"(package test; import other.pkg; int main(){ return 0; })",true,0);
+    ExpectAcceptRaw("native_decl_call",     R"(package test; native int print_int(int x); int main(){ print_int(3); return 0; })",true,0);
+    ExpectAcceptRaw("public_native",        R"(package test; public native int print_int(int x); int main(){ print_int(1); return 0; })",true,0);
+    ExpectAcceptRaw("qualified_call",       R"(package test; int main(){ return test::helper(); } int helper(){ return 9; })",true,9);
+    ExpectAcceptRaw("qualified_enum",       R"(package test; enum E:int{A=7}; int main(){ return test::E.A; })",true,7);
+    ExpectAcceptRaw("enum_cast",            R"(package test; int main(){ enum E:int{A}; return (E)5; })",true,5);
+    ExpectAcceptRaw("enum_paren",           R"(package test; int main(){ enum E:int{A=9}; return (E.A); })",true,9);
+
+    ExpectRejectRaw("missing_package",      R"(int main(){ return 0; })");
+    ExpectRejectRaw("package_not_first",    R"(int main(){ return 0; } package test;)");
+    ExpectRejectRaw("import_before_package",R"(import other; package test; int main(){ return 0; })");
+    ExpectRejectRaw("package_missing_semi", R"(package test int main(){ return 0; })");
+    ExpectRejectRaw("self_import",          R"(package test; import test; int main(){ return 0; })");
+    ExpectRejectRaw("import_wildcard",      R"(package test; import other.*; int main(){ return 0; })");
+    ExpectRejectRaw("private_top_rejected", R"(package test; private int main(){ return 0; })");
+    ExpectRejectRaw("old_enum_scope",       R"(package test; enum E:int{A}; int main(){ return E::A; })");
+    ExpectRejectRaw("unknown_package_qual", R"(package test; int main(){ return other::f(); } int f(){ return 0; })");
+    ExpectRejectRaw("native_dup",           R"(package test; native int f(); native int f(); int main(){ return 0; })");
+    ExpectRejectRaw("enum_three_seg",       R"(package test; enum E:int{A}; int main(){ return E.A.B; })");
+    ExpectRejectRaw("bare_enum_value",      R"(package test; enum E:int{A}; int main(){ return E; })");
 
     // ── MapProperty 引导串解析 ────────────────────────────────────────
     {

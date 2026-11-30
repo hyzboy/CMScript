@@ -2,6 +2,8 @@
 
 #include <string>
 #include <list>
+#include <vector>
+#include <utility>
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
@@ -67,6 +69,7 @@ namespace hgl::devil
     struct ScriptEnum
     {
         TokenType underlying=TokenType::Int;
+        bool is_public=false;
         ankerl::unordered_dense::map<std::string,AstValue> values;
     };
 
@@ -84,6 +87,25 @@ namespace hgl::devil
         ankerl::unordered_dense::map<std::string,ScriptEnum>      script_enums;   //脚本枚举表
         BytecodeModule                                            bytecode_module;
         bool                                                      use_bytecode=true;
+
+        // ── 包模型（阶段 1：单包；跨包符号表在后续阶段建立）──────────
+        std::string                                               package_name;
+        std::vector<std::string>                                  imports;
+
+    public:
+
+        // native 函数声明：仅签名与可见性，运行时由宿主绑定。
+        struct NativeDecl
+        {
+            std::string name;
+            TokenType return_type=TokenType::Void;
+            bool is_public=false;
+            std::vector<std::pair<TokenType,std::string>> params;
+        };
+
+    private:
+
+        std::vector<NativeDecl>                                   native_decls;
 
     private:
 
@@ -108,6 +130,21 @@ namespace hgl::devil
         BytecodeModule *GetBytecodeModule(){return &bytecode_module;}
         void SetUseBytecode(bool value){use_bytecode=value;}
         bool IsBytecodeEnabled() const{return use_bytecode;}
+
+        // ── 包 / 导入 / native 声明 ───────────────────────────────────
+        void SetPackageName(const std::string &name){package_name=name;}
+        const std::string &GetPackageName() const{return package_name;}
+        void AddImportName(const std::string &name){imports.push_back(name);}
+        const std::vector<std::string> &GetImports() const{return imports;}
+        void AddNativeDecl(NativeDecl decl){native_decls.push_back(std::move(decl));}
+        const NativeDecl *FindNativeDecl(const std::string &name) const
+        {
+            for(const auto &d:native_decls)
+                if(d.name==name)
+                    return &d;
+            return nullptr;
+        }
+        const std::vector<NativeDecl> &GetNativeDecls() const{return native_decls;}
 
         virtual bool MapProperty(const char *,void *);                         ///<映射属性(真实变量的映射，在整个模块中全局有效)
         template<typename R,typename... Args>

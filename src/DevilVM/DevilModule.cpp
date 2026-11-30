@@ -249,6 +249,9 @@ namespace devil
         string_list.clear();
         bytecode_module.Clear();
         script_enums.clear();
+        package_name.clear();
+        imports.clear();
+        native_decls.clear();
     }
 
 #ifdef _DEBUG

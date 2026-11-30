@@ -13,6 +13,7 @@ int main(int,char **)
     BytecodeBuilder builder(&module,&bc_module);
 
     const char *script=
+        "package demo; "
         "int main() { "
         "int a=1; int b=2; "
         "if(a<b){ b=b+1; } else { b=b-1; } "

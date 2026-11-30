@@ -488,6 +488,7 @@ namespace hgl { namespace devil {
       // "double constant"
       // "string constant"
       // "heredoc string"
+      // dotted_name
       // ident_like
       char dummy6[sizeof (std::string)];
 
@@ -673,17 +674,21 @@ namespace hgl { namespace devil {
     KW_DOUBLE = 343,               // "double"
     KW_INT64 = 344,                // "int64"
     KW_UINT64 = 345,               // "uint64"
-    KW_CONST = 346,                // "const"
-    KW_CLASS = 347,                // "class"
-    KW_INTERFACE = 348,            // "interface"
-    KW_IMPORT = 349,               // "import"
-    KW_IN = 350,                   // "in"
-    KW_INOUT = 351,                // "inout"
-    KW_OUT = 352,                  // "out"
-    KW_NULL = 353,                 // "null"
-    NEG = 354,                     // NEG
-    CASTP = 355,                   // CASTP
-    NOELSE = 356                   // NOELSE
+    KW_PACKAGE = 346,              // "package"
+    KW_IMPORT = 347,               // "import"
+    KW_PUBLIC = 348,               // "public"
+    KW_NATIVE = 349,               // "native"
+    KW_CONST = 350,                // "const"
+    KW_CLASS = 351,                // "class"
+    KW_INTERFACE = 352,            // "interface"
+    KW_PRIVATE = 353,              // "private"
+    KW_IN = 354,                   // "in"
+    KW_INOUT = 355,                // "inout"
+    KW_OUT = 356,                  // "out"
+    KW_NULL = 357,                 // "null"
+    NEG = 358,                     // NEG
+    CASTP = 359,                   // CASTP
+    NOELSE = 360                   // NOELSE
       };
       /// Backward compatibility alias (Bison 3.6).
       typedef token_kind_type yytokentype;
@@ -700,7 +705,7 @@ namespace hgl { namespace devil {
     {
       enum symbol_kind_type
       {
-        YYNTOKENS = 102, ///< Number of tokens.
+        YYNTOKENS = 106, ///< Number of tokens.
         S_YYEMPTY = -2,
         S_YYEOF = 0,                             // "end of file"
         S_YYerror = 1,                           // error
@@ -793,68 +798,80 @@ namespace hgl { namespace devil {
         S_KW_DOUBLE = 88,                        // "double"
         S_KW_INT64 = 89,                         // "int64"
         S_KW_UINT64 = 90,                        // "uint64"
-        S_KW_CONST = 91,                         // "const"
-        S_KW_CLASS = 92,                         // "class"
-        S_KW_INTERFACE = 93,                     // "interface"
-        S_KW_IMPORT = 94,                        // "import"
-        S_KW_IN = 95,                            // "in"
-        S_KW_INOUT = 96,                         // "inout"
-        S_KW_OUT = 97,                           // "out"
-        S_KW_NULL = 98,                          // "null"
-        S_NEG = 99,                              // NEG
-        S_CASTP = 100,                           // CASTP
-        S_NOELSE = 101,                          // NOELSE
-        S_YYACCEPT = 102,                        // $accept
-        S_program = 103,                         // program
-        S_top_items = 104,                       // top_items
-        S_top_item = 105,                        // top_item
-        S_func_def = 106,                        // func_def
-        S_107_1 = 107,                           // $@1
-        S_enum_decl = 108,                       // enum_decl
-        S_109_2 = 109,                           // $@2
-        S_enum_utype = 110,                      // enum_utype
-        S_enum_items = 111,                      // enum_items
-        S_enum_item_list = 112,                  // enum_item_list
-        S_enum_item = 113,                       // enum_item
-        S_enum_value = 114,                      // enum_value
-        S_top_block = 115,                       // top_block
-        S_block = 116,                           // block
-        S_top_stmt_seq = 117,                    // top_stmt_seq
-        S_stmt_seq = 118,                        // stmt_seq
-        S_top_stmt = 119,                        // top_stmt
-        S_stmt = 120,                            // stmt
-        S_label_stmt = 121,                      // label_stmt
-        S_stmt_common = 122,                     // stmt_common
-        S_var_decl = 123,                        // var_decl
-        S_opt_init = 124,                        // opt_init
-        S_expr_stmt = 125,                       // expr_stmt
-        S_if_stmt = 126,                         // if_stmt
-        S_while_stmt = 127,                      // while_stmt
-        S_do_stmt = 128,                         // do_stmt
-        S_for_stmt = 129,                        // for_stmt
-        S_for_init = 130,                        // for_init
-        S_for_cond = 131,                        // for_cond
-        S_for_post = 132,                        // for_post
-        S_switch_stmt = 133,                     // switch_stmt
-        S_case_seq = 134,                        // case_seq
-        S_case_clause = 135,                     // case_clause
-        S_default_clause = 136,                  // default_clause
-        S_case_body = 137,                       // case_body
-        S_return_stmt = 138,                     // return_stmt
-        S_goto_stmt = 139,                       // goto_stmt
-        S_break_stmt = 140,                      // break_stmt
-        S_continue_stmt = 141,                   // continue_stmt
-        S_opt_semi = 142,                        // opt_semi
-        S_type = 143,                            // type
-        S_ftype = 144,                           // ftype
-        S_params = 145,                          // params
-        S_param_list = 146,                      // param_list
-        S_ident_like = 147,                      // ident_like
-        S_expr = 148,                            // expr
-        S_unary_expr = 149,                      // unary_expr
-        S_primary = 150,                         // primary
-        S_args = 151,                            // args
-        S_arg_list = 152                         // arg_list
+        S_KW_PACKAGE = 91,                       // "package"
+        S_KW_IMPORT = 92,                        // "import"
+        S_KW_PUBLIC = 93,                        // "public"
+        S_KW_NATIVE = 94,                        // "native"
+        S_KW_CONST = 95,                         // "const"
+        S_KW_CLASS = 96,                         // "class"
+        S_KW_INTERFACE = 97,                     // "interface"
+        S_KW_PRIVATE = 98,                       // "private"
+        S_KW_IN = 99,                            // "in"
+        S_KW_INOUT = 100,                        // "inout"
+        S_KW_OUT = 101,                          // "out"
+        S_KW_NULL = 102,                         // "null"
+        S_NEG = 103,                             // NEG
+        S_CASTP = 104,                           // CASTP
+        S_NOELSE = 105,                          // NOELSE
+        S_YYACCEPT = 106,                        // $accept
+        S_program = 107,                         // program
+        S_package_decl = 108,                    // package_decl
+        S_import_list = 109,                     // import_list
+        S_import_decl = 110,                     // import_decl
+        S_top_items = 111,                       // top_items
+        S_top_item = 112,                        // top_item
+        S_113_1 = 113,                           // $@1
+        S_114_2 = 114,                           // $@2
+        S_top_decl = 115,                        // top_decl
+        S_native_decl = 116,                     // native_decl
+        S_dotted_name = 117,                     // dotted_name
+        S_func_def = 118,                        // func_def
+        S_119_3 = 119,                           // $@3
+        S_enum_decl = 120,                       // enum_decl
+        S_121_4 = 121,                           // $@4
+        S_enum_utype = 122,                      // enum_utype
+        S_enum_items = 123,                      // enum_items
+        S_enum_item_list = 124,                  // enum_item_list
+        S_enum_item = 125,                       // enum_item
+        S_enum_value = 126,                      // enum_value
+        S_top_block = 127,                       // top_block
+        S_block = 128,                           // block
+        S_top_stmt_seq = 129,                    // top_stmt_seq
+        S_stmt_seq = 130,                        // stmt_seq
+        S_top_stmt = 131,                        // top_stmt
+        S_stmt = 132,                            // stmt
+        S_label_stmt = 133,                      // label_stmt
+        S_stmt_common = 134,                     // stmt_common
+        S_var_decl = 135,                        // var_decl
+        S_opt_init = 136,                        // opt_init
+        S_expr_stmt = 137,                       // expr_stmt
+        S_if_stmt = 138,                         // if_stmt
+        S_while_stmt = 139,                      // while_stmt
+        S_do_stmt = 140,                         // do_stmt
+        S_for_stmt = 141,                        // for_stmt
+        S_for_init = 142,                        // for_init
+        S_for_cond = 143,                        // for_cond
+        S_for_post = 144,                        // for_post
+        S_switch_stmt = 145,                     // switch_stmt
+        S_case_seq = 146,                        // case_seq
+        S_case_clause = 147,                     // case_clause
+        S_default_clause = 148,                  // default_clause
+        S_case_body = 149,                       // case_body
+        S_return_stmt = 150,                     // return_stmt
+        S_goto_stmt = 151,                       // goto_stmt
+        S_break_stmt = 152,                      // break_stmt
+        S_continue_stmt = 153,                   // continue_stmt
+        S_opt_semi = 154,                        // opt_semi
+        S_type = 155,                            // type
+        S_ftype = 156,                           // ftype
+        S_params = 157,                          // params
+        S_param_list = 158,                      // param_list
+        S_ident_like = 159,                      // ident_like
+        S_expr = 160,                            // expr
+        S_unary_expr = 161,                      // unary_expr
+        S_primary = 162,                         // primary
+        S_args = 163,                            // args
+        S_arg_list = 164                         // arg_list
       };
     };
 
@@ -923,6 +940,7 @@ namespace hgl { namespace devil {
       case symbol_kind::S_DOUBLECONST: // "double constant"
       case symbol_kind::S_STRCONST: // "string constant"
       case symbol_kind::S_HEREDOC: // "heredoc string"
+      case symbol_kind::S_dotted_name: // dotted_name
       case symbol_kind::S_ident_like: // ident_like
         value.move< std::string > (std::move (that.value));
         break;
@@ -1223,6 +1241,7 @@ switch (yykind)
       case symbol_kind::S_DOUBLECONST: // "double constant"
       case symbol_kind::S_STRCONST: // "string constant"
       case symbol_kind::S_HEREDOC: // "heredoc string"
+      case symbol_kind::S_dotted_name: // dotted_name
       case symbol_kind::S_ident_like: // ident_like
         value.template destroy< std::string > ();
         break;
@@ -2818,6 +2837,66 @@ switch (yykind)
 #if 201103L <= YY_CPLUSPLUS
       static
       symbol_type
+      make_KW_PACKAGE (location_type l)
+      {
+        return symbol_type (token::KW_PACKAGE, std::move (l));
+      }
+#else
+      static
+      symbol_type
+      make_KW_PACKAGE (const location_type& l)
+      {
+        return symbol_type (token::KW_PACKAGE, l);
+      }
+#endif
+#if 201103L <= YY_CPLUSPLUS
+      static
+      symbol_type
+      make_KW_IMPORT (location_type l)
+      {
+        return symbol_type (token::KW_IMPORT, std::move (l));
+      }
+#else
+      static
+      symbol_type
+      make_KW_IMPORT (const location_type& l)
+      {
+        return symbol_type (token::KW_IMPORT, l);
+      }
+#endif
+#if 201103L <= YY_CPLUSPLUS
+      static
+      symbol_type
+      make_KW_PUBLIC (location_type l)
+      {
+        return symbol_type (token::KW_PUBLIC, std::move (l));
+      }
+#else
+      static
+      symbol_type
+      make_KW_PUBLIC (const location_type& l)
+      {
+        return symbol_type (token::KW_PUBLIC, l);
+      }
+#endif
+#if 201103L <= YY_CPLUSPLUS
+      static
+      symbol_type
+      make_KW_NATIVE (location_type l)
+      {
+        return symbol_type (token::KW_NATIVE, std::move (l));
+      }
+#else
+      static
+      symbol_type
+      make_KW_NATIVE (const location_type& l)
+      {
+        return symbol_type (token::KW_NATIVE, l);
+      }
+#endif
+#if 201103L <= YY_CPLUSPLUS
+      static
+      symbol_type
       make_KW_CONST (location_type l)
       {
         return symbol_type (token::KW_CONST, std::move (l));
@@ -2863,16 +2942,16 @@ switch (yykind)
 #if 201103L <= YY_CPLUSPLUS
       static
       symbol_type
-      make_KW_IMPORT (location_type l)
+      make_KW_PRIVATE (location_type l)
       {
-        return symbol_type (token::KW_IMPORT, std::move (l));
+        return symbol_type (token::KW_PRIVATE, std::move (l));
       }
 #else
       static
       symbol_type
-      make_KW_IMPORT (const location_type& l)
+      make_KW_PRIVATE (const location_type& l)
       {
-        return symbol_type (token::KW_IMPORT, l);
+        return symbol_type (token::KW_PRIVATE, l);
       }
 #endif
 #if 201103L <= YY_CPLUSPLUS
@@ -3010,7 +3089,7 @@ switch (yykind)
 
 
     /// Stored state numbers (used for stacks).
-    typedef unsigned char state_type;
+    typedef short state_type;
 
     /// The arguments of the error message.
     int yy_syntax_error_arguments_ (const context& yyctx,
@@ -3061,7 +3140,7 @@ switch (yykind)
     static const short yypgoto_[];
 
     // YYDEFGOTO[NTERM-NUM].
-    static const unsigned char yydefgoto_[];
+    static const short yydefgoto_[];
 
     // YYTABLE[YYPACT[STATE-NUM]] -- What to do in state STATE-NUM.  If
     // positive, shift that token.  If negative, reduce the rule whose
@@ -3310,9 +3389,9 @@ switch (yykind)
     /// Constants.
     enum
     {
-      yylast_ = 780,     ///< Last index in yytable_.
-      yynnts_ = 51,  ///< Number of nonterminal symbols.
-      yyfinal_ = 3 ///< Termination state number.
+      yylast_ = 864,     ///< Last index in yytable_.
+      yynnts_ = 59,  ///< Number of nonterminal symbols.
+      yyfinal_ = 8 ///< Termination state number.
     };
 
 
@@ -3367,10 +3446,11 @@ switch (yykind)
       65,    66,    67,    68,    69,    70,    71,    72,    73,    74,
       75,    76,    77,    78,    79,    80,    81,    82,    83,    84,
       85,    86,    87,    88,    89,    90,    91,    92,    93,    94,
-      95,    96,    97,    98,    99,   100,   101
+      95,    96,    97,    98,    99,   100,   101,   102,   103,   104,
+     105
     };
     // Last valid token kind.
-    const int code_max = 356;
+    const int code_max = 360;
 
     if (t <= 0)
       return symbol_kind::S_YYEOF;
@@ -3421,6 +3501,7 @@ switch (yykind)
       case symbol_kind::S_DOUBLECONST: // "double constant"
       case symbol_kind::S_STRCONST: // "string constant"
       case symbol_kind::S_HEREDOC: // "heredoc string"
+      case symbol_kind::S_dotted_name: // dotted_name
       case symbol_kind::S_ident_like: // ident_like
         value.copy< std::string > (YY_MOVE (that.value));
         break;
@@ -3537,6 +3618,7 @@ switch (yykind)
       case symbol_kind::S_DOUBLECONST: // "double constant"
       case symbol_kind::S_STRCONST: // "string constant"
       case symbol_kind::S_HEREDOC: // "heredoc string"
+      case symbol_kind::S_dotted_name: // dotted_name
       case symbol_kind::S_ident_like: // ident_like
         value.move< std::string > (YY_MOVE (s.value));
         break;
@@ -3657,7 +3739,7 @@ switch (yykind)
 
 #line 19 "DevilParser.y"
 } } // hgl::devil
-#line 3661 "generated/DevilParser.hpp"
+#line 3743 "generated/DevilParser.hpp"
 
 
 

@@ -30,6 +30,7 @@ namespace hgl::devil
 
         std::string func_name;
         TokenType return_type=TokenType::Void;
+        bool is_public=false;
 
         std::vector<Param> params;
         std::unique_ptr<BlockStmt> body;

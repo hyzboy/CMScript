@@ -24,6 +24,7 @@ int main()
     }
 
     const char *script =
+        "package demo;"
         "void main(){"
         " goto L2;"
         " L1: set(1); goto END;"

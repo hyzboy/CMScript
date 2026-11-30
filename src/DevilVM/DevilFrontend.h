@@ -19,6 +19,9 @@
 
 namespace hgl::devil
 {
+    // 顶层声明可见性：默认包内可见，public 跨包/宿主可见。
+    enum class DevilVisibility { Package, Public };
+
     class DevilParseDriver
     {
         OBJECT_LOGGER
@@ -28,6 +31,11 @@ namespace hgl::devil
         const char *source=nullptr;
         int source_length=0;
         bool has_error=false;
+
+        // ── 包 / 导入 / 可见性状态 ────────────────────────────────────
+        std::string package_name;
+        bool package_set=false;
+        DevilVisibility cur_visibility=DevilVisibility::Package;
 
         // ── 词法状态（YY_USER_ACTION 维护）────────────────────────────
         int lex_line=1;                 // 当前扫描位置（1 基）
@@ -68,6 +76,12 @@ namespace hgl::devil
         TypeSpec MakeType(TokenType raw,std::string name);
         TokenType ResolveType(const TypeSpec &spec,const location_type &loc);
 
+        // ── 包 / 导入 / 可见性 / native ───────────────────────────────
+        bool SetPackage(const location_type &loc,const std::string &name);
+        bool AddImport(const location_type &loc,const std::string &name);
+        bool CheckPackagePrefix(const location_type &loc,const std::string &pkg);
+        bool DeclareNative(const location_type &loc,const TypeSpec &ret,const std::string &name,ParamList params);
+
         // ── 函数 ──────────────────────────────────────────────────────
         bool BeginFunc(const location_type &loc,const TypeSpec &ret,const std::string &name,ParamList params);
         bool EndFunc(const location_type &loc,std::unique_ptr<BlockStmt> body);
@@ -103,6 +117,10 @@ namespace hgl::devil
         std::unique_ptr<Expr> MakeCastExpr(const location_type &loc,const TypeSpec &type,std::unique_ptr<Expr> value);
         std::unique_ptr<Expr> MakeCallExpr(const location_type &loc,const std::string &name,std::vector<std::unique_ptr<Expr>> args);
         std::unique_ptr<Expr> MakeEnumRefExpr(const location_type &loc,const std::string &enum_name,const std::string &value_name);
+        std::unique_ptr<Expr> MakePathExpr(const location_type &loc,const std::string &path);
+        std::unique_ptr<Expr> MakeQualifiedCallExpr(const location_type &loc,const std::string &pkg,const std::string &name,std::vector<std::unique_ptr<Expr>> args);
+        std::unique_ptr<Expr> MakeQualifiedEnumRefExpr(const location_type &loc,const std::string &pkg,const std::string &enum_name,const std::string &value_name);
+        std::unique_ptr<Expr> MakeQualifiedIdentExpr(const location_type &loc,const std::string &pkg,const std::string &name);
         std::unique_ptr<Expr> MakeIdentifierExpr(std::string name);
         std::unique_ptr<Expr> MakeIntLiteral(const location_type &loc,const std::string &text);
         std::unique_ptr<Expr> MakeHexLiteral(const location_type &loc,const std::string &text);

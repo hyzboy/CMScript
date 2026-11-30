@@ -124,8 +124,9 @@
 %token KW_INT8 "int8" KW_UINT8 "uint8" KW_INT16 "int16" KW_UINT16 "uint16"
 %token KW_FLOAT "float" KW_VOID "void" KW_DOUBLE "double"
 %token KW_INT64 "int64" KW_UINT64 "uint64"
+%token KW_PACKAGE "package" KW_IMPORT "import" KW_PUBLIC "public" KW_NATIVE "native"
 %token KW_CONST "const" KW_CLASS "class" KW_INTERFACE "interface"
-%token KW_IMPORT "import" KW_IN "in" KW_INOUT "inout" KW_OUT "out" KW_NULL "null"
+%token KW_PRIVATE "private" KW_IN "in" KW_INOUT "inout" KW_OUT "out" KW_NULL "null"
 
 /* 优先级从低到高（C 风格；赋值右结合，单目/ casts 高于乘除） */
 %precedence ASSIGN
@@ -159,7 +160,7 @@
 %type <std::unique_ptr<hgl::devil::BlockStmt>> block top_block case_body
 %type <hgl::devil::StmtSeq> stmt_seq top_stmt_seq
 %type <hgl::devil::TypeSpec> type ftype
-%type <std::string> ident_like
+%type <std::string> ident_like dotted_name
 %type <hgl::devil::ParamList> params param_list
 %type <hgl::devil::EnumValueSpec> enum_value
 %type <std::unique_ptr<hgl::devil::SwitchData>> case_seq
@@ -169,10 +170,35 @@
 
 %start program
 
+/* 说明：`(枚举类型名)` 既可视为 cast 也可视为括号表达式，产生唯一的 reduce/reduce
+   冲突。LALR 按声明顺序归约为 type（cast 路径，type 规则先于 ident_like），与旧语法
+   一致：裸枚举名不是表达式值（MakePathExpr 另行拒绝裸枚举名）。此冲突良性且确定。 */
+
 %%
 
 program
-    : top_items
+    : package_decl import_list top_items
+    ;
+
+package_decl
+    : KW_PACKAGE dotted_name SEMI
+      {
+          if(!drv->SetPackage(@2, $2))
+              YYABORT;
+      }
+    ;
+
+import_list
+    : %empty
+    | import_list import_decl
+    ;
+
+import_decl
+    : KW_IMPORT dotted_name SEMI
+      {
+          if(!drv->AddImport(@2, $2))
+              YYABORT;
+      }
     ;
 
 top_items
@@ -181,8 +207,31 @@ top_items
     ;
 
 top_item
+    : { drv->cur_visibility = DevilVisibility::Package; } top_decl
+    | KW_PUBLIC { drv->cur_visibility = DevilVisibility::Public; } top_decl
+    ;
+
+top_decl
     : func_def
     | enum_decl   {}   /* 顶层 enum：注册在动作内完成；结果语句丢弃（与旧 AddScript 一致） */
+    | native_decl
+    ;
+
+/* native 声明：仅记录签名与可见性，不生成可执行函数体；
+   运行时绑定与空指针守卫在字节码 VM 阶段实现。 */
+native_decl
+    : KW_NATIVE ftype IDENT LPAREN params RPAREN SEMI
+      {
+          if(!drv->DeclareNative(@3, $2, $3, std::move($5)))
+              YYABORT;
+      }
+    ;
+
+/* 点分名字：包路径 / 限定名前缀 / 枚举成员引用统一用此左递归非终结符，
+   避免 DOT 与 SCOPE 在 LALR 上的移进-归约冲突。 */
+dotted_name
+    : ident_like                    { $$ = std::move($1); }
+    | dotted_name DOT ident_like    { $$ = $1 + "." + $3; }
     ;
 
 /* ───────────────────────── 函数定义 ─────────────────────────
@@ -269,9 +318,25 @@ enum_value
           EnumValueSpec v; v.kind=2; v.negative=true; v.text=std::move($2);
           $$ = std::move(v);
       }
-    | ident_like SCOPE ident_like
+    | dotted_name
       {
-          EnumValueSpec v; v.kind=3; v.ref_enum=std::move($1); v.ref_value=std::move($3);
+          EnumValueSpec v; v.kind=3;
+          const std::string &path=$1;
+          auto pos=path.find('.');
+          if(pos==std::string::npos || path.find('.',pos+1)!=std::string::npos)
+          {
+              drv->Error(@1, "enum value reference must be Enum.member");
+              YYABORT;
+          }
+          v.ref_enum=path.substr(0,pos);
+          v.ref_value=path.substr(pos+1);
+          $$ = std::move(v);
+      }
+    | dotted_name SCOPE ident_like DOT ident_like
+      {
+          if(!drv->CheckPackagePrefix(@1, $1))
+              YYABORT;
+          EnumValueSpec v; v.kind=3; v.ref_enum=std::move($3); v.ref_value=std::move($5);
           $$ = std::move(v);
       }
     ;
@@ -587,19 +652,29 @@ primary
     | CHARCODE     { $$ = drv->MakeCharLiteral($1); }
     | KW_TRUE      { $$ = drv->MakeBoolLiteral(true); }
     | KW_FALSE     { $$ = drv->MakeBoolLiteral(false); }
-    | IDENT        { $$ = drv->MakeIdentifierExpr(std::move($1)); }
-    | ident_like SCOPE ident_like
+    | dotted_name
       {
-          $$ = drv->MakeEnumRefExpr(@$, $1, $3);
+          /* 1 段=标识符；2 段=枚举成员 E.V；3+ 段=错误 */
+          $$ = drv->MakePathExpr(@$, $1);
       }
-    | IDENT LPAREN args RPAREN
+    | dotted_name LPAREN args RPAREN
       {
           $$ = drv->MakeCallExpr(@$, $1, std::move($3));
       }
-    | ENUMTYPE LPAREN args RPAREN
+    | dotted_name SCOPE ident_like LPAREN args RPAREN
       {
-          /* 枚举名后接 (：按普通调用处理（运行期报未知函数） */
-          $$ = drv->MakeCallExpr(@$, $1, std::move($3));
+          /* 限定调用 pkg::func(...) */
+          $$ = drv->MakeQualifiedCallExpr(@$, $1, $3, std::move($5));
+      }
+    | dotted_name SCOPE ident_like DOT ident_like
+      {
+          /* 限定枚举成员 pkg::Enum.member */
+          $$ = drv->MakeQualifiedEnumRefExpr(@$, $1, $3, $5);
+      }
+    | dotted_name SCOPE ident_like
+      {
+          /* 限定标识符 pkg::name（全局量在后续阶段支持） */
+          $$ = drv->MakeQualifiedIdentExpr(@$, $1, $3);
       }
     | LPAREN expr RPAREN
       {
