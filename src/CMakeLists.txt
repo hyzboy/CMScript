@@ -27,6 +27,8 @@ endif()
 
 add_cm_library(CMScript "CM" ${CMSCRIPT_ROOT_INCLUDE_PATH} ${CMSCRIPT_SOURCES})
 
+# Win64 下 DevilVM 的 ml64 汇编目标（仅 MSVC x64 启用 Devil 时定义），
+# 确保 MicrosoftCallX64.obj 在 CMScript 归档/链接前已生成。
 if(TARGET ${DEVIL_VM_CALLX64_TARGET})
 	add_dependencies(CMScript ${DEVIL_VM_CALLX64_TARGET})
 endif()
