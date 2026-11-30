@@ -50,6 +50,62 @@ set(DEVIL_VM_VARIABLE_FILES
 set(DEVIL_VM_CORE_FILES
 )
 
+# ── flex/bison 前端 ─────────────────────────────────────────────────────
+# generated/ 内为 bison 3.8 / flex 2.6.4 预生成并已提交的产物，
+# Linux/BSD（GCC/Clang）无需安装 flex/bison 即可直接编译。
+# 修改 DevilParser.y / DevilLexer.l 后需重新生成：配置时加 -DDEVIL_REGEN_PARSER=ON。
+# Windows 使用 winflexbison 子模块中的工具（需先构建），其它平台使用系统 bison(>=3.8)/flex。
+option(DEVIL_REGEN_PARSER "Regenerate DevilParser/DevilLexer from .y/.l (requires bison>=3.8 and flex)" OFF)
+
+set(DEVIL_VM_FRONTEND_FILES
+	${CMAKE_CURRENT_SOURCE_DIR}/DevilFrontend.h
+	${CMAKE_CURRENT_SOURCE_DIR}/DevilFrontend.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/DevilParser.y
+	${CMAKE_CURRENT_SOURCE_DIR}/DevilLexer.l
+	${CMAKE_CURRENT_SOURCE_DIR}/generated/DevilParser.hpp
+	${CMAKE_CURRENT_SOURCE_DIR}/generated/DevilParser.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/generated/DevilLexer.h
+	${CMAKE_CURRENT_SOURCE_DIR}/generated/DevilLexer.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/generated/location.hh
+)
+
+if(DEVIL_REGEN_PARSER)
+	if(WIN32)
+		set(DEVIL_BISON_EXECUTABLE ${CMAKE_CURRENT_SOURCE_DIR}/winflexbison/bin/Release/win_bison.exe)
+		set(DEVIL_FLEX_EXECUTABLE ${CMAKE_CURRENT_SOURCE_DIR}/winflexbison/bin/Release/win_flex.exe)
+		if(NOT EXISTS ${DEVIL_BISON_EXECUTABLE} OR NOT EXISTS ${DEVIL_FLEX_EXECUTABLE})
+			message(FATAL_ERROR "DEVIL_REGEN_PARSER=ON 需要 winflexbison 子模块工具，请先构建 winflexbison（bin/Release/win_bison.exe、win_flex.exe）")
+		endif()
+	else()
+		find_package(BISON 3.8 REQUIRED)
+		find_package(FLEX REQUIRED)
+		set(DEVIL_BISON_EXECUTABLE ${BISON_EXECUTABLE})
+		set(DEVIL_FLEX_EXECUTABLE ${FLEX_EXECUTABLE})
+	endif()
+
+	add_custom_command(
+		OUTPUT
+			${CMAKE_CURRENT_SOURCE_DIR}/generated/DevilParser.cpp
+			${CMAKE_CURRENT_SOURCE_DIR}/generated/DevilParser.hpp
+			${CMAKE_CURRENT_SOURCE_DIR}/generated/location.hh
+		COMMAND ${DEVIL_BISON_EXECUTABLE} --defines=generated/DevilParser.hpp -o generated/DevilParser.cpp DevilParser.y
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+		DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/DevilParser.y
+		COMMENT "Generating DevilParser with bison"
+		VERBATIM
+	)
+	add_custom_command(
+		OUTPUT
+			${CMAKE_CURRENT_SOURCE_DIR}/generated/DevilLexer.cpp
+			${CMAKE_CURRENT_SOURCE_DIR}/generated/DevilLexer.h
+		COMMAND ${DEVIL_FLEX_EXECUTABLE} --header-file=generated/DevilLexer.h -o generated/DevilLexer.cpp DevilLexer.l
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+		DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/DevilLexer.l
+		COMMENT "Generating DevilLexer with flex"
+		VERBATIM
+	)
+endif()
+
 set(DEVIL_VM_BYTECODE_FILES
 	${CMAKE_CURRENT_SOURCE_DIR}/DevilBytecode.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/DevilBytecodeBuilder.cpp
@@ -95,6 +151,7 @@ set(DEVILSCRIPT_SOURCE
 	${DEVIL_VM_ENUM_FILES}
 	${DEVIL_VM_FUNC_FILES}
 	${DEVIL_VM_PARSE_FILES}
+	${DEVIL_VM_FRONTEND_FILES}
 	${DEVIL_VM_VARIABLE_FILES}
 	${DEVIL_VM_BYTECODE_FILES}
 	${DEVIL_VM_CORE_FILES}
@@ -108,12 +165,13 @@ source_group("DevilVM\\Context" FILES ${DEVIL_VM_CONTEXT_FILES})
 source_group("DevilVM\\Enum" FILES ${DEVIL_VM_ENUM_FILES})
 source_group("DevilVM\\Func" FILES ${DEVIL_VM_FUNC_FILES})
 source_group("DevilVM\\Parse" FILES ${DEVIL_VM_PARSE_FILES})
+source_group("DevilVM\\Frontend" FILES ${DEVIL_VM_FRONTEND_FILES})
 source_group("DevilVM\\Variable" FILES ${DEVIL_VM_VARIABLE_FILES})
 source_group("DevilVM\\Bytecode" FILES ${DEVIL_VM_BYTECODE_FILES})
 source_group("DevilVM\\Core" FILES ${DEVIL_VM_CORE_FILES})
 
 set(DEVIL_SCRIPT_SOURCES ${DEVILSCRIPT_SOURCE})
-set(DEVIL_SCRIPT_INCLUDE_DIRS ${CMSCRIPT_ROOT_INCLUDE_PATH})
+set(DEVIL_SCRIPT_INCLUDE_DIRS ${CMSCRIPT_ROOT_INCLUDE_PATH} ${CMAKE_CURRENT_SOURCE_DIR})
 
 set(DEVIL_SCRIPT_SOURCES ${DEVIL_SCRIPT_SOURCES} PARENT_SCOPE)
 set(DEVIL_SCRIPT_INCLUDE_DIRS ${DEVIL_SCRIPT_INCLUDE_DIRS} PARENT_SCOPE)

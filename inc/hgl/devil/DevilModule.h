@@ -141,6 +141,7 @@ namespace hgl::devil
         }
 
         virtual bool AddScript(const char *,int=-1);                           ///<添加脚本并编译
+        bool RegisterScriptFunc(Func *func);                                 ///<注册已解析的脚本函数（接管所有权；启用字节码时同步编译）
         virtual bool BuildBytecode();                                          ///<从现有脚本函数生成字节码
 
         virtual bool AddEnum(const char *,EnumDef *);

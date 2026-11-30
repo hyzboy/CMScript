@@ -146,6 +146,7 @@ namespace hgl::devil
             : name(std::move(n)), value(std::move(v)){}
         const std::string &GetName() const{return name;}
         const Expr *GetValue() const{return value.get();}
+        std::unique_ptr<Expr> ReleaseValue(){return std::move(value);}
         AstValue Eval(ExecContext &) const override;
     };
 

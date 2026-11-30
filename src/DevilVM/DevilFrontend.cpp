@@ -1,0 +1,760 @@
+#include "DevilFrontend.h"
+#include "DevilNumber.h"
+
+#include <hgl/type/Str.Number.h>
+
+#include <cstdint>
+#include <cstring>
+#include <unordered_map>
+#include <unordered_set>
+
+// flex 生成的扫描器接口（prefix="devil_" 宏重命名）
+#define YY_NO_UNISTD_H      // Windows 无 unistd.h；生成头文件以此宏守卫
+#include "generated/DevilLexer.h"
+
+extern hgl::devil::DevilParser::symbol_type devil_lex(void *yyscanner,hgl::devil::DevilParseDriver *drv);
+
+namespace hgl::devil
+{
+    // bison 声明了 error() 但不生成定义；语法错误统一转给驱动报告。
+    // 词法已报错时（has_error）不再重复输出。
+    void DevilParser::error(const location_type &loc,const std::string &msg)
+    {
+        if(drv && !drv->has_error)
+            drv->Error(loc,msg);
+    }
+
+    // ── 词法辅助 ──────────────────────────────────────────────────────
+
+    void DevilParseDriver::LexAdvance(const char *text,int len)
+    {
+        tok_line=lex_line;
+        tok_col=lex_col;
+        for(int i=0;i<len;i++)
+        {
+            if(text[i]=='\n')
+            {
+                ++lex_line;
+                lex_col=1;
+            }
+            else
+                ++lex_col;
+        }
+    }
+
+    DevilParseDriver::location_type DevilParseDriver::TokLoc() const
+    {
+        return location_type(position(nullptr,tok_line,tok_col),
+                             position(nullptr,lex_line,lex_col));
+    }
+
+    std::string DevilParseDriver::TakeHeredoc()
+    {
+        std::string result=std::move(heredoc_buf);
+        heredoc_buf.clear();
+        return result;
+    }
+
+    bool DevilParseDriver::DecodeEscapes(const char *body,int len,std::string &out,const location_type &loc)
+    {
+        for(int i=0;i<len;i++)
+        {
+            char c=body[i];
+            if(c!='\\')
+            {
+                out.push_back(c);
+                continue;
+            }
+
+            ++i;
+            if(i>=len)
+            {
+                Error(loc,"unterminated escape sequence");
+                return false;
+            }
+
+            switch(body[i])
+            {
+                case 'n': out.push_back('\n'); break;
+                case 'r': out.push_back('\r'); break;
+                case 't': out.push_back('\t'); break;
+                case '0': out.push_back('\0'); break;
+                case '\\': out.push_back('\\'); break;
+                case '\'': out.push_back('\''); break;
+                case '"': out.push_back('"'); break;
+                case 'x':
+                {
+                    int value=0;
+                    int digits=0;
+                    while(i+1<len && digits<2)
+                    {
+                        char h=body[i+1];
+                        int d;
+                        if(h>='0' && h<='9') d=h-'0';
+                        else if(h>='a' && h<='f') d=h-'a'+10;
+                        else if(h>='A' && h<='F') d=h-'A'+10;
+                        else break;
+                        ++i;
+                        value=value*16+d;
+                        ++digits;
+                    }
+                    if(digits==0)
+                    {
+                        Error(loc,"invalid \\x escape");
+                        return false;
+                    }
+                    out.push_back((char)(unsigned char)value);
+                    break;
+                }
+                default:
+                    Error(loc,std::string("unknown escape sequence: \\")+body[i]);
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    // ── 诊断 ──────────────────────────────────────────────────────────
+
+    SourceLocation DevilParseDriver::MakeLoc(const location_type &loc)
+    {
+        SourceLocation sl;
+        sl.line=loc.begin.line;
+        sl.column=loc.begin.column;
+
+        if(source && sl.line>=1)
+        {
+            const char *end=source+source_length;
+            const char *line_start=source;
+            int line=1;
+            for(const char *p=source;p<end && line<sl.line;++p)
+            {
+                if(*p=='\n')
+                {
+                    ++line;
+                    line_start=p+1;
+                }
+            }
+            if(line==sl.line)
+            {
+                const char *line_end=line_start;
+                while(line_end<end && *line_end!='\n' && *line_end!='\r')
+                    ++line_end;
+                sl.line_text.assign(line_start,(size_t)(line_end-line_start));
+                sl.caret_line.assign((size_t)(sl.column>1?sl.column-1:0),' ');
+                sl.caret_line.push_back('^');
+            }
+        }
+        return sl;
+    }
+
+    void DevilParseDriver::Error(const location_type &loc,const std::string &msg)
+    {
+        has_error=true;
+        if(prescan)
+            return;
+        SourceLocation sl=MakeLoc(loc);
+        LogError("%s",(msg+" at "+NumberToString(sl.line)+":"+NumberToString(sl.column)
+            +"\n"+sl.line_text+"\n"+sl.caret_line).c_str());
+    }
+
+    void DevilParseDriver::Warning(const location_type &loc,const std::string &msg)
+    {
+        if(prescan)
+            return;
+        SourceLocation sl=MakeLoc(loc);
+        LogWarning("%s",(msg+" at "+NumberToString(sl.line)+":"+NumberToString(sl.column)
+            +"\n"+sl.line_text+"\n"+sl.caret_line).c_str());
+    }
+
+    void DevilParseDriver::WarnCast(const location_type &loc)
+    {
+        Warning(loc,"explicit cast used");
+    }
+
+    // ── 类型 ──────────────────────────────────────────────────────────
+
+    TypeSpec DevilParseDriver::MakeType(TokenType raw,std::string name)
+    {
+        return TypeSpec{raw,std::move(name)};
+    }
+
+    TokenType DevilParseDriver::ResolveType(const TypeSpec &spec,const location_type &loc)
+    {
+        if(spec.raw!=TokenType::Identifier)
+            return spec.raw;
+        if(const ScriptEnum *e=module->GetScriptEnum(spec.name))
+            return e->underlying;
+        Error(loc,"unknown type: "+spec.name);
+        return TokenType::Int;
+    }
+
+    // ── 函数 ──────────────────────────────────────────────────────────
+
+    bool DevilParseDriver::BeginFunc(const location_type &loc,const TypeSpec &ret,const std::string &name,ParamList params)
+    {
+        if(module->GetScriptFunc(name))
+        {
+            Error(loc,"脚本函数名称重复: "+name);
+            return false;
+        }
+
+        cur_func=new Func(module,name);
+        cur_func->SetReturnType(ResolveType(ret,loc));
+        if(has_error)
+        {
+            delete cur_func;
+            cur_func=nullptr;
+            return false;
+        }
+
+        std::vector<Func::Param> ps;
+        ps.reserve(params.names.size());
+        for(size_t i=0;i<params.names.size();i++)
+        {
+            for(const auto &p:ps)
+            {
+                if(p.name==params.names[i])
+                {
+                    Error(loc,"duplicate parameter: "+params.names[i]);
+                    delete cur_func;
+                    cur_func=nullptr;
+                    return false;
+                }
+            }
+            Func::Param p;
+            p.type=ResolveType(params.types[i],loc);
+            p.name=params.names[i];
+            ps.push_back(std::move(p));
+            if(has_error)
+            {
+                delete cur_func;
+                cur_func=nullptr;
+                return false;
+            }
+        }
+        cur_func->SetParams(std::move(ps));
+
+        LogInfo("%s",("function "+name+"()\n{").c_str());
+        return true;
+    }
+
+    bool DevilParseDriver::EndFunc(const location_type &loc,std::unique_ptr<BlockStmt> body)
+    {
+        if(!cur_func)
+            return false;
+        if(has_error || !body)
+        {
+            delete cur_func;
+            cur_func=nullptr;
+            return false;
+        }
+
+        // 标签索引只收集函数体直接子级（VM 的 goto 仅支持顶层标签）
+        ankerl::unordered_dense::map<std::string,size_t> labels;
+        const auto &stmts=body->GetStatements();
+        for(size_t i=0;i<stmts.size();i++)
+        {
+            if(auto label=dynamic_cast<LabelStmt*>(stmts[i].get()))
+            {
+                if(labels.find(label->GetLabel())!=labels.end())
+                {
+                    Error(loc,"duplicate label: "+label->GetLabel());
+                    delete cur_func;
+                    cur_func=nullptr;
+                    return false;
+                }
+                labels.emplace(label->GetLabel(),i);
+            }
+        }
+
+        cur_func->SetBody(std::move(body),std::move(labels));
+        Func *func=cur_func;
+        cur_func=nullptr;
+        if(!module->RegisterScriptFunc(func))
+            return false;
+
+        LogInfo("%s","}\n");
+        return true;
+    }
+
+    // ── 枚举 ──────────────────────────────────────────────────────────
+
+    bool DevilParseDriver::BeginEnum(const location_type &loc,const std::string &name,TokenType underlying)
+    {
+        if(module->GetScriptEnum(name))
+        {
+            Error(loc,"脚本枚举名称重复: "+name);
+            return false;
+        }
+        in_enum=true;
+        enum_name=name;
+        enum_builder=ScriptEnum();
+        enum_builder.underlying=underlying;
+        enum_next=0;
+        return true;
+    }
+
+    bool DevilParseDriver::AddEnumItem(const location_type &loc,const std::string &name,EnumValueSpec spec)
+    {
+        if(!in_enum)
+            return false;
+        if(enum_builder.values.find(name)!=enum_builder.values.end())
+        {
+            Error(loc,"duplicate enum value: "+enum_name+"::"+name);
+            return false;
+        }
+
+        const bool is_uint=enum_builder.underlying==TokenType::UInt;
+        AstValue value=AstValue::MakeVoid();
+
+        if(spec.kind==0)
+        {
+            if(enum_next<0 || (is_uint && enum_next>0xFFFFFFFFll) || (!is_uint && enum_next>INT32_MAX))
+            {
+                Error(loc,"enum value out of range: "+name);
+                return false;
+            }
+            value=is_uint?AstValue::MakeUInt((uint32_t)enum_next)
+                         :AstValue::MakeInt((int32_t)enum_next);
+        }
+        else if(spec.kind==1 || spec.kind==2)
+        {
+            int64_t v=0;
+            bool ok=false;
+            if(spec.kind==1)
+            {
+                if(spec.text.size()<=19)
+                    ok=hgl::stoi(spec.text.c_str(),v);
+            }
+            else
+            {
+                const char *p=spec.text.c_str();
+                if(p[0]=='0' && (p[1]=='x'||p[1]=='X'))
+                    p+=2;
+                uint64_t uv=0;
+                if(strlen(p)<=16)
+                    ok=hgl::xtou(p,uv);
+                if(ok && uv<=0x7FFFFFFFFFFFFFFFull)
+                    v=(int64_t)uv;
+                else
+                    ok=false;
+            }
+            if(!ok)
+            {
+                Error(loc,"invalid enum value: "+spec.text);
+                return false;
+            }
+            if(spec.negative)
+                v=-v;
+
+            if(is_uint)
+            {
+                if(v<0 || v>0xFFFFFFFFll)
+                {
+                    Error(loc,"enum value out of range for uint: "+name);
+                    return false;
+                }
+                value=AstValue::MakeUInt((uint32_t)v);
+            }
+            else
+            {
+                if(v<INT32_MIN || v>INT32_MAX)
+                {
+                    Error(loc,"enum value out of range for int: "+name);
+                    return false;
+                }
+                value=AstValue::MakeInt((int32_t)v);
+            }
+        }
+        else
+        {
+            const ScriptEnum *ref=nullptr;
+            if(spec.ref_enum==enum_name)
+                ref=&enum_builder;      // 允许引用正在定义的枚举中已出现的项
+            else
+                ref=module->GetScriptEnum(spec.ref_enum);
+            if(!ref)
+            {
+                Error(loc,"unknown enum: "+spec.ref_enum);
+                return false;
+            }
+            auto it=ref->values.find(spec.ref_value);
+            if(it==ref->values.end())
+            {
+                Error(loc,"unknown enum value: "+spec.ref_enum+"::"+spec.ref_value);
+                return false;
+            }
+            value=is_uint?AstValue::MakeUInt(it->second.ToUInt())
+                         :AstValue::MakeInt(it->second.ToInt());
+        }
+
+        enum_builder.values.emplace(name,value);
+        enum_next=(is_uint?(int64_t)value.ToUInt():(int64_t)value.ToInt())+1;
+        return true;
+    }
+
+    bool DevilParseDriver::EndEnum(const location_type &)
+    {
+        if(!in_enum)
+            return false;
+        in_enum=false;
+        if(has_error)
+            return false;
+        if(!module->AddScriptEnum(enum_name,std::move(enum_builder)))
+        {
+            has_error=true;     // AddScriptEnum 已记录重名错误
+            return false;
+        }
+        return true;
+    }
+
+    std::unique_ptr<Stmt> DevilParseDriver::MakeEnumDeclStmt()
+    {
+        return std::make_unique<EnumDeclStmt>();
+    }
+
+    // ── 语句 ──────────────────────────────────────────────────────────
+
+    std::unique_ptr<BlockStmt> DevilParseDriver::MakeBlock(StmtSeq seq)
+    {
+        return std::make_unique<BlockStmt>(std::move(seq.stmts),std::move(seq.locs));
+    }
+
+    std::unique_ptr<BlockStmt> DevilParseDriver::WrapInBlock(std::unique_ptr<Stmt> stmt,const location_type &loc)
+    {
+        if(auto block=dynamic_cast<BlockStmt*>(stmt.get()))
+        {
+            stmt.release();
+            return std::unique_ptr<BlockStmt>(block);
+        }
+        StmtSeq seq;
+        seq.Push(std::move(stmt),MakeLoc(loc));
+        return MakeBlock(std::move(seq));
+    }
+
+    std::unique_ptr<Stmt> DevilParseDriver::MakeVarDecl(const location_type &loc,const TypeSpec &type,const std::string &name,std::unique_ptr<Expr> init)
+    {
+        TokenType resolved=ResolveType(type,loc);
+        return std::make_unique<VarDeclStmt>(resolved,name,std::move(init));
+    }
+
+    std::unique_ptr<Stmt> DevilParseDriver::MakeForVarDecl(const location_type &loc,const TypeSpec &type,const std::string &name,std::unique_ptr<Expr> init)
+    {
+        return MakeVarDecl(loc,type,name,std::move(init));
+    }
+
+    std::unique_ptr<Stmt> DevilParseDriver::MakeStmtFromExpr(const location_type &,std::unique_ptr<Expr> expr)
+    {
+        // 顶层赋值表达式转为 AssignStmt（与 VM 的局部变量赋值语义一致）
+        if(auto assign=dynamic_cast<AssignExpr*>(expr.get()))
+        {
+            std::string name=assign->GetName();
+            auto value=assign->ReleaseValue();
+            expr.reset();
+            return std::make_unique<AssignStmt>(std::move(name),std::move(value));
+        }
+        return std::make_unique<ExprStmt>(std::move(expr));
+    }
+
+    std::unique_ptr<Stmt> DevilParseDriver::MakeExprStmt(std::unique_ptr<Expr> expr)
+    {
+        return std::make_unique<ExprStmt>(std::move(expr));
+    }
+
+    std::unique_ptr<Stmt> DevilParseDriver::MakeReturnStmt(std::unique_ptr<Expr> expr)
+    {
+        return std::make_unique<ReturnStmt>(std::move(expr));
+    }
+
+    std::unique_ptr<Stmt> DevilParseDriver::MakeGotoStmt(const std::string &label)
+    {
+        return std::make_unique<GotoStmt>(label);
+    }
+
+    std::unique_ptr<Stmt> DevilParseDriver::MakeLabelStmt(const std::string &label)
+    {
+        return std::make_unique<LabelStmt>(label);
+    }
+
+    std::unique_ptr<Stmt> DevilParseDriver::MakeBreakStmt()
+    {
+        return std::make_unique<BreakStmt>();
+    }
+
+    std::unique_ptr<Stmt> DevilParseDriver::MakeContinueStmt()
+    {
+        return std::make_unique<ContinueStmt>();
+    }
+
+    std::unique_ptr<Stmt> DevilParseDriver::MakeIfStmt(const location_type &,std::unique_ptr<Expr> cond,std::unique_ptr<BlockStmt> then_block,std::unique_ptr<BlockStmt> else_block)
+    {
+        return std::make_unique<IfStmt>(std::move(cond),std::move(then_block),std::move(else_block));
+    }
+
+    std::unique_ptr<Stmt> DevilParseDriver::MakeWhileStmt(const location_type &,std::unique_ptr<Expr> cond,std::unique_ptr<BlockStmt> body)
+    {
+        return std::make_unique<WhileStmt>(std::move(cond),std::move(body));
+    }
+
+    std::unique_ptr<Stmt> DevilParseDriver::MakeDoWhileStmt(const location_type &,std::unique_ptr<BlockStmt> body,std::unique_ptr<Expr> cond)
+    {
+        return std::make_unique<DoWhileStmt>(std::move(body),std::move(cond));
+    }
+
+    std::unique_ptr<Stmt> DevilParseDriver::MakeForStmt(const location_type &,std::unique_ptr<Stmt> init,std::unique_ptr<Expr> cond,std::unique_ptr<Expr> post,std::unique_ptr<BlockStmt> body)
+    {
+        return std::make_unique<ForStmt>(std::move(init),std::move(cond),std::move(post),std::move(body));
+    }
+
+    std::unique_ptr<Stmt> DevilParseDriver::MakeSwitchStmt(const location_type &loc,std::unique_ptr<Expr> expr,std::unique_ptr<SwitchData> data)
+    {
+        // 对枚举值 switch 时，警告未覆盖的枚举项
+        if(auto ref=dynamic_cast<EnumValueExpr*>(expr.get()))
+        {
+            if(const ScriptEnum *e=module->GetScriptEnum(ref->GetEnumName()))
+            {
+                std::unordered_set<std::string> covered;
+                for(const auto &c:data->cases)
+                {
+                    if(auto cr=dynamic_cast<EnumValueExpr*>(c.expr.get()))
+                    {
+                        if(cr->GetEnumName()==ref->GetEnumName())
+                            covered.insert(cr->GetValueName());
+                    }
+                }
+                std::string missing;
+                for(const auto &kv:e->values)
+                {
+                    if(!covered.count(kv.first))
+                    {
+                        if(!missing.empty())
+                            missing+=", ";
+                        missing+=kv.first;
+                    }
+                }
+                if(!missing.empty())
+                    Warning(loc,"switch missing enum cases for "+ref->GetEnumName()+": "+missing);
+            }
+        }
+        return std::make_unique<SwitchStmt>(std::move(expr),std::move(data->cases),std::move(data->default_block));
+    }
+
+    // ── 表达式 ────────────────────────────────────────────────────────
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeBinary(const location_type &,TokenType op,std::unique_ptr<Expr> left,std::unique_ptr<Expr> right)
+    {
+        return std::make_unique<BinaryExpr>(op,std::move(left),std::move(right));
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeUnary(const location_type &,TokenType op,std::unique_ptr<Expr> expr)
+    {
+        return std::make_unique<UnaryExpr>(op,std::move(expr));
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeAssignExpr(const location_type &,const std::string &name,std::unique_ptr<Expr> value)
+    {
+        return std::make_unique<AssignExpr>(name,std::move(value));
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeCastExpr(const location_type &loc,const TypeSpec &type,std::unique_ptr<Expr> value)
+    {
+        TokenType resolved=ResolveType(type,loc);
+        return std::make_unique<CastExpr>(resolved,std::move(value));
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeCallExpr(const location_type &,const std::string &name,std::vector<std::unique_ptr<Expr>> args)
+    {
+        return std::make_unique<CallExpr>(name,std::move(args));
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeEnumRefExpr(const location_type &loc,const std::string &enum_name,const std::string &value_name)
+    {
+        const ScriptEnum *e=module->GetScriptEnum(enum_name);
+        if(!e)
+        {
+            Error(loc,"unknown enum: "+enum_name);
+            return nullptr;
+        }
+        auto it=e->values.find(value_name);
+        if(it==e->values.end())
+        {
+            Error(loc,"unknown enum value: "+enum_name+"::"+value_name);
+            return nullptr;
+        }
+        return std::make_unique<EnumValueExpr>(enum_name,value_name,it->second);
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeIdentifierExpr(std::string name)
+    {
+        return std::make_unique<IdentifierExpr>(std::move(name));
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeIntLiteral(const location_type &loc,const std::string &text)
+    {
+        int64_t v=0;
+        if(text.size()>19 || !hgl::stoi(text.c_str(),v) || v<INT32_MIN || v>INT32_MAX)
+        {
+            Error(loc,"integer literal out of range: "+text);
+            return nullptr;
+        }
+        return std::make_unique<LiteralExpr>(AstValue::MakeInt((int32_t)v));
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeHexLiteral(const location_type &loc,const std::string &text)
+    {
+        const char *p=text.c_str();
+        if(p[0]=='0' && (p[1]=='x'||p[1]=='X'))
+            p+=2;
+        uint64_t uv=0;
+        if(strlen(p)>8 || !hgl::xtou(p,uv))
+        {
+            Error(loc,"hex literal out of range: "+text);
+            return nullptr;
+        }
+        // 0xFFFFFFFF 等按 C 风格存入 int32 位模式
+        return std::make_unique<LiteralExpr>(AstValue::MakeInt((int32_t)(uint32_t)uv));
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeFloatLiteral(const location_type &loc,const std::string &text)
+    {
+        std::string t=text;
+        if(!t.empty() && (t.back()=='f'||t.back()=='F'))
+            t.pop_back();
+        float v=0;
+        if(!hgl::etof(t.c_str(),v))
+        {
+            Error(loc,"invalid float literal: "+text);
+            return nullptr;
+        }
+        return std::make_unique<LiteralExpr>(AstValue::MakeFloat(v));
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeDoubleLiteral(const location_type &loc,const std::string &text)
+    {
+        double v=0;
+        if(!hgl::etof(text.c_str(),v))
+        {
+            Error(loc,"invalid double literal: "+text);
+            return nullptr;
+        }
+        return std::make_unique<LiteralExpr>(AstValue::MakeDouble(v));
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeStringLiteral(std::string text)
+    {
+        return std::make_unique<LiteralExpr>(AstValue::MakeString(std::move(text)));
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeCharLiteral(int code)
+    {
+        return std::make_unique<LiteralExpr>(AstValue::MakeInt(code));
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeBoolLiteral(bool value)
+    {
+        return std::make_unique<LiteralExpr>(AstValue::MakeBool(value));
+    }
+
+    // ── 入口 ──────────────────────────────────────────────────────────
+
+    bool ParseScript(Module *module,const char *source,int source_length)
+    {
+        if(!module || !source)
+            return false;
+        if(source_length<0)
+            source_length=(int)strlen(source);
+        if(source_length<1)
+            return false;
+
+        DevilParseDriver drv(module);
+        drv.source=source;
+        drv.source_length=source_length;
+
+        // 阶段 1：预扫描枚举名，使类型位置能识别本脚本内声明的枚举
+        void *scanner=nullptr;
+        if(devil_lex_init(&scanner)!=0)
+            return false;
+        devil__scan_bytes(source,source_length,scanner);
+        drv.prescan=true;
+        for(;;)
+        {
+            DevilParser::symbol_type sym=devil_lex(scanner,&drv);
+            if(sym.kind()==DevilParser::symbol_kind::S_YYEOF)
+                break;
+        }
+        devil_lex_destroy(scanner);
+
+        // 阶段 2：正式解析
+        drv.prescan=false;
+        drv.prescan_expect_name=false;
+        drv.has_error=false;
+        drv.lex_line=1;
+        drv.lex_col=1;
+        drv.heredoc_buf.clear();
+
+        if(devil_lex_init(&scanner)!=0)
+            return false;
+        devil__scan_bytes(source,source_length,scanner);
+
+        module->GetBytecodeModule()->SetHostModule(module);
+
+        DevilParser parser(scanner,&drv);
+        int rc=parser.parse();
+        devil_lex_destroy(scanner);
+        return rc==0 && !drv.has_error;
+    }
+
+    bool ParseTypeAndName(const char *intro,TokenType &type,std::string &name)
+    {
+        type=TokenType::UnrecognizedToken;
+        name.clear();
+        if(!intro)
+            return false;
+
+        auto skip_ws=[](const char *p){
+            while(*p==' '||*p=='\t'||*p=='\r'||*p=='\n')
+                ++p;
+            return p;
+        };
+        auto read_word=[](const char *p,std::string &out){
+            const char *start=p;
+            while(*p && *p!=' ' && *p!='\t' && *p!='\r' && *p!='\n')
+                ++p;
+            out.assign(start,(size_t)(p-start));
+            return p;
+        };
+
+        std::string first;
+        const char *p=skip_ws(intro);
+        p=read_word(p,first);
+        p=skip_ws(p);
+        read_word(p,name);
+        if(first.empty() || name.empty())
+            return false;
+
+        static const std::unordered_map<std::string,TokenType> types=
+        {
+            {"bool",    TokenType::Bool},
+            {"string",  TokenType::String},
+            {"int",     TokenType::Int},
+            {"uint",    TokenType::UInt},
+            {"int8",    TokenType::Int8},
+            {"uint8",   TokenType::UInt8},
+            {"int16",   TokenType::Int16},
+            {"uint16",  TokenType::UInt16},
+            {"int32",   TokenType::Int},
+            {"uint32",  TokenType::UInt},
+            {"int64",   TokenType::Int64},
+            {"uint64",  TokenType::UInt64},
+            {"float",   TokenType::Float},
+            {"double",  TokenType::Double},
+            {"void",    TokenType::Void},
+        };
+        auto it=types.find(first);
+        if(it==types.end())
+            return false;
+        type=it->second;
+        return true;
+    }
+}

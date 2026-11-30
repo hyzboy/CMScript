@@ -1,0 +1,121 @@
+#pragma once
+
+// DevilVM flex/bison 前端驱动：
+// 语法动作通过本类构建 AST、注册脚本枚举/函数，并统一报告带源码位置的诊断。
+// 词法（DevilLexer.l）与语法（DevilParser.y）生成的代码位于 generated/，随仓库提交，
+// 默认构建不需要 flex/bison；仅在 DEVIL_REGEN_PARSER=ON 时重新生成。
+
+#include "DevilAst.h"
+#include "DevilFunc.h"
+#include "generated/DevilParser.hpp"
+
+#include <hgl/devil/DevilModule.h>
+#include <hgl/log/Log.h>
+
+#include <memory>
+#include <string>
+#include <unordered_set>
+#include <vector>
+
+namespace hgl::devil
+{
+    class DevilParseDriver
+    {
+        OBJECT_LOGGER
+
+    public:
+        Module *module=nullptr;
+        const char *source=nullptr;
+        int source_length=0;
+        bool has_error=false;
+
+        // ── 词法状态（YY_USER_ACTION 维护）────────────────────────────
+        int lex_line=1;                 // 当前扫描位置（1 基）
+        int lex_col=1;
+        int tok_line=1;                 // 当前 token 起始位置
+        int tok_col=1;
+        bool prescan=false;             // 枚举名预扫描阶段
+        bool prescan_expect_name=false;
+        std::unordered_set<std::string> enum_names;
+        std::string heredoc_buf;
+
+        // ── 函数构建状态 ──────────────────────────────────────────────
+        Func *cur_func=nullptr;
+
+        // ── 枚举构建状态 ──────────────────────────────────────────────
+        bool in_enum=false;
+        std::string enum_name;
+        ScriptEnum enum_builder;
+        int64_t enum_next=0;            // 自增游标（上一项值 + 1，首项为 0）
+
+        explicit DevilParseDriver(Module *m):module(m){}
+
+        using location_type=DevilParser::location_type;
+
+        // ── 词法辅助 ──────────────────────────────────────────────────
+        void LexAdvance(const char *text,int len);
+        location_type TokLoc() const;
+        std::string TakeHeredoc();
+        bool DecodeEscapes(const char *body,int len,std::string &out,const location_type &loc);
+
+        // ── 诊断 ──────────────────────────────────────────────────────
+        SourceLocation MakeLoc(const location_type &loc);
+        void Error(const location_type &loc,const std::string &msg);
+        void Warning(const location_type &loc,const std::string &msg);
+        void WarnCast(const location_type &loc);
+
+        // ── 类型 ──────────────────────────────────────────────────────
+        TypeSpec MakeType(TokenType raw,std::string name);
+        TokenType ResolveType(const TypeSpec &spec,const location_type &loc);
+
+        // ── 函数 ──────────────────────────────────────────────────────
+        bool BeginFunc(const location_type &loc,const TypeSpec &ret,const std::string &name,ParamList params);
+        bool EndFunc(const location_type &loc,std::unique_ptr<BlockStmt> body);
+
+        // ── 枚举 ──────────────────────────────────────────────────────
+        bool BeginEnum(const location_type &loc,const std::string &name,TokenType underlying);
+        bool AddEnumItem(const location_type &loc,const std::string &name,EnumValueSpec spec);
+        bool EndEnum(const location_type &loc);
+        std::unique_ptr<Stmt> MakeEnumDeclStmt();
+
+        // ── 语句 ──────────────────────────────────────────────────────
+        std::unique_ptr<BlockStmt> MakeBlock(StmtSeq seq);
+        std::unique_ptr<BlockStmt> WrapInBlock(std::unique_ptr<Stmt> stmt,const location_type &loc);
+        std::unique_ptr<Stmt> MakeVarDecl(const location_type &loc,const TypeSpec &type,const std::string &name,std::unique_ptr<Expr> init);
+        std::unique_ptr<Stmt> MakeForVarDecl(const location_type &loc,const TypeSpec &type,const std::string &name,std::unique_ptr<Expr> init);
+        std::unique_ptr<Stmt> MakeStmtFromExpr(const location_type &loc,std::unique_ptr<Expr> expr);
+        std::unique_ptr<Stmt> MakeExprStmt(std::unique_ptr<Expr> expr);
+        std::unique_ptr<Stmt> MakeReturnStmt(std::unique_ptr<Expr> expr);
+        std::unique_ptr<Stmt> MakeGotoStmt(const std::string &label);
+        std::unique_ptr<Stmt> MakeLabelStmt(const std::string &label);
+        std::unique_ptr<Stmt> MakeBreakStmt();
+        std::unique_ptr<Stmt> MakeContinueStmt();
+        std::unique_ptr<Stmt> MakeIfStmt(const location_type &loc,std::unique_ptr<Expr> cond,std::unique_ptr<BlockStmt> then_block,std::unique_ptr<BlockStmt> else_block);
+        std::unique_ptr<Stmt> MakeWhileStmt(const location_type &loc,std::unique_ptr<Expr> cond,std::unique_ptr<BlockStmt> body);
+        std::unique_ptr<Stmt> MakeDoWhileStmt(const location_type &loc,std::unique_ptr<BlockStmt> body,std::unique_ptr<Expr> cond);
+        std::unique_ptr<Stmt> MakeForStmt(const location_type &loc,std::unique_ptr<Stmt> init,std::unique_ptr<Expr> cond,std::unique_ptr<Expr> post,std::unique_ptr<BlockStmt> body);
+        std::unique_ptr<Stmt> MakeSwitchStmt(const location_type &loc,std::unique_ptr<Expr> expr,std::unique_ptr<SwitchData> data);
+
+        // ── 表达式 ────────────────────────────────────────────────────
+        std::unique_ptr<Expr> MakeBinary(const location_type &loc,TokenType op,std::unique_ptr<Expr> left,std::unique_ptr<Expr> right);
+        std::unique_ptr<Expr> MakeUnary(const location_type &loc,TokenType op,std::unique_ptr<Expr> expr);
+        std::unique_ptr<Expr> MakeAssignExpr(const location_type &loc,const std::string &name,std::unique_ptr<Expr> value);
+        std::unique_ptr<Expr> MakeCastExpr(const location_type &loc,const TypeSpec &type,std::unique_ptr<Expr> value);
+        std::unique_ptr<Expr> MakeCallExpr(const location_type &loc,const std::string &name,std::vector<std::unique_ptr<Expr>> args);
+        std::unique_ptr<Expr> MakeEnumRefExpr(const location_type &loc,const std::string &enum_name,const std::string &value_name);
+        std::unique_ptr<Expr> MakeIdentifierExpr(std::string name);
+        std::unique_ptr<Expr> MakeIntLiteral(const location_type &loc,const std::string &text);
+        std::unique_ptr<Expr> MakeHexLiteral(const location_type &loc,const std::string &text);
+        std::unique_ptr<Expr> MakeFloatLiteral(const location_type &loc,const std::string &text);
+        std::unique_ptr<Expr> MakeDoubleLiteral(const location_type &loc,const std::string &text);
+        std::unique_ptr<Expr> MakeStringLiteral(std::string text);
+        std::unique_ptr<Expr> MakeCharLiteral(int code);
+        std::unique_ptr<Expr> MakeBoolLiteral(bool value);
+    };
+
+    // 解析整段脚本（函数与枚举），成功时函数/枚举已注册进 module。
+    bool ParseScript(Module *module,const char *source,int source_length);
+
+    // 解析属性映射引导串 "<type> <name>"（Module::MapProperty 用）。
+    bool ParseTypeAndName(const char *intro,TokenType &type,std::string &name);
+}

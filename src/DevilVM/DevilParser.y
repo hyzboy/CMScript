@@ -1,0 +1,639 @@
+/*
+    DevilParser.y
+    DevilVM flex/bison 前端语法文件（路线1：替换手写递归下降解析器 DevilParse.cpp）。
+
+    严格类 C 语法（从零实现，不兼容旧前端的任何容忍行为）：
+    - LALR(1)，C++ skeleton（lalr1.cc），api.value.type variant + api.token.constructor。
+    - 分号、花括号、圆括号全部强制；非法 token 一律语法错误，无跳过/容忍。
+    - 枚举名由预扫描识别为 ENUMTYPE token：可出现在类型位置、E::V 作用域引用、调用位置；
+      裸枚举名作为表达式值非法。
+    - label 仅允许出现在函数体顶层块（含其内嵌 top 块）——DevilVM 的 goto 按函数体
+      直接子语句建标签表，这是语言限制而非容忍。
+    - 支持：不带小数点的指数（2e3 / 1e3f）、字符字面量、表达式内十六进制、heredoc 字符串。
+    - ^^ 无 AST/VM 支持，不接受；关键字 xor 按 C iso646 映射为 ^。
+*/
+
+%skeleton "lalr1.cc"
+%require "3.8"
+%defines
+%define api.namespace {hgl::devil}
+%define api.parser.class {DevilParser}
+%define api.value.type variant
+%define api.token.constructor
+%define parse.assert
+%define parse.error verbose
+%locations
+
+%param {void *yyscanner} {hgl::devil::DevilParseDriver *drv}
+
+%code requires {
+    #include <string>
+    #include <vector>
+    #include <memory>
+    #include "DevilAst.h"
+
+    namespace hgl::devil
+    {
+        class Module;
+        class Func;
+        class DevilParseDriver;
+
+        // 类型说明符：raw 为关键字对应 TokenType（枚举名为 Identifier），name 为文本
+        struct TypeSpec
+        {
+            TokenType raw=TokenType::Void;
+            std::string name;
+        };
+
+        // 语句序列（与旧 BlockStmt 的 stmts+locations 平行数组对应）
+        struct StmtSeq
+        {
+            std::vector<std::unique_ptr<Stmt>> stmts;
+            std::vector<SourceLocation> locs;
+
+            void Push(std::unique_ptr<Stmt> s,const SourceLocation &loc)
+            {
+                stmts.push_back(std::move(s));
+                locs.push_back(loc);
+            }
+        };
+
+        // enum 项值：kind 0=无值(自增) 1=十进制文本 2=十六进制文本 3=作用域引用
+        struct EnumValueSpec
+        {
+            int kind=0;
+            bool negative=false;
+            std::string text;
+            std::string ref_enum;
+            std::string ref_value;
+        };
+
+        struct ParamList
+        {
+            std::vector<TypeSpec> types;
+            std::vector<std::string> names;
+        };
+
+        struct SwitchData
+        {
+            std::vector<SwitchCase> cases;
+            std::unique_ptr<BlockStmt> default_block;
+        };
+    }
+}
+
+%{
+    #include "DevilFrontend.h"
+
+    /* flex 扫描器入口（prefix="devil_"）；生成解析器内的 yylex 调用经宏转接 */
+    extern hgl::devil::DevilParser::symbol_type devil_lex(void *yyscanner,hgl::devil::DevilParseDriver *drv);
+    #define yylex devil_lex
+%}
+
+/* ───────────────────────── token 声明 ───────────────────────── */
+
+%token <std::string> IDENT "identifier"
+%token <std::string> ENUMTYPE "enum type name"
+%token <std::string> INTCONST "integer constant"
+%token <std::string> BITSCONST "bit constant"
+%token <std::string> FLOATCONST "float constant"
+%token <std::string> DOUBLECONST "double constant"
+%token <std::string> STRCONST "string constant"
+%token <std::string> HEREDOC "heredoc string"
+%token <int>         CHARCODE "character constant"
+
+/* 运算符 */
+%token PLUS "+" MINUS "-" STAR "*" SLASH "/" PERCENT "%" ASSIGN "=" DOT "."
+%token EQ "==" NE "!=" LT "<" GT ">" LE "<=" GE ">="
+%token SHL "<<" SHR ">>" SHRA ">>>"
+%token AMP "&" BITOR "|" BITXOR "^" TILDE "~"
+%token LOGAND "&&" LOGOR "||" LOGXOR "^^" NOT "!"
+%token INC "++" DEC "--" QMARK "?" HANDLE "@" COLON ":" SEMI ";" COMMA ","
+%token SCOPE "::" LBRACE "{" RBRACE "}" LPAREN "(" RPAREN ")" LBRACK "[" RBRACK "]"
+%token ADDASS "+=" SUBASS "-=" MULASS "*=" DIVASS "/=" MODASS "%="
+%token ORASS "|=" ANDASS "&=" XORASS "^=" SHLASS "<<=" SHRASS ">>=" SHRAASS ">>>="
+
+/* 关键字（and/or/not/xor 由词法映射为对应运算符 token，与旧 tokenizer 一致） */
+%token CAST "cast" IF "if" ELSE "else" WHILE "while" DO "do" FOR "for"
+%token SWITCH "switch" CASE "case" DEFAULT "default" ENUM "enum"
+%token RETURN "return" GOTO "goto" BREAK "break" CONTINUE "continue"
+%token KW_TRUE "true" KW_FALSE "false" FUNC "func"
+
+/* 类型关键字 */
+%token KW_BOOL "bool" KW_STRING "string" KW_INT "int" KW_UINT "uint"
+%token KW_INT8 "int8" KW_UINT8 "uint8" KW_INT16 "int16" KW_UINT16 "uint16"
+%token KW_FLOAT "float" KW_VOID "void" KW_DOUBLE "double"
+%token KW_INT64 "int64" KW_UINT64 "uint64"
+%token KW_CONST "const" KW_CLASS "class" KW_INTERFACE "interface"
+%token KW_IMPORT "import" KW_IN "in" KW_INOUT "inout" KW_OUT "out" KW_NULL "null"
+
+/* 优先级从低到高（C 风格；赋值右结合，单目/ casts 高于乘除） */
+%precedence ASSIGN
+%left LOGOR
+%left LOGAND
+%left BITOR
+%left BITXOR
+%left AMP
+%left EQ NE
+%left LT GT LE GE
+%left SHL SHR SHRA
+%left PLUS MINUS
+%left STAR SLASH PERCENT
+%precedence NOT
+%precedence NEG
+%precedence CASTP
+/* 悬挂 else：无 else 规则 %prec NOELSE 低于 ELSE token → 就近匹配（与旧 if 递归一致） */
+%precedence NOELSE
+%precedence ELSE
+
+/* ───────────────────────── 非终结符 ───────────────────────── */
+
+%type <std::unique_ptr<hgl::devil::Expr>> expr unary_expr primary
+%type <std::vector<std::unique_ptr<hgl::devil::Expr>>> args arg_list
+%type <std::unique_ptr<hgl::devil::Stmt>> stmt stmt_common top_stmt
+%type <std::unique_ptr<hgl::devil::Stmt>> enum_decl var_decl expr_stmt
+%type <std::unique_ptr<hgl::devil::Stmt>> if_stmt while_stmt do_stmt for_stmt switch_stmt
+%type <std::unique_ptr<hgl::devil::Stmt>> return_stmt goto_stmt break_stmt continue_stmt label_stmt
+%type <std::unique_ptr<hgl::devil::Stmt>> for_init
+%type <std::unique_ptr<hgl::devil::Expr>> opt_init for_cond for_post
+%type <std::unique_ptr<hgl::devil::BlockStmt>> block top_block case_body
+%type <hgl::devil::StmtSeq> stmt_seq top_stmt_seq
+%type <hgl::devil::TypeSpec> type ftype
+%type <std::string> ident_like
+%type <hgl::devil::ParamList> params param_list
+%type <hgl::devil::EnumValueSpec> enum_value
+%type <std::unique_ptr<hgl::devil::SwitchData>> case_seq
+%type <std::unique_ptr<SwitchCase>> case_clause
+%type <std::unique_ptr<hgl::devil::BlockStmt>> default_clause
+%type <int> enum_utype
+
+%start program
+
+%%
+
+program
+    : top_items
+    ;
+
+top_items
+    : %empty
+    | top_items top_item
+    ;
+
+top_item
+    : func_def
+    | enum_decl   {}   /* 顶层 enum：注册在动作内完成；结果语句丢弃（与旧 AddScript 一致） */
+    ;
+
+/* ───────────────────────── 函数定义 ─────────────────────────
+   BeginFunc：函数名查重 + 参数查重/类型解析；EndFunc：标签收集查重 +
+   注册到 Module（可选字节码编译）。 */
+
+func_def
+    : ftype IDENT LPAREN params RPAREN
+      {
+          if(!drv->BeginFunc(@2, $1, $2, std::move($4)))
+              YYABORT;
+      }
+      top_block
+      {
+          if(!drv->EndFunc(@7,std::move($7)))
+              YYABORT;
+      }
+    ;
+
+/* ───────────────────────── enum ───────────────────────── */
+
+enum_decl
+    : ENUM ident_like COLON enum_utype
+      {
+          if(!drv->BeginEnum(@2, $2, static_cast<TokenType>($4)))
+              YYABORT;
+      }
+      LBRACE enum_items RBRACE opt_semi
+      {
+          if(!drv->EndEnum(@1))
+              YYABORT;
+          $$ = drv->MakeEnumDeclStmt();
+      }
+    ;
+
+enum_utype
+    : KW_INT  { $$ = static_cast<int>(TokenType::Int); }
+    | KW_UINT { $$ = static_cast<int>(TokenType::UInt); }
+    ;
+
+enum_items
+    : %empty
+    | enum_item_list
+    ;
+
+enum_item_list
+    : enum_item
+    | enum_item_list COMMA enum_item
+    | enum_item_list COMMA          /* C 允许枚举尾逗号 */
+    ;
+
+enum_item
+    : ident_like
+      {
+          EnumValueSpec none;
+          if(!drv->AddEnumItem(@$, $1, none))
+              YYABORT;
+      }
+    | ident_like ASSIGN enum_value
+      {
+          if(!drv->AddEnumItem(@$, $1, std::move($3)))
+              YYABORT;
+      }
+    ;
+
+enum_value
+    : INTCONST
+      {
+          EnumValueSpec v; v.kind=1; v.text=std::move($1);
+          $$ = std::move(v);
+      }
+    | MINUS INTCONST
+      {
+          EnumValueSpec v; v.kind=1; v.negative=true; v.text=std::move($2);
+          $$ = std::move(v);
+      }
+    | BITSCONST
+      {
+          EnumValueSpec v; v.kind=2; v.text=std::move($1);
+          $$ = std::move(v);
+      }
+    | MINUS BITSCONST
+      {
+          EnumValueSpec v; v.kind=2; v.negative=true; v.text=std::move($2);
+          $$ = std::move(v);
+      }
+    | ident_like SCOPE ident_like
+      {
+          EnumValueSpec v; v.kind=3; v.ref_enum=std::move($1); v.ref_value=std::move($3);
+          $$ = std::move(v);
+      }
+    ;
+
+/* ───────────────────────── 语句 ───────────────────────── */
+
+top_block
+    : LBRACE top_stmt_seq RBRACE
+      {
+          $$ = drv->MakeBlock(std::move($2));
+      }
+    ;
+
+block
+    : LBRACE stmt_seq RBRACE
+      {
+          $$ = drv->MakeBlock(std::move($2));
+      }
+    ;
+
+top_stmt_seq
+    : %empty    { $$ = StmtSeq(); }
+    | top_stmt_seq top_stmt
+      {
+          $1.Push(std::move($2), drv->MakeLoc(@2));
+          $$ = std::move($1);
+      }
+    ;
+
+stmt_seq
+    : %empty    { $$ = StmtSeq(); }
+    | stmt_seq stmt
+      {
+          $1.Push(std::move($2), drv->MakeLoc(@2));
+          $$ = std::move($1);
+      }
+    ;
+
+top_stmt
+    : stmt_common   { $$ = std::move($1); }
+    | label_stmt    { $$ = std::move($1); }
+    | top_block     { $$ = std::move($1); }   /* top 块中嵌套 {}：label 仍允许 */
+    ;
+
+stmt
+    : stmt_common   { $$ = std::move($1); }
+    | block         { $$ = std::move($1); }
+    ;
+
+label_stmt
+    : IDENT COLON opt_semi
+      {
+          $$ = drv->MakeLabelStmt($1);
+      }
+    ;
+
+stmt_common
+    : var_decl      { $$ = std::move($1); }
+    | expr_stmt     { $$ = std::move($1); }
+    | if_stmt       { $$ = std::move($1); }
+    | while_stmt    { $$ = std::move($1); }
+    | do_stmt       { $$ = std::move($1); }
+    | for_stmt      { $$ = std::move($1); }
+    | switch_stmt   { $$ = std::move($1); }
+    | enum_decl     { $$ = std::move($1); }
+    | return_stmt   { $$ = std::move($1); }
+    | goto_stmt     { $$ = std::move($1); }
+    | break_stmt    { $$ = std::move($1); }
+    | continue_stmt { $$ = std::move($1); }
+    ;
+
+var_decl
+    : type IDENT opt_init SEMI
+      {
+          $$ = drv->MakeVarDecl(@$, $1, $2, std::move($3));
+      }
+    ;
+
+opt_init
+    : %empty        { $$ = nullptr; }
+    | ASSIGN expr   { $$ = std::move($2); }
+    ;
+
+expr_stmt
+    : expr SEMI
+      {
+          /* 语句级表达式；顶层 AssignExpr 转为 AssignStmt（与 VM 字节码路径对齐） */
+          $$ = drv->MakeStmtFromExpr(@$, std::move($1));
+      }
+    ;
+
+if_stmt
+    : IF LPAREN expr RPAREN stmt %prec NOELSE
+      {
+          $$ = drv->MakeIfStmt(@$, std::move($3), drv->WrapInBlock(std::move($5), @5), nullptr);
+      }
+    | IF LPAREN expr RPAREN stmt ELSE stmt
+      {
+          $$ = drv->MakeIfStmt(@$, std::move($3),
+              drv->WrapInBlock(std::move($5), @5),
+              drv->WrapInBlock(std::move($7), @7));
+      }
+    ;
+
+while_stmt
+    : WHILE LPAREN expr RPAREN stmt
+      {
+          $$ = drv->MakeWhileStmt(@$, std::move($3), drv->WrapInBlock(std::move($5), @5));
+      }
+    ;
+
+do_stmt
+    : DO stmt WHILE LPAREN expr RPAREN SEMI
+      {
+          $$ = drv->MakeDoWhileStmt(@$, drv->WrapInBlock(std::move($2), @2), std::move($5));
+      }
+    ;
+
+for_stmt
+    : FOR LPAREN for_init SEMI for_cond SEMI for_post RPAREN stmt
+      {
+          $$ = drv->MakeForStmt(@$, std::move($3), std::move($5), std::move($7),
+              drv->WrapInBlock(std::move($9), @9));
+      }
+    ;
+
+for_init
+    : %empty                { $$ = nullptr; }
+    | type IDENT opt_init   { $$ = drv->MakeForVarDecl(@$, $1, $2, std::move($3)); }
+    | expr                  { $$ = drv->MakeExprStmt(std::move($1)); }
+    ;
+
+for_cond
+    : %empty    { $$ = nullptr; }
+    | expr      { $$ = std::move($1); }
+    ;
+
+for_post
+    : %empty    { $$ = nullptr; }
+    | expr      { $$ = std::move($1); }
+    ;
+
+switch_stmt
+    : SWITCH LPAREN expr RPAREN LBRACE case_seq RBRACE
+      {
+          $$ = drv->MakeSwitchStmt(@$, std::move($3), std::move($6));
+      }
+    ;
+
+case_seq
+    : %empty        { $$ = std::make_unique<SwitchData>(); }
+    | case_seq case_clause
+      {
+          $1->cases.push_back(std::move(*$2));
+          $$ = std::move($1);
+      }
+    | case_seq default_clause
+      {
+          if($1->default_block)
+          {
+              drv->Error(@2, "duplicate default in switch");
+              YYABORT;
+          }
+          $1->default_block = std::move($2);
+          $$ = std::move($1);
+      }
+    ;
+
+case_clause
+    : CASE expr COLON case_body
+      {
+          auto sc = std::make_unique<SwitchCase>();
+          sc->expr = std::move($2);
+          sc->block = std::move($4);
+          $$ = std::move(sc);
+      }
+    ;
+
+default_clause
+    : DEFAULT COLON case_body
+      {
+          $$ = std::move($3);
+      }
+    ;
+
+case_body
+    : stmt_seq    { $$ = drv->MakeBlock(std::move($1)); }   /* 可为空序列 = 空 case */
+    ;
+
+return_stmt
+    : RETURN SEMI
+      {
+          $$ = drv->MakeReturnStmt(std::unique_ptr<Expr>(nullptr));
+      }
+    | RETURN expr SEMI
+      {
+          $$ = drv->MakeReturnStmt(std::move($2));
+      }
+    ;
+
+goto_stmt
+    : GOTO ident_like SEMI
+      {
+          $$ = drv->MakeGotoStmt($2);
+      }
+    ;
+
+break_stmt
+    : BREAK SEMI    { $$ = drv->MakeBreakStmt(); }
+    ;
+
+continue_stmt
+    : CONTINUE SEMI { $$ = drv->MakeContinueStmt(); }
+    ;
+
+opt_semi
+    : %empty
+    | SEMI
+    ;
+
+/* ───────────────────────── 类型 ───────────────────────── */
+
+type
+    : KW_BOOL   { $$ = drv->MakeType(TokenType::Bool,   "bool"); }
+    | KW_STRING { $$ = drv->MakeType(TokenType::String, "string"); }
+    | KW_INT    { $$ = drv->MakeType(TokenType::Int,    "int"); }
+    | KW_UINT   { $$ = drv->MakeType(TokenType::UInt,   "uint"); }
+    | KW_INT8   { $$ = drv->MakeType(TokenType::Int8,   "int8"); }
+    | KW_UINT8  { $$ = drv->MakeType(TokenType::UInt8,  "uint8"); }
+    | KW_INT16  { $$ = drv->MakeType(TokenType::Int16,  "int16"); }
+    | KW_UINT16 { $$ = drv->MakeType(TokenType::UInt16, "uint16"); }
+    | KW_FLOAT  { $$ = drv->MakeType(TokenType::Float,  "float"); }
+    | ENUMTYPE  { $$ = drv->MakeType(TokenType::Identifier, $1); }
+    ;
+
+ftype
+    : type
+    | KW_VOID   { $$ = drv->MakeType(TokenType::Void, "void"); }
+    ;
+
+/* ───────────────────────── 函数参数 ───────────────────────── */
+
+params
+    : %empty      { $$ = ParamList(); }
+    | param_list
+    ;
+
+param_list
+    : type IDENT
+      {
+          ParamList p;
+          p.types.push_back($1);
+          p.names.push_back(std::move($2));
+          $$ = std::move(p);
+      }
+    | param_list COMMA type IDENT
+      {
+          $1.types.push_back($3);
+          $1.names.push_back(std::move($4));
+          $$ = std::move($1);
+      }
+    ;
+
+ident_like
+    : IDENT     { $$ = std::move($1); }
+    | ENUMTYPE  { $$ = std::move($1); }
+    ;
+
+/* ───────────────────────── 表达式 ───────────────────────── */
+
+expr
+    : unary_expr { $$ = std::move($1); }
+    | expr LOGOR expr   { $$ = drv->MakeBinary(@$, TokenType::Or,  std::move($1), std::move($3)); }
+    | expr LOGAND expr  { $$ = drv->MakeBinary(@$, TokenType::And, std::move($1), std::move($3)); }
+    | expr BITOR expr   { $$ = drv->MakeBinary(@$, TokenType::BitOr,  std::move($1), std::move($3)); }
+    | expr BITXOR expr  { $$ = drv->MakeBinary(@$, TokenType::BitXor, std::move($1), std::move($3)); }
+    | expr AMP expr     { $$ = drv->MakeBinary(@$, TokenType::Amp, std::move($1), std::move($3)); }
+    | expr EQ expr      { $$ = drv->MakeBinary(@$, TokenType::Equal,   std::move($1), std::move($3)); }
+    | expr NE expr      { $$ = drv->MakeBinary(@$, TokenType::NotEqual,std::move($1), std::move($3)); }
+    | expr LT expr      { $$ = drv->MakeBinary(@$, TokenType::LessThan, std::move($1), std::move($3)); }
+    | expr GT expr      { $$ = drv->MakeBinary(@$, TokenType::GreaterThan, std::move($1), std::move($3)); }
+    | expr LE expr      { $$ = drv->MakeBinary(@$, TokenType::LessThanOrEqual, std::move($1), std::move($3)); }
+    | expr GE expr      { $$ = drv->MakeBinary(@$, TokenType::GreaterThanOrEqual, std::move($1), std::move($3)); }
+    | expr SHL expr     { $$ = drv->MakeBinary(@$, TokenType::BitShiftLeft, std::move($1), std::move($3)); }
+    | expr SHR expr     { $$ = drv->MakeBinary(@$, TokenType::BitShiftRight, std::move($1), std::move($3)); }
+    | expr SHRA expr    { $$ = drv->MakeBinary(@$, TokenType::BitShiftRightArith, std::move($1), std::move($3)); }
+    | expr PLUS expr    { $$ = drv->MakeBinary(@$, TokenType::Plus,  std::move($1), std::move($3)); }
+    | expr MINUS expr   { $$ = drv->MakeBinary(@$, TokenType::Minus, std::move($1), std::move($3)); }
+    | expr STAR expr    { $$ = drv->MakeBinary(@$, TokenType::Star,   std::move($1), std::move($3)); }
+    | expr SLASH expr   { $$ = drv->MakeBinary(@$, TokenType::Slash,  std::move($1), std::move($3)); }
+    | expr PERCENT expr { $$ = drv->MakeBinary(@$, TokenType::Percent,std::move($1), std::move($3)); }
+    | IDENT ASSIGN expr
+      {
+          /* 赋值是表达式：右结合，目标须为标识符 */
+          $$ = drv->MakeAssignExpr(@2, $1, std::move($3));
+      }
+    ;
+
+unary_expr
+    : primary { $$ = std::move($1); }
+    | MINUS unary_expr %prec NEG { $$ = drv->MakeUnary(@$, TokenType::Minus, std::move($2)); }
+    | PLUS unary_expr  %prec NEG { $$ = drv->MakeUnary(@$, TokenType::Plus,  std::move($2)); }
+    | NOT unary_expr   %prec NEG { $$ = drv->MakeUnary(@$, TokenType::Not,   std::move($2)); }
+    ;
+
+primary
+    : INTCONST     { $$ = drv->MakeIntLiteral(@$, $1); }
+    | BITSCONST    { $$ = drv->MakeHexLiteral(@$, $1); }
+    | FLOATCONST   { $$ = drv->MakeFloatLiteral(@$, $1); }
+    | DOUBLECONST  { $$ = drv->MakeDoubleLiteral(@$, $1); }
+    | STRCONST     { $$ = drv->MakeStringLiteral(std::move($1)); }
+    | HEREDOC      { $$ = drv->MakeStringLiteral(std::move($1)); }
+    | CHARCODE     { $$ = drv->MakeCharLiteral($1); }
+    | KW_TRUE      { $$ = drv->MakeBoolLiteral(true); }
+    | KW_FALSE     { $$ = drv->MakeBoolLiteral(false); }
+    | IDENT        { $$ = drv->MakeIdentifierExpr(std::move($1)); }
+    | ident_like SCOPE ident_like
+      {
+          $$ = drv->MakeEnumRefExpr(@$, $1, $3);
+      }
+    | IDENT LPAREN args RPAREN
+      {
+          $$ = drv->MakeCallExpr(@$, $1, std::move($3));
+      }
+    | ENUMTYPE LPAREN args RPAREN
+      {
+          /* 枚举名后接 (：按普通调用处理（运行期报未知函数） */
+          $$ = drv->MakeCallExpr(@$, $1, std::move($3));
+      }
+    | LPAREN expr RPAREN
+      {
+          $$ = std::move($2);
+      }
+    | LPAREN type RPAREN unary_expr %prec CASTP
+      {
+          drv->WarnCast(@1);
+          $$ = drv->MakeCastExpr(@$, $2, std::move($4));
+      }
+    | CAST LPAREN type COMMA expr RPAREN
+      {
+          drv->WarnCast(@1);
+          $$ = drv->MakeCastExpr(@$, $3, std::move($5));
+      }
+    ;
+
+args
+    : %empty    { $$ = std::vector<std::unique_ptr<hgl::devil::Expr>>(); }
+    | arg_list  { $$ = std::move($1); }
+    ;
+
+arg_list
+    : expr
+      {
+          std::vector<std::unique_ptr<hgl::devil::Expr>> v;
+          v.push_back(std::move($1));
+          $$ = std::move(v);
+      }
+    | arg_list COMMA expr
+      {
+          $1.push_back(std::move($3));
+          $$ = std::move($1);
+      }
+    ;
+
+%%
