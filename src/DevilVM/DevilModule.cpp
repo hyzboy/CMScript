@@ -1,8 +1,7 @@
 ﻿#include <hgl/devil/DevilModule.h>
+#include <hgl/devil/DevilToken.h>
 #include "DevilCommand.h"
 #include "DevilNumber.h"
-#include "DevilFrontend.h"
-#include "DevilBytecodeBuilder.h"
 #include "DevilFunc.h"
 #include <cstring>
 
@@ -217,28 +216,7 @@ namespace devil
         return(true);
     }
 
-    bool Module::AddScript(const char *source,int source_length)
-    {
-        return ParseScript(this,source,source_length);
-    }
-
-    bool Module::BuildBytecode()
-    {
-        bytecode_module.SetHostModule(this);
-        bytecode_module.Clear();
-
-        BytecodeBuilder builder(this,&bytecode_module);
-        for(const auto &kv:script_func)
-        {
-            if(!builder.BuildAndAdd(kv.second))
-            {
-                LogError("%s",("编译字节码失败: "+builder.GetError()).c_str());
-                return false;
-            }
-        }
-
-        return true;
-    }
+    // AddScript / BuildBytecode 属编译器侧，见 DevilModuleCompile.cpp（devil_compiler）。
 
     void Module::Clear()
     {

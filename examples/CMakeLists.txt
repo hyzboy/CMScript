@@ -21,4 +21,18 @@ cm_example_project("" DevilBytecodeTests DevilBytecodeTests.cpp)
 cm_example_project("" DevilParserTests DevilParserTests.cpp)
 cm_example_project("" DevilCompilerTests DevilCompilerTests.cpp)
 
+# 阶段11：devil_vm 独立链接证明 —— 只链接运行时库 devil_vm（不链接 CMScript/devil_compiler）。
+if(TARGET devil_vm)
+    cm_example_project_base(
+        PROJECT_NAME DevilVMOnlyLoad
+        FOLDER_PATH "Examples/CMScript"
+        SOURCES DevilVMOnlyLoad.cpp
+        PRIVATE_LIBRARIES   devil_vm
+                            CMCore
+                            CMPlatform
+                            CMUtil
+    )
+    set_property(TARGET DevilVMOnlyLoad PROPERTY CXX_STANDARD 20)
+endif()
+
 add_subdirectory(WasmCScript)

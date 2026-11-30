@@ -137,6 +137,5 @@ namespace hgl::devil
     // 解析整段脚本（函数与枚举），成功时函数/枚举已注册进 module。
     bool ParseScript(Module *module,const char *source,int source_length);
 
-    // 解析属性映射引导串 "<type> <name>"（Module::MapProperty 用）。
-    bool ParseTypeAndName(const char *intro,TokenType &type,std::string &name);
+    // ParseTypeAndName 已移至 DevilToken.h（devil_vm 侧，Module::MapProperty 用）。
 }

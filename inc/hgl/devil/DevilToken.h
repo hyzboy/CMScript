@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include <string>
+
 namespace hgl::devil
 {
     enum class TokenType
@@ -134,5 +136,11 @@ namespace hgl::devil
      * 返回 token 的规范拼写（运算符/关键字）；原子类 token（标识符、常量等）返回 nullptr
      */
     const char *GetTokenName(TokenType type);
+
+    /**
+     * 解析属性映射引导串 "<type> <name>"（Module::MapProperty 用）。
+     * 纯类型名查表，不依赖 flex/bison 前端，属运行时（devil_vm）侧。
+     */
+    bool ParseTypeAndName(const char *intro,TokenType &type,std::string &name);
 
 };//namespace hgl::devil

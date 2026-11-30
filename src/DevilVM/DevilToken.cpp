@@ -1,4 +1,6 @@
 #include <hgl/devil/DevilToken.h>
+#include <string>
+#include <unordered_map>
 
 namespace hgl::devil
 {
@@ -89,5 +91,58 @@ namespace hgl::devil
             case TokenType::Class:              return "class";
             default:                            return nullptr;
         }//switch
+    }
+
+    bool ParseTypeAndName(const char *intro,TokenType &type,std::string &name)
+    {
+        type=TokenType::UnrecognizedToken;
+        name.clear();
+        if(!intro)
+            return false;
+
+        auto skip_ws=[](const char *p){
+            while(*p==' '||*p=='\t'||*p=='\r'||*p=='\n')
+                ++p;
+            return p;
+        };
+        auto read_word=[](const char *p,std::string &out){
+            const char *start=p;
+            while(*p && *p!=' ' && *p!='\t' && *p!='\r' && *p!='\n')
+                ++p;
+            out.assign(start,(size_t)(p-start));
+            return p;
+        };
+
+        std::string first;
+        const char *p=skip_ws(intro);
+        p=read_word(p,first);
+        p=skip_ws(p);
+        read_word(p,name);
+        if(first.empty() || name.empty())
+            return false;
+
+        static const std::unordered_map<std::string,TokenType> types=
+        {
+            {"bool",    TokenType::Bool},
+            {"string",  TokenType::String},
+            {"int",     TokenType::Int},
+            {"uint",    TokenType::UInt},
+            {"int8",    TokenType::Int8},
+            {"uint8",   TokenType::UInt8},
+            {"int16",   TokenType::Int16},
+            {"uint16",  TokenType::UInt16},
+            {"int32",   TokenType::Int},
+            {"uint32",  TokenType::UInt},
+            {"int64",   TokenType::Int64},
+            {"uint64",  TokenType::UInt64},
+            {"float",   TokenType::Float},
+            {"double",  TokenType::Double},
+            {"void",    TokenType::Void},
+        };
+        auto it=types.find(first);
+        if(it==types.end())
+            return false;
+        type=it->second;
+        return true;
     }
 }//namespace hgl::devil
