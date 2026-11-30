@@ -1,5 +1,5 @@
 ﻿#include <hgl/devil/DevilBytecode.h>
-#include "as_tokenizer.h"
+#include <hgl/devil/DevilToken.h>
 #include "DevilNumber.h"
 #include <sstream>
 

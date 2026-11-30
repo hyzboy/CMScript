@@ -130,4 +130,9 @@ namespace hgl::devil
         Cast                 // cast
     };
 
+    /**
+     * 返回 token 的规范拼写（运算符/关键字）；原子类 token（标识符、常量等）返回 nullptr
+     */
+    const char *GetTokenName(TokenType type);
+
 };//namespace hgl::devil
