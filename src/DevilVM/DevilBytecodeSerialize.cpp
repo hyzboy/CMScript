@@ -1,4 +1,6 @@
 ﻿#include <hgl/devil/DevilBytecode.h>
+#include "DevilBytecodeIO.h"
+#include <hgl/util/hash/FNV1a.h>
 #include <cstring>
 #include <algorithm>
 
@@ -195,6 +197,11 @@ namespace hgl::devil
             func.fast_double=has_double;
             return true;
         }
+    }//anonymous namespace（fast 白名单计算）
+
+    // 底层读写原语：模块序列化与 VM 状态序列化（DevilBytecode.cpp）共用。
+    namespace bytecode_io
+    {
         void WriteBytes(std::vector<uint8_t> &out,const void *data,size_t size)
         {
             const uint8_t *ptr=static_cast<const uint8_t *>(data);
@@ -380,6 +387,12 @@ namespace hgl::devil
             }
         }
 
+    }//namespace bytecode_io
+
+    using namespace bytecode_io;   // 模块序列化沿用非限定名调用这些原语
+
+    namespace
+    {
         // 函数体编码（v2 沿用）：name/local_count/param_count/constants/code。
         void WriteFunctionBody(std::vector<uint8_t> &out,const BytecodeFunction &func)
         {
@@ -461,6 +474,16 @@ namespace hgl::devil
             t=static_cast<TokenType>(v);
             return true;
         }
+    }
+
+    uint64_t BytecodeModule::ComputeFingerprint() const
+    {
+        // Serialize 是确定性的（函数表按名排序，段表保持加载顺序），
+        // 同一份字节码经 Serialize→Deserialize→Serialize 得到相同字节。
+        std::vector<uint8_t> bytes;
+        if(!Serialize(bytes))
+            return 0;
+        return hgl::hash::FNV1aAppendBytes(hgl::hash::FNV1aInit<uint64>(),bytes.data(),bytes.size());
     }
 
     bool BytecodeModule::Serialize(std::vector<uint8_t> &out_data) const

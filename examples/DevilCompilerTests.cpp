@@ -870,6 +870,193 @@ int main()
         {"package app; int g=1;","package app; int g=2; public int main(){ return g; }"},
         false,"duplicate");
 
+    // ── 阶段10：VM 状态保存/恢复（DBCS v1）─────────────────────────────────
+
+    // Stop 状态往返：全局当前值 + last_result 恢复到全新 VM
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; int counter=0; public int bump(){ counter=counter+1; return counter; } public int getc(){ return counter; }") && c.BuildProgram(p);
+        Report(built,"state","build save/restore program");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            vm.Execute("app::bump",{});
+            vm.Execute("app::bump",{});
+            std::vector<uint8_t> st;
+            const bool saved=vm.SaveState(st);
+            Report(saved && !st.empty(),"state","SaveState at stop");
+            BytecodeModule mod2; mod2.Deserialize(bytes);
+            BytecodeVM vm2(&mod2);
+            const bool loaded=vm2.LoadState(st);
+            Report(loaded,"state","LoadState round-trip",loaded?nullptr:vm2.GetError().c_str());
+            Report(loaded && vm2.GetLastResult().ToInt()==2,"state","last_result restored");
+            const bool ran=vm2.Execute("app::getc",{});
+            Report(ran && vm2.GetLastResult().ToInt()==2,"state","globals restored",ran?nullptr:vm2.GetError().c_str());
+        }
+    }
+
+    // Context 级往返：Stop 保存/恢复 + 状态恢复 + Run 状态拒绝保存
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; int counter=0; public int bump(){ counter=counter+1; return counter; } public int getc(){ return counter; }") && c.BuildProgram(p);
+        Report(built,"state","build context save/restore program");
+        if(built)
+        {
+            VM vm; vm.Load(p);
+            Context *ctx=vm.CreateContext();
+            ctx->Call("app::bump");
+            ctx->Call("app::bump");
+            Report(ctx->GetState()==dvsStop,"state","context stopped after call");
+            std::vector<uint8_t> st;
+            Report(ctx->SaveState(st),"state","context SaveState at Stop");
+            VM vm2; vm2.Load(p);
+            Context *ctx2=vm2.CreateContext();
+            Report(ctx2->LoadState(st),"state","context LoadState");
+            Report(ctx2->GetState()==dvsStop,"state","context state restored");
+            const AstValue r=ctx2->Call("app::getc");
+            Report(r.ToInt()==2,"state","context globals restored");
+            delete ctx;
+            delete ctx2;
+
+            struct RunCtx:Context
+            {
+                explicit RunCtx(BytecodeModule *m):Context(m){}
+                void ForceRun(){State=dvsRun;}
+            };
+            RunCtx rc(vm.GetBytecodeModule());
+            rc.ForceRun();
+            std::vector<uint8_t> bad;
+            Report(!rc.SaveState(bad),"state","SaveState rejected while Run");
+        }
+    }
+
+    // 程序指纹：不同程序拒绝；同源重编译接受；截断/坏 magic 拒绝
+    {
+        Compiler ca; Program pa;
+        const bool built_a=ca.AddSource("package app; public int main(){ return 7; }") && ca.BuildProgram(pa);
+        Compiler cb; Program pb;
+        const bool built_b=cb.AddSource("package app; public int main(){ return 8; }") && cb.BuildProgram(pb);
+        Report(built_a && built_b,"state","build fingerprint programs");
+        if(built_a && built_b)
+        {
+            BytecodeVM va(&pa.bytecode);
+            va.Execute("app::main",{});
+            std::vector<uint8_t> st;
+            const bool saved=va.SaveState(st);
+            BytecodeVM vb(&pb.bytecode);
+            Report(saved && !vb.LoadState(st) && vb.GetError().find("fingerprint")!=std::string::npos,
+                   "state","fingerprint mismatch rejected",vb.GetError().c_str());
+
+            Compiler ca2; Program pa2;
+            const bool rebuilt=ca2.AddSource("package app; public int main(){ return 7; }") && ca2.BuildProgram(pa2);
+            BytecodeVM va2(&pa2.bytecode);
+            Report(rebuilt && va2.LoadState(st),"state","same program fingerprint accepted",va2.GetError().c_str());
+
+            std::vector<uint8_t> cut(st.begin(),st.begin()+static_cast<ptrdiff_t>(st.size()/2));
+            Report(!va2.LoadState(cut),"state","truncated state rejected");
+            std::vector<uint8_t> bad_magic=st;
+            bad_magic[0]^=0xFF;
+            Report(!va2.LoadState(bad_magic),"state","bad magic rejected");
+        }
+    }
+
+    // 执行中途暂停/恢复：手工构造 kickoff 状态 → Step 进入调用中段 → SaveState
+    // → 全新 VM LoadState（帧指针按限定名重解析）→ Step 续跑得到正确结果。
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public int inner(int x){ return x*2; } public int main(){ return inner(5)+1; }") && c.BuildProgram(p);
+        Report(built,"state","build mid-exec program");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+
+            // DBCS v1 kickoff：main 帧 pc=0/base=0，空值栈（编码与 SaveState 布局一致）
+            std::vector<uint8_t> kick;
+            auto put32=[&](uint32_t v){const uint8_t *b=reinterpret_cast<const uint8_t *>(&v);kick.insert(kick.end(),b,b+sizeof(v));};
+            auto put64=[&](uint64_t v){const uint8_t *b=reinterpret_cast<const uint8_t *>(&v);kick.insert(kick.end(),b,b+sizeof(v));};
+            auto putstr=[&](const std::string &s){put32(static_cast<uint32_t>(s.size()));kick.insert(kick.end(),s.begin(),s.end());};
+            put32(0x53434244); put32(1); put64(mod.ComputeFingerprint());
+            put32(0);                                            // value_stack count
+            put32(1); putstr("app::main"); put64(0); put64(0);   // callstack: main@pc=0
+            put32(0);                                            // global_values count（无全局）
+            put32(static_cast<uint32_t>(TokenType::Void));       // last_result=Void
+            put32(static_cast<uint32_t>(dvsPause));              // VMState
+            putstr("");                                          // error
+
+            BytecodeVM vm(&mod);
+            const bool kicked=vm.LoadState(kick);
+            Report(kicked,"state","mid-exec kickoff load",kicked?nullptr:vm.GetError().c_str());
+            const bool s1=vm.Step(),s2=vm.Step(),s3=vm.Step();   // 压参/CallFunc/inner 首指令
+            Report(s1&&s2&&s3,"state","step into mid-execution",vm.GetError().c_str());
+            Report(vm.HasPendingFrames(),"state","mid-execution frames present");
+            std::vector<uint8_t> mid;
+            Report(vm.SaveState(mid),"state","mid-execution SaveState");
+            BytecodeModule mod2; mod2.Deserialize(bytes);
+            BytecodeVM vm2(&mod2);
+            const bool loaded=vm2.LoadState(mid);
+            Report(loaded,"state","mid-execution LoadState",loaded?nullptr:vm2.GetError().c_str());
+            while(vm2.Step()){}
+            Report(vm2.GetError().empty() && vm2.GetLastResult().ToInt()==11,
+                   "state","mid-execution resume result",vm2.GetError().c_str());
+        }
+    }
+
+    // 宿主全局契约：宿主绑定全局值归宿主；恢复后读到的应是新宿主地址的值
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public int g=0; public int readg(){ return g; } public int writeg(){ g=55; return g; }") && c.BuildProgram(p);
+        Report(built,"state","build host-global contract program");
+        if(built)
+        {
+            VM vm; vm.Load(p);
+            int host=100;
+            vm.MapProperty("app::g",&host);
+            Context *ctx=vm.CreateContext();
+            ctx->Call("app::writeg");
+            std::vector<uint8_t> st;
+            Report(ctx->SaveState(st),"state","host-global SaveState");
+            VM vm2; vm2.Load(p);
+            int host2=7;
+            vm2.MapProperty("app::g",&host2);
+            Context *ctx2=vm2.CreateContext();
+            Report(ctx2->LoadState(st),"state","host-global LoadState");
+            const AstValue r=ctx2->Call("app::readg");
+            Report(r.ToInt()==7,"state","host-bound global owned by host after restore");
+            delete ctx;
+            delete ctx2;
+        }
+    }
+
+    // native 重绑契约：恢复只含执行状态；未绑 native 调用受控报错，重绑后正常
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public native int twice(int x); public int main(){ return twice(21); }") && c.BuildProgram(p);
+        Report(built,"state","build native rebind program");
+        if(built)
+        {
+            VM vm; vm.Load(p);
+            Report(vm.BindNative("app::twice",&HostTwice),"state","bind native before save");
+            Context *ctx=vm.CreateContext();
+            const AstValue r=ctx->Call("app::main");
+            Report(r.ToInt()==42,"state","native call before save");
+            std::vector<uint8_t> st;
+            Report(ctx->SaveState(st),"state","SaveState after native call (transient cleared)");
+            VM vm2; vm2.Load(p);   // 不绑定 native
+            Context *ctx2=vm2.CreateContext();
+            Report(ctx2->LoadState(st),"state","native rebind LoadState");
+            const AstValue bad=ctx2->Call("app::main");
+            Report(bad.type==TokenType::Void,"state","unbound native after restore controlled");
+            Report(vm2.BindNative("app::twice",&HostTwice),"state","rebind native after restore");
+            const AstValue good=ctx2->Call("app::main");
+            Report(good.ToInt()==42,"state","native call after rebind");
+            delete ctx;
+            delete ctx2;
+        }
+    }
+
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;
     return g_fail==0?0:1;
 }

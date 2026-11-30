@@ -203,7 +203,21 @@ namespace hgl::devil
 
         bool Serialize(std::vector<uint8_t> &out_data) const;
         bool Deserialize(const std::vector<uint8_t> &data);
+
+        // 程序指纹：确定性序列化字节的 FNV1a64（阶段10 状态一致性校验）。
+        // 序列化失败返回 0；同一份字节码经加载/再序列化指纹不变。
+        uint64_t ComputeFingerprint() const;
     };
+
+    /**
+    * 虚拟机状态
+    */
+    enum VMState
+    {
+        dvsRun,     //运行
+        dvsPause,   //暂停
+        dvsStop,    //停止
+    };//enum VMState
 
     struct Frame
     {
@@ -237,6 +251,11 @@ namespace hgl::devil
         bool Execute(const BytecodeFunction &func,const std::vector<AstValue> &args);
         bool Step();
 
+        bool HasPendingFrames() const{return !callstack.empty();}   ///<是否有未完成的调用帧（可续跑）
+
+        // 阶段10：执行状态保存/恢复（DBCS v1，独立于模块格式 DBCM v3）。
+        // SaveState 要求瞬态实参缓冲为空（指令边界保存点）；帧函数按限定名保存。
+        // LoadState 校验程序指纹并按限定名重解析帧函数；native 绑定与宿主全局由宿主另行重建。
         bool SaveState(std::vector<uint8_t> &) const;
         bool LoadState(const std::vector<uint8_t> &);
     };

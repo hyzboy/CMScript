@@ -2,6 +2,7 @@
 #include <hgl/devil/DevilModule.h>
 #include "DevilCommand.h"
 #include "DevilNumber.h"
+#include "DevilBytecodeIO.h"
 #include <cmath>
 
 #if defined(NDEBUG)
@@ -2433,6 +2434,10 @@ namespace hgl::devil
                     return false;
                 }
 
+                // 瞬态实参缓冲在调用完成后即清空：保证指令边界保存点不变量（阶段10）。
+                arg_buffer.clear();
+                string_list.clear();
+
                 value_stack.push_back(std::move(out));
                 return true;
             }
@@ -2508,14 +2513,189 @@ namespace hgl::devil
         return false;
     }
 
-    bool BytecodeVM::SaveState(std::vector<uint8_t> &) const
+    // ── 阶段10：执行状态保存/恢复 ─────────────────────────────────────────
+    // DBCS v1 布局（独立于模块格式 DBCM v3）：
+    //   header: magic(u32 'DBCS') + version(u32=1) + program fingerprint(u64)
+    //   [1] value_stack:  count(u32) + WriteValue*
+    //   [2] callstack:    count(u32) + {函数限定名(string), pc(u64), base(u64)}*
+    //   [3] global_values: count(u32) + WriteValue*（脚本侧全局快照；宿主绑定全局归宿主）
+    //   [4] last_result:  WriteValue
+    //   [5] VMState:      u32（保存点只可能 Pause/Stop：有帧=Pause，无帧=Stop）
+    //   [6] error:        string
+    // 不保存：module/Frame.func 指针（按限定名重解析）、native 绑定（宿主重绑）、
+    // arg_buffer/string_list（瞬态）、fast_* 标志（Deserialize 重算）。
+
+    bool BytecodeVM::SaveState(std::vector<uint8_t> &out_data) const
     {
-        return false;
+        namespace io=bytecode_io;
+
+        if(!module)
+            return false;
+
+        // 保存点不变量：瞬态实参缓冲必为空（指令边界，非 native 调用中途）。
+        if(!arg_buffer.empty() || !string_list.empty())
+            return false;
+
+        const uint64_t fingerprint=module->ComputeFingerprint();
+        if(fingerprint==0)
+            return false;
+
+        out_data.clear();
+        const uint32_t magic=0x53434244; // DBCS
+        const uint32_t version=1;
+        io::WriteBytes(out_data,&magic,sizeof(magic));
+        io::WriteBytes(out_data,&version,sizeof(version));
+        io::WriteBytes(out_data,&fingerprint,sizeof(fingerprint));
+
+        // [1] value_stack
+        const uint32_t vs_count=static_cast<uint32_t>(value_stack.size());
+        io::WriteBytes(out_data,&vs_count,sizeof(vs_count));
+        for(const AstValue &v:value_stack)
+            if(!io::WriteValue(out_data,v))
+                return false;
+
+        // [2] callstack：指针→符号间接化，存函数限定名
+        const uint32_t cs_count=static_cast<uint32_t>(callstack.size());
+        io::WriteBytes(out_data,&cs_count,sizeof(cs_count));
+        for(const Frame &f:callstack)
+        {
+            if(!f.func)
+                return false;
+            io::WriteString(out_data,f.func->name);
+            const uint64_t pc=static_cast<uint64_t>(f.pc);
+            const uint64_t base=static_cast<uint64_t>(f.base);
+            io::WriteBytes(out_data,&pc,sizeof(pc));
+            io::WriteBytes(out_data,&base,sizeof(base));
+        }
+
+        // [3] global_values（可能尚未惰性初始化：count=0，恢复后按需初始化）
+        const uint32_t gl_count=static_cast<uint32_t>(global_values.size());
+        io::WriteBytes(out_data,&gl_count,sizeof(gl_count));
+        for(const AstValue &v:global_values)
+            if(!io::WriteValue(out_data,v))
+                return false;
+
+        // [4] last_result
+        if(!io::WriteValue(out_data,last_result))
+            return false;
+
+        // [5] VMState：保存点不变量保证不会处于 Run
+        const uint32_t state=callstack.empty()?static_cast<uint32_t>(dvsStop):static_cast<uint32_t>(dvsPause);
+        io::WriteBytes(out_data,&state,sizeof(state));
+
+        // [6] error
+        io::WriteString(out_data,error);
+        return true;
     }
 
-    bool BytecodeVM::LoadState(const std::vector<uint8_t> &)
+    bool BytecodeVM::LoadState(const std::vector<uint8_t> &data)
     {
-        error="bytecode state load not implemented";
-        return false;
+        namespace io=bytecode_io;
+        error.clear();
+
+        auto fail=[&](const std::string &msg)->bool
+        {
+            error="bytecode state load: "+msg;
+            return false;
+        };
+
+        if(!module)
+            return fail("module not set");
+
+        size_t offset=0;
+        uint32_t magic=0;
+        uint32_t version=0;
+        uint64_t fingerprint=0;
+        if(!io::ReadBytes(data,offset,&magic,sizeof(magic))
+            || !io::ReadBytes(data,offset,&version,sizeof(version)))
+            return fail("truncated header");
+        if(magic!=0x53434244 || version!=1)
+            return fail("bad magic/version");
+        if(!io::ReadBytes(data,offset,&fingerprint,sizeof(fingerprint)))
+            return fail("truncated fingerprint");
+
+        // 程序一致性：状态只对同一份字节码有效（防止恢复到重编译后的不同程序）。
+        const uint64_t current=module->ComputeFingerprint();
+        if(current==0 || fingerprint!=current)
+            return fail("program fingerprint mismatch");
+
+        // 先解析到临时量，全部成功才提交；失败加载不破坏现有状态。
+        std::vector<AstValue> new_stack;
+        uint32_t vs_count=0;
+        if(!io::ReadBytes(data,offset,&vs_count,sizeof(vs_count)))
+            return fail("truncated value_stack count");
+        new_stack.reserve(vs_count);
+        for(uint32_t i=0;i<vs_count;++i)
+        {
+            AstValue v;
+            if(!io::ReadValue(data,offset,v))
+                return fail("bad value_stack entry");
+            new_stack.push_back(std::move(v));
+        }
+
+        std::vector<Frame> new_callstack;
+        uint32_t cs_count=0;
+        if(!io::ReadBytes(data,offset,&cs_count,sizeof(cs_count)))
+            return fail("truncated callstack count");
+        new_callstack.reserve(cs_count);
+        for(uint32_t i=0;i<cs_count;++i)
+        {
+            std::string name;
+            uint64_t pc=0;
+            uint64_t base=0;
+            if(!io::ReadString(data,offset,name))
+                return fail("bad frame function name");
+            if(!io::ReadBytes(data,offset,&pc,sizeof(pc))
+                || !io::ReadBytes(data,offset,&base,sizeof(base)))
+                return fail("truncated frame");
+
+            BytecodeFunction *func=module->GetFunction(name);   // 指针重解析
+            if(!func)
+                return fail("function not found: "+name);
+            if(pc>=func->code.size() || base>new_stack.size())
+                return fail("frame pc/base out of range: "+name);
+            new_callstack.push_back(Frame{func,static_cast<size_t>(pc),static_cast<size_t>(base)});
+        }
+
+        std::vector<AstValue> new_globals;
+        uint32_t gl_count=0;
+        if(!io::ReadBytes(data,offset,&gl_count,sizeof(gl_count)))
+            return fail("truncated global count");
+        // count=0：保存时全局尚未惰性初始化，恢复后由 EnsureGlobals 按需初始化。
+        if(gl_count!=0 && gl_count!=module->GetGlobals().size())
+            return fail("global count mismatch");
+        new_globals.reserve(gl_count);
+        for(uint32_t i=0;i<gl_count;++i)
+        {
+            AstValue v;
+            if(!io::ReadValue(data,offset,v))
+                return fail("bad global entry");
+            new_globals.push_back(std::move(v));
+        }
+
+        AstValue new_result;
+        if(!io::ReadValue(data,offset,new_result))
+            return fail("bad last_result");
+
+        uint32_t state=0;
+        if(!io::ReadBytes(data,offset,&state,sizeof(state)))
+            return fail("truncated state");
+        if(state>static_cast<uint32_t>(dvsStop))
+            return fail("bad state value");
+
+        std::string saved_error;
+        if(!io::ReadString(data,offset,saved_error))
+            return fail("bad error field");
+        if(offset!=data.size())   // 尾部多余字节视为损坏
+            return fail("trailing bytes");
+
+        value_stack=std::move(new_stack);
+        callstack=std::move(new_callstack);
+        global_values=std::move(new_globals);
+        last_result=std::move(new_result);
+        error=std::move(saved_error);
+        arg_buffer.clear();
+        string_list.clear();
+        return true;
     }
 }

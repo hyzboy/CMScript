@@ -9,15 +9,7 @@
 
 namespace hgl::devil
 {
-    /**
-    * 虚拟机状态
-    */
-    enum VMState
-    {
-        dvsRun,     //运行
-        dvsPause,   //暂停
-        dvsStop,    //停止
-    };//enum VMState
+    // VMState（dvsRun/dvsPause/dvsStop）定义于 DevilBytecode.h（阶段10：状态序列化需要）。
 
     /**
      * 虚拟机执行控制上下文（纯字节码）。
@@ -60,7 +52,10 @@ namespace hgl::devil
 
         VMState GetState() const{return State;}                              ///<取得当前虚拟机状态
 
-        virtual bool SaveState(std::vector<uint8_t> &);                      ///<保存状态(字节)（阶段10 实现）
-        virtual bool LoadState(const std::vector<uint8_t> &);                ///<加载状态(字节)（阶段10 实现）
+        // 阶段10：执行状态保存/恢复。仅 Pause/Stop 状态可保存（指令边界保存点）。
+        // LoadState 只恢复执行状态（栈/帧/全局/结果）；native 实现与宿主 MapProperty
+        // 全局由宿主在恢复后另行重绑（脚本侧全局值随状态快照恢复）。
+        virtual bool SaveState(std::vector<uint8_t> &);                      ///<保存状态(字节)
+        virtual bool LoadState(const std::vector<uint8_t> &);                ///<加载状态(字节)
     };//class Context
 }//namespace hgl::devil

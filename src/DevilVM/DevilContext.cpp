@@ -44,16 +44,35 @@ namespace hgl::devil
         State=dvsStop;
     }
 
-    bool Context::SaveState(std::vector<uint8_t> &)
+    bool Context::SaveState(std::vector<uint8_t> &out_data)
     {
-        LogError("%s","SaveState is not supported yet");
-        return false;
+        // 保存点不变量：仅 Pause/Stop（指令边界）可保存；Run 中途拒绝。
+        if(State!=dvsPause && State!=dvsStop)
+        {
+            LogError("%s","SaveState requires Pause or Stop state");
+            return false;
+        }
+
+        if(!bytecode_vm.SaveState(out_data))
+        {
+            LogError("%s","SaveState failed (no module or invalid save point)");
+            return false;
+        }
+        return true;
     }
 
-    bool Context::LoadState(const std::vector<uint8_t> &)
+    bool Context::LoadState(const std::vector<uint8_t> &data)
     {
-        LogError("%s","LoadState is not supported yet");
-        return false;
+        if(!bytecode_vm.LoadState(data))
+        {
+            LogError("%s",("LoadState failed: "+bytecode_vm.GetError()).c_str());
+            return false;
+        }
+
+        // 有未完成调用帧 → Pause（可续跑）；否则 Stop。
+        // native 实现与宿主 MapProperty 全局由宿主在此之后另行重绑。
+        State=bytecode_vm.HasPendingFrames()?dvsPause:dvsStop;
+        return true;
     }
 }
 
