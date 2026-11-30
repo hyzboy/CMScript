@@ -1,7 +1,7 @@
 ﻿#include <hgl/devil/DevilModule.h>
 #include "DevilCommand.h"
 #include "DevilNumber.h"
-#include "DevilParse.h"
+#include "DevilFrontend.h"
 #include "DevilBytecodeBuilder.h"
 #include "DevilFunc.h"
 #include <cstring>
@@ -40,13 +40,15 @@ namespace devil
     */
     bool Module::MapProperty(const char *intro,void *address)
     {
-        Parse parse(this,intro);
         TokenType type;
         std::string name;
 
-        type=parse.GetToken(name);
-
-        parse.GetToken(name);
+        if(!ParseTypeAndName(intro,type,name))
+        {
+            LogError("%s",
+                     ("无效的属性描述: "+std::string(intro?intro:"(null)")).c_str());
+            return(false);
+        }
 
         if(prop_map.find(name)!=prop_map.end())     //在已有记录找到同名的映射
         {
@@ -220,116 +222,7 @@ namespace devil
 
     bool Module::AddScript(const char *source,int source_length)
     {
-        if(!source)return(false);
-
-        if(source_length==-1)
-            source_length=strlen(source);
-
-        if(source_length<1)
-            return(false);
-
-        Parse parse(this,source,source_length);
-        std::string name;
-
-        bytecode_module.SetHostModule(this);
-
-        auto is_type_token=[this](TokenType type,const std::string &name)
-        {
-            if(type==TokenType::Bool || type==TokenType::String
-                || type==TokenType::Int || type==TokenType::UInt
-                || type==TokenType::Int8 || type==TokenType::UInt8
-                || type==TokenType::Int16 || type==TokenType::UInt16
-                || type==TokenType::Float || type==TokenType::Void)
-                return true;
-
-            if(type==TokenType::Identifier)
-                return GetScriptEnum(name)!=nullptr;
-
-            return false;
-        };
-
-        auto resolve_type=[this](TokenType type,const std::string &name)
-        {
-            if(type!=TokenType::Identifier)
-                return type;
-            if(const ScriptEnum *enum_def=GetScriptEnum(name))
-                return enum_def->underlying;
-            return type;
-        };
-
-        while(true)
-        {
-            TokenType type=parse.GetToken(name);
-
-            if(type==TokenType::Func)
-            {
-                LogError("%s","'func' keyword is not supported. Use 'return_type name()' syntax.");
-                return(false);
-            }
-
-            if(is_type_token(type,name))
-            {
-                std::string func_name;
-                if(parse.GetToken(func_name)!=TokenType::Identifier)
-                {
-                    LogError("%s","function name expected after return type");
-                    return(false);
-                }
-
-                if(script_func.find(func_name)==script_func.end())   //查找是否有同样的函数名存在
-                {
-                    Func *func=new Func(this,func_name);
-                    func->SetReturnType(resolve_type(type,name));
-
-                    LogInfo("%s",("function "+func_name+"()\n{").c_str());
-
-                    if(parse.ParseFunc(func))                   //解析函数
-                    {
-                        script_func.emplace(func_name,func);
-
-                        if(use_bytecode)
-                        {
-                            BytecodeBuilder builder(this,&bytecode_module);
-                            if(!builder.BuildAndAdd(func))
-                            {
-                                LogError("%s",("编译字节码失败: "+builder.GetError()).c_str());
-                                return(false);
-                            }
-                        }
-
-                        LogInfo("%s","}\n");
-                    }
-                    else
-                    {
-                        delete func;
-
-                        LogError("%s",("解晰函数失败: "+func_name).c_str());
-                        return(false);
-                    }
-                }
-                else
-                {
-                    LogError("%s",("脚本函数名称重复: "+func_name).c_str());
-                    return(false);
-                }
-
-                continue;
-            }//if type == TokenType::Func
-            else
-            if(type==TokenType::Enum)
-            {
-                if(!parse.ParseEnum())
-                    return false;
-            }//if type == TokenType::Enum
-            else
-            if(type==TokenType::Const)
-            {
-            }
-            else
-                break;
-        }//while
-
-        return(true);
+        return ParseScript(this,source,source_length);
     }
 
     bool Module::BuildBytecode()
