@@ -97,6 +97,9 @@ namespace hgl::devil
             case OpCode::Ret: return "Ret";
             case OpCode::LoadGlobal: return "LoadGlobal";
             case OpCode::StoreGlobal: return "StoreGlobal";
+            case OpCode::NewStruct: return "NewStruct";
+            case OpCode::GetField: return "GetField";
+            case OpCode::SetField: return "SetField";
             default: return "Unknown";
         }
     }
@@ -181,6 +184,13 @@ namespace hgl::devil
                 out<<" "<<ins.a<<","<<ins.b;
                 if(ins.a>=0 && static_cast<size_t>(ins.a)<func.constants.size())
                     out<<" ("<<func.constants[static_cast<size_t>(ins.a)].ToString()<<")";
+                break;
+            case OpCode::NewStruct:
+                out<<" struct="<<ins.a;
+                break;
+            case OpCode::GetField:
+            case OpCode::SetField:
+                out<<" field="<<ins.a<<" struct="<<ins.b;
                 break;
             default:
                 break;

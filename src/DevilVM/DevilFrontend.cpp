@@ -182,8 +182,18 @@ namespace hgl::devil
         return TypeSpec{raw,std::move(name)};
     }
 
-    TokenType DevilParseDriver::ResolveType(const TypeSpec &spec,const location_type &loc)
+    TypeRef DevilParseDriver::ResolveType(const TypeSpec &spec,const location_type &loc)
     {
+        if(spec.raw==TokenType::Struct)
+        {
+            const int32_t id=module->GetScriptStructId(spec.name);
+            if(id<0)
+            {
+                Error(loc,"unknown type: "+spec.name);
+                return TokenType::Int;
+            }
+            return TypeRef(TokenType::Struct,id);
+        }
         if(spec.raw!=TokenType::Identifier)
             return spec.raw;
         if(const ScriptEnum *e=module->GetScriptEnum(spec.name))
@@ -273,9 +283,9 @@ namespace hgl::devil
     namespace
     {
         // 按声明类型强转常量值（与 VM CastToType 语义一致）。
-        AstValue ConstCastValue(const AstValue &v,TokenType t)
+        AstValue ConstCastValue(const AstValue &v,TypeRef t)
         {
-            switch(t)
+            switch(t.kind)
             {
                 case TokenType::Bool:return AstValue::MakeBool(v.ToBool());
                 case TokenType::Int:return AstValue::MakeInt(v.ToInt());
@@ -399,8 +409,8 @@ namespace hgl::devil
 
     bool DevilParseDriver::DeclareGlobal(const location_type &loc,const TypeSpec &type,const std::string &name,std::unique_ptr<Expr> init)
     {
-        const TokenType resolved=ResolveType(type,loc);
-        if(resolved==TokenType::Void)
+        const TypeRef resolved=ResolveType(type,loc);
+        if(resolved.kind==TokenType::Void)
         {
             Error(loc,"global variable cannot have void type: "+name);
             return false;
@@ -419,7 +429,17 @@ namespace hgl::devil
         decl.loc=MakeLoc(loc);
         cur_visibility=DevilVisibility::Package;
 
-        if(init)
+        if(resolved.IsStruct())
+        {
+            // 结构体全局：实例是运行期产物，解析期仅允许 null 句柄（不接受初始化器）。
+            if(init)
+            {
+                Error(loc,"struct global cannot have an initializer: "+name);
+                return false;
+            }
+            decl.init_value=AstValue::MakeStruct(0);
+        }
+        else if(init)
         {
             std::string err;
             AstValue v;
@@ -691,7 +711,7 @@ namespace hgl::devil
 
     std::unique_ptr<Stmt> DevilParseDriver::MakeVarDecl(const location_type &loc,const TypeSpec &type,const std::string &name,std::unique_ptr<Expr> init)
     {
-        TokenType resolved=ResolveType(type,loc);
+        TypeRef resolved=ResolveType(type,loc);
         return std::make_unique<VarDeclStmt>(resolved,name,std::move(init));
     }
 
@@ -815,7 +835,12 @@ namespace hgl::devil
 
     std::unique_ptr<Expr> DevilParseDriver::MakeCastExpr(const location_type &loc,const TypeSpec &type,std::unique_ptr<Expr> value)
     {
-        TokenType resolved=ResolveType(type,loc);
+        TypeRef resolved=ResolveType(type,loc);
+        if(resolved.IsStruct())
+        {
+            Error(loc,"cannot cast to struct type: "+type.name);
+            return nullptr;
+        }
         return std::make_unique<CastExpr>(resolved,std::move(value));
     }
 
@@ -864,7 +889,127 @@ namespace hgl::devil
             Error(loc,"invalid name path: "+path);
             return nullptr;
         }
-        return MakeEnumRefExpr(loc,path.substr(0,pos),path.substr(pos+1));
+        const std::string base=path.substr(0,pos);
+        const std::string member=path.substr(pos+1);
+        if(module->GetScriptEnum(base))
+            return MakeEnumRefExpr(loc,base,member);   // 解析期已知枚举：定值
+        // 非枚举基名：结构体字段或跨文件枚举占位，链接/构建期解析。
+        return MakeMemberExpr(loc,base,member);
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeMemberExpr(const location_type &,const std::string &base,const std::string &member)
+    {
+        return std::make_unique<MemberExpr>(base,member);
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeFieldAssignExpr(const location_type &loc,const std::string &path,std::unique_ptr<Expr> value)
+    {
+        const auto pos=path.rfind('.');
+        if(pos==std::string::npos)
+        {
+            Error(loc,"invalid field assignment: "+path);
+            return nullptr;
+        }
+        const std::string base=path.substr(0,pos);
+        const std::string member=path.substr(pos+1);
+        if(base.find('.')!=std::string::npos)
+        {
+            Error(loc,"nested field assignment not supported: "+path);
+            return nullptr;
+        }
+        return std::make_unique<FieldAssignExpr>(base,member,std::move(value));
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeStructInitExpr(const location_type &loc,const std::string &name,bool aggregate,std::vector<std::unique_ptr<Expr>> args)
+    {
+        const int32_t id=module->GetScriptStructId(name);
+        if(id<0)
+        {
+            Error(loc,"unknown struct type: "+name);
+            return nullptr;
+        }
+        const ScriptStruct *s=module->GetScriptStruct(name);
+        if(args.size()>s->fields.size())
+        {
+            Error(loc,"too many initializers for struct "+name);
+            return nullptr;
+        }
+        return std::make_unique<StructInitExpr>(name,id,aggregate,std::move(args));
+    }
+
+    bool DevilParseDriver::BeginStruct(const location_type &loc,const std::string &name)
+    {
+        if(in_struct)
+        {
+            Error(loc,"nested struct declaration not allowed");
+            return false;
+        }
+        if(module->GetScriptStruct(name) || module->GetScriptEnum(name) || module->GetScriptFunc(name))
+        {
+            Error(loc,"duplicate struct name: "+name);
+            return false;
+        }
+        in_struct=true;
+        struct_name=name;
+        struct_builder=ScriptStruct{};
+        struct_builder.is_public=(cur_visibility==DevilVisibility::Public);
+        struct_builder.loc=MakeLoc(loc);
+        cur_visibility=DevilVisibility::Package;
+        return true;
+    }
+
+    bool DevilParseDriver::AddStructField(const location_type &loc,const TypeSpec &type,const std::string &name)
+    {
+        if(!in_struct)
+        {
+            Error(loc,"struct field outside struct declaration");
+            return false;
+        }
+        const TypeRef t=ResolveType(type,loc);
+        if(t.kind==TokenType::Void)
+        {
+            Error(loc,"struct field cannot have void type: "+name);
+            return false;
+        }
+        for(const auto &f:struct_builder.fields)
+        {
+            if(f.name==name)
+            {
+                Error(loc,"duplicate struct field: "+name);
+                return false;
+            }
+        }
+        FieldDef fd;
+        fd.name=name;
+        fd.type=t;
+        struct_builder.fields.push_back(std::move(fd));
+        return !has_error;
+    }
+
+    bool DevilParseDriver::EndStruct(const location_type &loc)
+    {
+        if(!in_struct)
+        {
+            Error(loc,"struct end without begin");
+            return false;
+        }
+        in_struct=false;
+        if(struct_builder.fields.empty())
+        {
+            Error(loc,"struct must have at least one field: "+struct_name);
+            return false;
+        }
+        if(module->AddScriptStruct(struct_name,std::move(struct_builder))<0)
+        {
+            Error(loc,"duplicate struct name: "+struct_name);
+            return false;
+        }
+        return true;
+    }
+
+    std::unique_ptr<Stmt> DevilParseDriver::MakeStructDeclStmt()
+    {
+        return std::make_unique<StructDeclStmt>();
     }
 
     std::unique_ptr<Expr> DevilParseDriver::MakeQualifiedCallExpr(const location_type &loc,const std::string &pkg,const std::string &name,std::vector<std::unique_ptr<Expr>> args)
@@ -1069,6 +1214,7 @@ namespace hgl::devil
         // 阶段 2：正式解析
         drv.prescan=false;
         drv.prescan_expect_name=false;
+        drv.prescan_expect_struct=false;
         drv.has_error=false;
         drv.lex_line=1;
         drv.lex_col=1;

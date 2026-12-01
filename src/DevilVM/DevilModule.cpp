@@ -187,6 +187,35 @@ namespace devil
         return &it->second;
     }
 
+    int32_t Module::AddScriptStruct(const std::string &name,ScriptStruct s)
+    {
+        if(script_struct_index.find(name)!=script_struct_index.end())
+        {
+            LogError("%s",("脚本结构体名称重复: "+name).c_str());
+            return -1;
+        }
+        const int32_t id=static_cast<int32_t>(script_structs.size());
+        script_structs.push_back(std::move(s));
+        script_struct_index.emplace(name,id);
+        return id;
+    }
+
+    const ScriptStruct *Module::GetScriptStruct(const std::string &name) const
+    {
+        const auto it=script_struct_index.find(name);
+        if(it==script_struct_index.end())
+            return nullptr;
+        return &script_structs[it->second];
+    }
+
+    int32_t Module::GetScriptStructId(const std::string &name) const
+    {
+        const auto it=script_struct_index.find(name);
+        if(it==script_struct_index.end())
+            return -1;
+        return it->second;
+    }
+
     PropertyMap *Module::GetPropertyMap(const std::string &name)
     {
         const auto it=prop_map.find(name);
@@ -224,6 +253,8 @@ namespace devil
         string_list.clear();
         bytecode_module.Clear();
         script_enums.clear();
+        script_structs.clear();
+        script_struct_index.clear();
         package_name.clear();
         imports.clear();
         native_decls.clear();

@@ -87,6 +87,15 @@ namespace hgl::devil
         ankerl::unordered_dense::map<std::string,AstValue> values;
     };
 
+    // 脚本声明的结构体（编译侧）。字段 type 为 TypeRef；引用其它结构体时
+    // struct_id 为「本模块局部 id」（script_structs 下标），链接期重映射为全局 id。
+    struct ScriptStruct
+    {
+        bool is_public=false;
+        SourceLocation loc;
+        std::vector<FieldDef> fields;
+    };
+
     /**
      * 虚拟机处理模块
      */
@@ -99,6 +108,8 @@ namespace hgl::devil
         ankerl::unordered_dense::map<std::string,Func *>          script_func;    //脚本函数表
         ankerl::unordered_dense::map<std::string,EnumDef *>       enum_map;       //枚举映射表
         ankerl::unordered_dense::map<std::string,ScriptEnum>      script_enums;   //脚本枚举表
+        std::vector<ScriptStruct>                                 script_structs; //脚本结构体表（下标=局部 struct_id）
+        ankerl::unordered_dense::map<std::string,int32_t>         script_struct_index;
         BytecodeModule                                            bytecode_module;
 
         // ── 包模型（阶段 1：单包；跨包符号表在后续阶段建立）──────────
@@ -152,6 +163,12 @@ namespace hgl::devil
         Func *GetScriptFunc(const std::string &);
         const ankerl::unordered_dense::map<std::string,Func *> &GetScriptFuncs() const{return script_func;}
         const ankerl::unordered_dense::map<std::string,ScriptEnum> &GetScriptEnums() const{return script_enums;}
+        // 结构体：AddScriptStruct 返回局部 id（重名返回 -1）；GetScriptStructId 缺席返回 -1。
+        int32_t AddScriptStruct(const std::string &name,ScriptStruct s);
+        const ScriptStruct *GetScriptStruct(const std::string &name) const;
+        int32_t GetScriptStructId(const std::string &name) const;
+        const std::vector<ScriptStruct> &GetScriptStructs() const{return script_structs;}
+        const ankerl::unordered_dense::map<std::string,int32_t> &GetScriptStructIndex() const{return script_struct_index;}
         FuncMap *GetFuncMap(const std::string &);
         PropertyMap *GetPropertyMap(const std::string &);
         BytecodeModule *GetBytecodeModule(){return &bytecode_module;}

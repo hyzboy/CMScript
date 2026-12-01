@@ -94,6 +94,7 @@
 
 %token <std::string> IDENT "identifier"
 %token <std::string> ENUMTYPE "enum type name"
+%token <std::string> STRUCTTYPE "struct type name"
 %token <std::string> INTCONST "integer constant"
 %token <std::string> BITSCONST "bit constant"
 %token <std::string> FLOATCONST "float constant"
@@ -117,7 +118,7 @@
 
 /* 关键字（and/or/not/xor 由词法映射为对应运算符 token，与旧 tokenizer 一致） */
 %token CAST "cast" IF "if" ELSE "else" WHILE "while" DO "do" FOR "for"
-%token SWITCH "switch" CASE "case" DEFAULT "default" ENUM "enum"
+%token SWITCH "switch" CASE "case" DEFAULT "default" ENUM "enum" KW_STRUCT "struct"
 %token RETURN "return" GOTO "goto" BREAK "break" CONTINUE "continue"
 %token KW_TRUE "true" KW_FALSE "false" FUNC "func"
 
@@ -154,7 +155,7 @@
 %type <std::unique_ptr<hgl::devil::Expr>> expr unary_expr primary
 %type <std::vector<std::unique_ptr<hgl::devil::Expr>>> args arg_list
 %type <std::unique_ptr<hgl::devil::Stmt>> stmt stmt_common top_stmt
-%type <std::unique_ptr<hgl::devil::Stmt>> enum_decl var_decl expr_stmt
+%type <std::unique_ptr<hgl::devil::Stmt>> enum_decl var_decl expr_stmt struct_decl
 %type <std::unique_ptr<hgl::devil::Stmt>> if_stmt while_stmt do_stmt for_stmt switch_stmt
 %type <std::unique_ptr<hgl::devil::Stmt>> return_stmt goto_stmt break_stmt continue_stmt label_stmt
 %type <std::unique_ptr<hgl::devil::Stmt>> for_init
@@ -162,7 +163,7 @@
 %type <std::unique_ptr<hgl::devil::BlockStmt>> block top_block case_body
 %type <hgl::devil::StmtSeq> stmt_seq top_stmt_seq
 %type <hgl::devil::TypeSpec> type ftype
-%type <std::string> ident_like dotted_name
+%type <std::string> ident_like dotted_name struct_name
 %type <hgl::devil::ParamList> params param_list
 %type <hgl::devil::EnumValueSpec> enum_value
 %type <std::unique_ptr<hgl::devil::SwitchData>> case_seq
@@ -174,7 +175,11 @@
 
 /* 说明：`(枚举类型名)` 既可视为 cast 也可视为括号表达式，产生唯一的 reduce/reduce
    冲突。LALR 按声明顺序归约为 type（cast 路径，type 规则先于 ident_like），与旧语法
-   一致：裸枚举名不是表达式值（MakePathExpr 另行拒绝裸枚举名）。此冲突良性且确定。 */
+   一致：裸枚举名不是表达式值（MakePathExpr 另行拒绝裸枚举名）。此冲突良性且确定。
+   另：字段赋值 `dotted_name DOT ident_like ASSIGN expr` 不新增冲突——ASSIGN 不在
+   `dotted_name`（→primary→expr）的 follow 集中（无 `expr ASSIGN` 规则），故 lookahead
+   ASSIGN 时确定移进字段赋值。STRUCTTYPE 为独立 token，不进入 ident_like/表达式值路径，
+   故不新增 cast/paren reduce/reduce。 */
 
 %%
 
@@ -216,6 +221,7 @@ top_item
 top_decl
     : func_def
     | enum_decl   {}   /* 顶层 enum：注册在动作内完成；结果语句丢弃（与旧 AddScript 一致） */
+    | struct_decl {}   /* 顶层 struct：注册在动作内完成；结果语句丢弃 */
     | native_decl
     | global_var_decl
     ;
@@ -284,6 +290,41 @@ enum_decl
 enum_utype
     : KW_INT  { $$ = static_cast<int>(TokenType::Int); }
     | KW_UINT { $$ = static_cast<int>(TokenType::UInt); }
+    ;
+
+/* ───────────────────────── struct ─────────────────────────
+   顶层结构体声明：BeginStruct 查重/可见性，AddStructField 解析字段类型，
+   EndStruct 登记进 Module（局部 struct_id）。字段类型可为已声明的其它结构体。 */
+struct_decl
+    : KW_STRUCT struct_name LBRACE
+      {
+          if(!drv->BeginStruct(@2, $2))
+              YYABORT;
+      }
+      struct_fields RBRACE opt_semi
+      {
+          if(!drv->EndStruct(@1))
+              YYABORT;
+          $$ = drv->MakeStructDeclStmt();
+      }
+    ;
+
+struct_fields
+    : %empty
+    | struct_field_list
+    ;
+
+struct_field_list
+    : struct_field
+    | struct_field_list struct_field
+    ;
+
+struct_field
+    : type IDENT SEMI
+      {
+          if(!drv->AddStructField(@2, $1, $2))
+              YYABORT;
+      }
     ;
 
 enum_items
@@ -587,6 +628,7 @@ type
     | KW_FLOAT  { $$ = drv->MakeType(TokenType::Float,  "float"); }
     | KW_DOUBLE { $$ = drv->MakeType(TokenType::Double, "double"); }
     | ENUMTYPE  { $$ = drv->MakeType(TokenType::Identifier, $1); }
+    | STRUCTTYPE { $$ = drv->MakeType(TokenType::Struct, $1); }
     ;
 
 ftype
@@ -622,6 +664,14 @@ ident_like
     | ENUMTYPE  { $$ = std::move($1); }
     ;
 
+/* struct 声明名：prescan 已把结构体名登记为 STRUCTTYPE，故名字位须同时接受
+   IDENT/ENUMTYPE/STRUCTTYPE（不并入 ident_like，避免 STRUCTTYPE 进入表达式值路径）。 */
+struct_name
+    : IDENT      { $$ = std::move($1); }
+    | ENUMTYPE   { $$ = std::move($1); }
+    | STRUCTTYPE { $$ = std::move($1); }
+    ;
+
 /* ───────────────────────── 表达式 ───────────────────────── */
 
 expr
@@ -649,6 +699,12 @@ expr
       {
           /* 赋值是表达式：右结合，目标须为标识符 */
           $$ = drv->MakeAssignExpr(@2, $1, std::move($3));
+      }
+    | dotted_name DOT ident_like ASSIGN expr
+      {
+          /* 字段赋值 base.member = value（S3 单层）。 lookahead ASSIGN 时移进
+             （优先于归约 dotted_name→primary），良性 shift/reduce，默认移进即所需。 */
+          $$ = drv->MakeFieldAssignExpr(@2, $1 + "." + $3, std::move($5));
       }
     ;
 
@@ -680,6 +736,16 @@ primary
     | dotted_name LPAREN args RPAREN
       {
           $$ = drv->MakeCallExpr(@$, $1, std::move($3));
+      }
+    | STRUCTTYPE LPAREN args RPAREN
+      {
+          /* 位置构造 TypeName(a,b,c)：按字段声明顺序 */
+          $$ = drv->MakeStructInitExpr(@$, $1, false, std::move($3));
+      }
+    | STRUCTTYPE LBRACE args RBRACE
+      {
+          /* 聚合构造 TypeName{a,b,c}：按字段声明顺序 */
+          $$ = drv->MakeStructInitExpr(@$, $1, true, std::move($3));
       }
     | dotted_name SCOPE ident_like LPAREN args RPAREN
       {

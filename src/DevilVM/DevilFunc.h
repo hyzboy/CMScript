@@ -24,12 +24,12 @@ namespace hgl::devil
 
         struct Param
         {
-            TokenType type=TokenType::Void;
+            TypeRef type=TokenType::Void;
             std::string name;
         };
 
         std::string func_name;
-        TokenType return_type=TokenType::Void;
+        TypeRef return_type=TokenType::Void;
         bool is_public=false;
         SourceLocation loc;
 
@@ -46,7 +46,7 @@ namespace hgl::devil
             params=std::move(new_params);
         }
 
-        void SetReturnType(TokenType type)
+        void SetReturnType(TypeRef type)
         {
             return_type=type;
         }
@@ -58,7 +58,7 @@ namespace hgl::devil
         }
 
         const std::vector<Param> &GetParams() const{return params;}
-        TokenType GetReturnType() const{return return_type;}
+        TypeRef GetReturnType() const{return return_type;}
         const BlockStmt *GetBody() const{return body.get();}
         const ankerl::unordered_dense::map<std::string,size_t> &GetLabels() const{return label_index;}
     };//class Func

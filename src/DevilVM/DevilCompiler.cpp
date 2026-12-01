@@ -17,6 +17,8 @@ namespace hgl::devil
             std::vector<CallExpr *> calls;
             std::vector<EnumValueExpr *> enums;
             std::vector<IdentifierExpr *> idents;   // 阶段9：限定名全局引用（跨包门禁）
+            std::vector<MemberExpr *> members;      // S3：成员节点（枚举/struct 字段歧义消解）
+            ankerl::unordered_dense::set<std::string> local_names;   // S3：局部/参数名（区分 struct 字段访问与未知裸引用）
         };
 
         void CollectRefs(Expr *e,Refs &out)
@@ -34,6 +36,9 @@ namespace hgl::devil
             if(auto a=dynamic_cast<AssignExpr *>(e)){ CollectRefs(const_cast<Expr *>(a->GetValue()),out); return; }
             if(auto c=dynamic_cast<CastExpr *>(e)){ CollectRefs(const_cast<Expr *>(c->GetValue()),out); return; }
             if(auto id=dynamic_cast<IdentifierExpr *>(e)){ out.idents.push_back(id); return; }
+            if(auto m=dynamic_cast<MemberExpr *>(e)){ out.members.push_back(m); return; }
+            if(auto fa=dynamic_cast<FieldAssignExpr *>(e)){ CollectRefs(const_cast<Expr *>(fa->GetValue()),out); return; }
+            if(auto si=dynamic_cast<StructInitExpr *>(e)){ for(const auto &a:si->GetArgs()) CollectRefs(const_cast<Expr *>(a.get()),out); return; }
             // Literal：无跨包引用子节点
         }
 
@@ -41,7 +46,7 @@ namespace hgl::devil
         {
             if(!s) return;
             if(auto b=dynamic_cast<BlockStmt *>(s)){ for(const auto &st:b->GetStatements()) CollectRefs(st.get(),out); return; }
-            if(auto v=dynamic_cast<VarDeclStmt *>(s)){ if(v->HasInit()) CollectRefs(const_cast<Expr *>(v->GetInit()),out); return; }
+            if(auto v=dynamic_cast<VarDeclStmt *>(s)){ out.local_names.insert(v->GetName()); if(v->HasInit()) CollectRefs(const_cast<Expr *>(v->GetInit()),out); return; }
             if(auto a=dynamic_cast<AssignStmt *>(s)){ CollectRefs(const_cast<Expr *>(a->GetValue()),out); return; }
             if(auto e=dynamic_cast<ExprStmt *>(s)){ CollectRefs(const_cast<Expr *>(e->GetExpr()),out); return; }
             if(auto r=dynamic_cast<ReturnStmt *>(s)){ if(r->HasExpr()) CollectRefs(const_cast<Expr *>(r->GetExpr()),out); return; }
@@ -74,6 +79,7 @@ namespace hgl::devil
                 case Symbol::Kind::Native: return "native";
                 case Symbol::Kind::Enum:   return "enum";
                 case Symbol::Kind::Global: return "global";
+                case Symbol::Kind::Struct: return "struct";
             }
             return "symbol";
         }
@@ -116,6 +122,7 @@ namespace hgl::devil
         if(!p) return nullptr;
         if(const Symbol *s=p->FindCallable(name)) return s;
         if(const Symbol *s=p->FindEnum(name)) return s;
+        if(const Symbol *s=p->FindStruct(name)) return s;
         auto it=p->globals.find(name);
         return it==p->globals.end()?nullptr:&it->second;
     }
@@ -187,6 +194,66 @@ namespace hgl::devil
             return false;
         }
 
+        // ── 0. 结构体全局表 + 每模块局部→全局 struct_id 重映射（先于符号合并与发射）──
+        // 全局 id 按「包首次出现序 + 包内按名排序」确定，与段表布局一致；Managed 布局即字段下标。
+        auto &bstructs=out.bytecode.GetStructs();
+        std::vector<std::vector<int32_t>> struct_remaps(sources_.size());
+        {
+            ankerl::unordered_dense::map<std::string,int32_t> pkg_rank;
+            for(const auto &m:sources_)
+            {
+                const std::string p=m->GetPackageName();
+                if(pkg_rank.find(p)==pkg_rank.end())
+                    pkg_rank.emplace(p,static_cast<int32_t>(pkg_rank.size()));
+            }
+            struct SC{int32_t rank;std::string name;std::string qn;size_t mi;int32_t lid;};
+            std::vector<SC> scs;
+            for(size_t mi=0;mi<sources_.size();++mi)
+            {
+                Module *m=sources_[mi].get();
+                const std::string p=m->GetPackageName();
+                struct_remaps[mi].assign(m->GetScriptStructs().size(),-1);
+                for(const auto &kv:m->GetScriptStructIndex())
+                    scs.push_back(SC{pkg_rank.at(p),kv.first,p+"::"+kv.first,mi,kv.second});
+            }
+            std::sort(scs.begin(),scs.end(),[](const SC &a,const SC &b)
+            {
+                if(a.rank!=b.rank) return a.rank<b.rank;
+                return a.name<b.name;
+            });
+            bstructs.resize(scs.size());
+            for(size_t i=0;i<scs.size();++i)
+            {
+                const SC &sc=scs[i];
+                struct_remaps[sc.mi][sc.lid]=static_cast<int32_t>(i);
+                Module *m=sources_[sc.mi].get();
+                const ScriptStruct *ss=m->GetScriptStruct(sc.name);
+                StructDef &sd=bstructs[i];
+                sd.qualified_name=sc.qn;
+                sd.package_idx=static_cast<uint32_t>(sc.rank);
+                sd.is_public=ss->is_public;
+                sd.kind=StructDef::Kind::Managed;
+                sd.fields=ss->fields;
+                for(size_t fi=0;fi<sd.fields.size();++fi)
+                {
+                    FieldDef &fd=sd.fields[fi];
+                    if(fd.type.IsStruct() && fd.type.struct_id>=0
+                       && static_cast<size_t>(fd.type.struct_id)<struct_remaps[sc.mi].size())
+                        fd.type.struct_id=struct_remaps[sc.mi][fd.type.struct_id];
+                    fd.offset=static_cast<int32_t>(fi*sizeof(AstValue));
+                    fd.size=static_cast<int32_t>(sizeof(AstValue));
+                }
+                sd.size=static_cast<int32_t>(sd.fields.size()*sizeof(AstValue));
+                sd.align=static_cast<int32_t>(alignof(AstValue));
+            }
+        }
+        auto remap_type=[&](TypeRef t,size_t mi)->TypeRef
+        {
+            if(t.IsStruct() && t.struct_id>=0 && static_cast<size_t>(t.struct_id)<struct_remaps[mi].size())
+                t.struct_id=struct_remaps[mi][t.struct_id];
+            return t;
+        };
+
         bool ok=true;
         auto add_diag=[&](const std::string &msg,const std::string &pkg,const std::string &sym,const SourceLocation &loc)
         {
@@ -248,9 +315,9 @@ namespace hgl::devil
                 s.package=pkg;
                 s.qualified_name=pkg+"::"+f->func_name;
                 s.is_public=f->is_public;
-                s.result_type=f->return_type;
+                s.result_type=remap_type(f->return_type,si);
                 s.loc=f->loc;
-                for(const auto &p:f->params) s.param_types.push_back(p.type);
+                for(const auto &p:f->params) s.param_types.push_back(remap_type(p.type,si));
                 add_symbol(P.callables,std::move(s));
             }
 
@@ -262,9 +329,9 @@ namespace hgl::devil
                 s.package=pkg;
                 s.qualified_name=pkg+"::"+nd.name;
                 s.is_public=nd.is_public;
-                s.result_type=nd.return_type;
+                s.result_type=remap_type(nd.return_type,si);
                 s.loc=nd.loc;
-                for(const auto &p:nd.params) s.param_types.push_back(p.first);
+                for(const auto &p:nd.params) s.param_types.push_back(remap_type(p.first,si));
                 add_symbol(P.callables,std::move(s));
             }
 
@@ -291,10 +358,26 @@ namespace hgl::devil
                 s.package=pkg;
                 s.qualified_name=pkg+"::"+gd.name;
                 s.is_public=gd.is_public;
-                s.result_type=gd.type;
+                s.result_type=remap_type(gd.type,si);
                 s.loc=gd.loc;
                 s.global_init=gd.init_value;
                 add_symbol(P.globals,std::move(s));
+            }
+
+            for(const auto &kv:m->GetScriptStructIndex())
+            {
+                const int32_t gid=struct_remaps[si][kv.second];
+                const ScriptStruct *ss=m->GetScriptStruct(kv.first);
+                Symbol s;
+                s.kind=Symbol::Kind::Struct;
+                s.name=kv.first;
+                s.package=pkg;
+                s.qualified_name=pkg+"::"+kv.first;
+                s.is_public=ss->is_public;
+                s.result_type=TypeRef(TokenType::Struct,gid);
+                s.loc=ss->loc;
+                s.struct_fields=bstructs[static_cast<size_t>(gid)].fields;
+                add_symbol(P.structs,std::move(s));
             }
         }
 
@@ -329,6 +412,7 @@ namespace hgl::devil
                 Func *f=kv.second;
                 Refs refs;
                 CollectRefs(f->body.get(),refs);
+                for(const auto &p:f->params) refs.local_names.insert(p.name);
 
                 for(CallExpr *c:refs.calls)
                 {
@@ -404,6 +488,44 @@ namespace hgl::devil
                         continue;
                     }
                 }
+
+                // S3：成员节点歧义消解——base 为枚举名则定值（含跨包门禁）；否则留作 struct 字段访问，发射期按 base 类型解析。
+                for(MemberExpr *mem:refs.members)
+                {
+                    if(mem->IsEnum()) continue;
+                    const std::string tpkg=mem->GetPackage().empty()?pkg:mem->GetPackage();
+                    const Package *target=out.FindPackage(tpkg);
+                    if(!target || (tpkg!=pkg && !HasImport(P,tpkg))) continue;
+                    const Symbol *es=target->FindEnum(mem->GetBase());
+                    if(!es)
+                    {
+                        // 非枚举：若基址是已知局部/参数、全局或 struct 类型 → struct 字段访问，发射期解析；
+                        // 否则为未知裸引用，沿用 legacy「unresolved enum」受控诊断。
+                        const bool base_known=refs.local_names.count(mem->GetBase())>0
+                            || P->globals.find(mem->GetBase())!=P->globals.end()
+                            || target->FindStruct(mem->GetBase())!=nullptr;
+                        if(!base_known)
+                        {
+                            const std::string qn=tpkg+"::"+mem->GetBase();
+                            add_diag("unresolved enum '"+qn+"'",pkg,qn,f->loc);
+                        }
+                        continue;
+                    }
+                    const std::string qn=tpkg+"::"+mem->GetBase();
+                    if(tpkg!=pkg && !es->is_public)
+                    {
+                        add_diag("'"+qn+"' is not public",pkg,qn,f->loc);
+                        continue;
+                    }
+                    auto mv=es->enum_members.find(mem->GetMember());
+                    if(mv==es->enum_members.end())
+                    {
+                        add_diag("unknown enum member '"+qn+"."+mem->GetMember()+"'",pkg,qn,f->loc);
+                        continue;
+                    }
+                    mem->SetPackage(tpkg);
+                    mem->SetEnumValue(mv->second);   // 置 is_enum=true 并定值
+                }
             }
         }
 
@@ -452,6 +574,7 @@ namespace hgl::devil
             BytecodeBuilder builder(m,&out.bytecode);
             builder.SetQualifyCalls(true);
             builder.SetNativeNames(&native_names);
+            builder.SetStructIdRemap(&struct_remaps[si]);
             for(const auto &kv:m->GetScriptFuncs())
             {
                 BytecodeFunction bf;
@@ -552,6 +675,16 @@ namespace hgl::devil
                 const Symbol &s=P.globals.at(nm);
                 auto gi=global_index.find(s.qualified_name);
                 add_sym(s,SymbolKind::Global,gi!=global_index.end()?gi->second:-1);
+            }
+
+            std::vector<std::string> struct_names;
+            struct_names.reserve(P.structs.size());
+            for(const auto &kv:P.structs) struct_names.push_back(kv.first);
+            std::sort(struct_names.begin(),struct_names.end());
+            for(const auto &nm:struct_names)
+            {
+                const Symbol &s=P.structs.at(nm);
+                add_sym(s,SymbolKind::Struct,s.result_type.struct_id);   // index=全局 struct_id
             }
 
             pe.symbol_end=static_cast<uint32_t>(bsyms.size());

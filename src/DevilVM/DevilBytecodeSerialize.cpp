@@ -757,6 +757,7 @@ namespace hgl::devil
                 return t.struct_id>=0 && static_cast<size_t>(t.struct_id)<structs.size();
             return t.struct_id<0;
         };
+        auto struct_ok=[&](int32_t id)->bool{return id>=0 && static_cast<size_t>(id)<structs.size();};
         for(const StructDef &sd:structs)
         {
             if(sd.qualified_name.empty())
@@ -931,6 +932,17 @@ namespace hgl::devil
                             default:
                                 return fail(f.name,"invalid cast type");
                         }
+                        break;
+                    case OpCode::NewStruct:
+                        if(!struct_ok(ins.a))
+                            return fail(f.name,"NewStruct struct_id out of range");
+                        break;
+                    case OpCode::GetField:
+                    case OpCode::SetField:
+                        if(!struct_ok(ins.b))
+                            return fail(f.name,"field op struct_id out of range");
+                        if(ins.a<0 || ins.a>=static_cast<int32_t>(structs[static_cast<size_t>(ins.b)].fields.size()))
+                            return fail(f.name,"field index out of range");
                         break;
                     default:
                         break;  // 其余栈算术/比较/逻辑/Nop/Pop/Ret 无下标操作数

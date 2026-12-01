@@ -770,6 +770,7 @@ static int DevilKeywordToken(const std::string &text)
         {"case",        DevilParser::token::CASE},
         {"default",     DevilParser::token::DEFAULT},
         {"enum",        DevilParser::token::ENUM},
+        {"struct",      DevilParser::token::KW_STRUCT},
         {"return",      DevilParser::token::RETURN},
         {"goto",        DevilParser::token::GOTO},
         {"break",       DevilParser::token::BREAK},
@@ -824,9 +825,9 @@ static DevilParser::symbol_type DevilFloatToken(const char *text,int len,DevilPa
         return DevilParser::make_FLOATCONST(std::move(s),loc);
     return DevilParser::make_DOUBLECONST(std::move(s),loc);
 }
-#line 827 "generated/DevilLexer.cpp"
+#line 828 "generated/DevilLexer.cpp"
 
-#line 829 "generated/DevilLexer.cpp"
+#line 830 "generated/DevilLexer.cpp"
 
 #define INITIAL 0
 #define COMMENT 1
@@ -1086,10 +1087,10 @@ YY_DECL
 		}
 
 	{
-#line 107 "DevilLexer.l"
+#line 108 "DevilLexer.l"
 
 
-#line 1092 "generated/DevilLexer.cpp"
+#line 1093 "generated/DevilLexer.cpp"
 
 	while ( /*CONSTCOND*/1 )		/* loops until end-of-file is reached */
 		{
@@ -1145,48 +1146,48 @@ do_action:	/* This label is used only to access EOF actions. */
 case 1:
 /* rule 1 can match eol */
 YY_RULE_SETUP
-#line 109 "DevilLexer.l"
+#line 110 "DevilLexer.l"
 { /* 跳过空白 */ }
 	YY_BREAK
 case 2:
 YY_RULE_SETUP
-#line 110 "DevilLexer.l"
+#line 111 "DevilLexer.l"
 { /* 跳过 UTF-8 BOM */ }
 	YY_BREAK
 case 3:
 YY_RULE_SETUP
-#line 112 "DevilLexer.l"
+#line 113 "DevilLexer.l"
 { /* 行注释 */ }
 	YY_BREAK
 case 4:
 YY_RULE_SETUP
-#line 113 "DevilLexer.l"
+#line 114 "DevilLexer.l"
 { BEGIN(COMMENT); }
 	YY_BREAK
 
 case 5:
 YY_RULE_SETUP
-#line 115 "DevilLexer.l"
+#line 116 "DevilLexer.l"
 { /* 注释内容 */ }
 	YY_BREAK
 case 6:
 YY_RULE_SETUP
-#line 116 "DevilLexer.l"
+#line 117 "DevilLexer.l"
 { /* 注释中的星号 */ }
 	YY_BREAK
 case 7:
 /* rule 7 can match eol */
 YY_RULE_SETUP
-#line 117 "DevilLexer.l"
+#line 118 "DevilLexer.l"
 { /* 换行（位置由 YY_USER_ACTION 跟踪） */ }
 	YY_BREAK
 case 8:
 YY_RULE_SETUP
-#line 118 "DevilLexer.l"
+#line 119 "DevilLexer.l"
 { BEGIN(INITIAL); }
 	YY_BREAK
 case YY_STATE_EOF(COMMENT):
-#line 119 "DevilLexer.l"
+#line 120 "DevilLexer.l"
 {
                             drv->Error(drv->TokLoc(),"unterminated comment");
                             BEGIN(INITIAL);
@@ -1196,13 +1197,13 @@ case YY_STATE_EOF(COMMENT):
 
 case 9:
 YY_RULE_SETUP
-#line 126 "DevilLexer.l"
+#line 127 "DevilLexer.l"
 { drv->heredoc_buf.clear(); BEGIN(HEREDOC); }
 	YY_BREAK
 
 case 10:
 YY_RULE_SETUP
-#line 128 "DevilLexer.l"
+#line 129 "DevilLexer.l"
 {
                             BEGIN(INITIAL);
                             return DevilParser::make_HEREDOC(drv->TakeHeredoc(),drv->TokLoc());
@@ -1211,16 +1212,16 @@ YY_RULE_SETUP
 case 11:
 /* rule 11 can match eol */
 YY_RULE_SETUP
-#line 132 "DevilLexer.l"
+#line 133 "DevilLexer.l"
 { drv->heredoc_buf.append(yytext,(size_t)yyleng); }
 	YY_BREAK
 case 12:
 YY_RULE_SETUP
-#line 133 "DevilLexer.l"
+#line 134 "DevilLexer.l"
 { drv->heredoc_buf.push_back('"'); }
 	YY_BREAK
 case YY_STATE_EOF(HEREDOC):
-#line 134 "DevilLexer.l"
+#line 135 "DevilLexer.l"
 {
                             drv->Error(drv->TokLoc(),"unterminated heredoc string");
                             BEGIN(INITIAL);
@@ -1230,57 +1231,57 @@ case YY_STATE_EOF(HEREDOC):
 
 case 13:
 YY_RULE_SETUP
-#line 141 "DevilLexer.l"
+#line 142 "DevilLexer.l"
 { return DevilParser::make_BITSCONST(std::string(yytext,(size_t)yyleng),drv->TokLoc()); }
 	YY_BREAK
 case 14:
 YY_RULE_SETUP
-#line 142 "DevilLexer.l"
+#line 143 "DevilLexer.l"
 { return DevilParser::make_INT64CONST(std::string(yytext,(size_t)yyleng),drv->TokLoc()); }
 	YY_BREAK
 case 15:
 YY_RULE_SETUP
-#line 143 "DevilLexer.l"
+#line 144 "DevilLexer.l"
 { return DevilParser::make_UINT64CONST(std::string(yytext,(size_t)yyleng),drv->TokLoc()); }
 	YY_BREAK
 case 16:
 YY_RULE_SETUP
-#line 144 "DevilLexer.l"
+#line 145 "DevilLexer.l"
 { return DevilFloatToken(yytext,yyleng,drv); }
 	YY_BREAK
 case 17:
 YY_RULE_SETUP
-#line 145 "DevilLexer.l"
+#line 146 "DevilLexer.l"
 { return DevilFloatToken(yytext,yyleng,drv); }
 	YY_BREAK
 case 18:
 YY_RULE_SETUP
-#line 146 "DevilLexer.l"
+#line 147 "DevilLexer.l"
 { return DevilFloatToken(yytext,yyleng,drv); }
 	YY_BREAK
 case 19:
 YY_RULE_SETUP
-#line 147 "DevilLexer.l"
+#line 148 "DevilLexer.l"
 { return DevilFloatToken(yytext,yyleng,drv); }
 	YY_BREAK
 case 20:
 YY_RULE_SETUP
-#line 148 "DevilLexer.l"
+#line 149 "DevilLexer.l"
 { return DevilParser::make_UINT64CONST(std::string(yytext,(size_t)yyleng),drv->TokLoc()); }
 	YY_BREAK
 case 21:
 YY_RULE_SETUP
-#line 149 "DevilLexer.l"
+#line 150 "DevilLexer.l"
 { return DevilParser::make_INT64CONST(std::string(yytext,(size_t)yyleng),drv->TokLoc()); }
 	YY_BREAK
 case 22:
 YY_RULE_SETUP
-#line 150 "DevilLexer.l"
+#line 151 "DevilLexer.l"
 { return DevilParser::make_INTCONST(std::string(yytext,(size_t)yyleng),drv->TokLoc()); }
 	YY_BREAK
 case 23:
 YY_RULE_SETUP
-#line 152 "DevilLexer.l"
+#line 153 "DevilLexer.l"
 {
                             auto loc=drv->TokLoc();
                             std::string out;
@@ -1291,7 +1292,7 @@ YY_RULE_SETUP
 	YY_BREAK
 case 24:
 YY_RULE_SETUP
-#line 159 "DevilLexer.l"
+#line 160 "DevilLexer.l"
 {
                             auto loc=drv->TokLoc();
                             drv->Error(loc,"unterminated string literal");
@@ -1300,7 +1301,7 @@ YY_RULE_SETUP
 	YY_BREAK
 case 25:
 YY_RULE_SETUP
-#line 165 "DevilLexer.l"
+#line 166 "DevilLexer.l"
 {
                             auto loc=drv->TokLoc();
                             std::string out;
@@ -1316,7 +1317,7 @@ YY_RULE_SETUP
 	YY_BREAK
 case 26:
 YY_RULE_SETUP
-#line 177 "DevilLexer.l"
+#line 178 "DevilLexer.l"
 {
                             auto loc=drv->TokLoc();
                             drv->Error(loc,"unterminated character literal");
@@ -1325,7 +1326,7 @@ YY_RULE_SETUP
 	YY_BREAK
 case 27:
 YY_RULE_SETUP
-#line 183 "DevilLexer.l"
+#line 184 "DevilLexer.l"
 {
                             auto loc=drv->TokLoc();
                             std::string text(yytext,(size_t)yyleng);
@@ -1334,14 +1335,30 @@ YY_RULE_SETUP
                             if(drv->prescan)
                             {
                                 if(text=="enum")
+                                {
                                     drv->prescan_expect_name=true;
+                                    drv->prescan_expect_struct=false;
+                                }
+                                else if(text=="struct")
+                                {
+                                    drv->prescan_expect_struct=true;
+                                    drv->prescan_expect_name=false;
+                                }
                                 else if(drv->prescan_expect_name && kw<0)
                                 {
                                     drv->enum_names.insert(text);
                                     drv->prescan_expect_name=false;
                                 }
+                                else if(drv->prescan_expect_struct && kw<0)
+                                {
+                                    drv->struct_names.insert(text);
+                                    drv->prescan_expect_struct=false;
+                                }
                                 else
+                                {
                                     drv->prescan_expect_name=false;
+                                    drv->prescan_expect_struct=false;
+                                }
                             }
 
                             if(kw>=0)
@@ -1353,261 +1370,263 @@ YY_RULE_SETUP
 
                             if(drv->enum_names.count(text) || drv->module->GetScriptEnum(text))
                                 return DevilParser::make_ENUMTYPE(std::move(text),loc);
+                            if(drv->struct_names.count(text) || drv->module->GetScriptStruct(text))
+                                return DevilParser::make_STRUCTTYPE(std::move(text),loc);
                             return DevilParser::make_IDENT(std::move(text),loc);
                         }
 	YY_BREAK
 case 28:
 YY_RULE_SETUP
-#line 213 "DevilLexer.l"
+#line 232 "DevilLexer.l"
 { return DevilParser::make_SHRAASS(drv->TokLoc()); }
 	YY_BREAK
 case 29:
 YY_RULE_SETUP
-#line 214 "DevilLexer.l"
+#line 233 "DevilLexer.l"
 { return DevilParser::make_SHRA(drv->TokLoc()); }
 	YY_BREAK
 case 30:
 YY_RULE_SETUP
-#line 215 "DevilLexer.l"
+#line 234 "DevilLexer.l"
 { return DevilParser::make_SHLASS(drv->TokLoc()); }
 	YY_BREAK
 case 31:
 YY_RULE_SETUP
-#line 216 "DevilLexer.l"
+#line 235 "DevilLexer.l"
 { return DevilParser::make_SHRASS(drv->TokLoc()); }
 	YY_BREAK
 case 32:
 YY_RULE_SETUP
-#line 217 "DevilLexer.l"
+#line 236 "DevilLexer.l"
 { return DevilParser::make_SHL(drv->TokLoc()); }
 	YY_BREAK
 case 33:
 YY_RULE_SETUP
-#line 218 "DevilLexer.l"
+#line 237 "DevilLexer.l"
 { return DevilParser::make_SHR(drv->TokLoc()); }
 	YY_BREAK
 case 34:
 YY_RULE_SETUP
-#line 219 "DevilLexer.l"
+#line 238 "DevilLexer.l"
 { return DevilParser::make_EQ(drv->TokLoc()); }
 	YY_BREAK
 case 35:
 YY_RULE_SETUP
-#line 220 "DevilLexer.l"
+#line 239 "DevilLexer.l"
 { return DevilParser::make_NE(drv->TokLoc()); }
 	YY_BREAK
 case 36:
 YY_RULE_SETUP
-#line 221 "DevilLexer.l"
+#line 240 "DevilLexer.l"
 { return DevilParser::make_LE(drv->TokLoc()); }
 	YY_BREAK
 case 37:
 YY_RULE_SETUP
-#line 222 "DevilLexer.l"
+#line 241 "DevilLexer.l"
 { return DevilParser::make_GE(drv->TokLoc()); }
 	YY_BREAK
 case 38:
 YY_RULE_SETUP
-#line 223 "DevilLexer.l"
+#line 242 "DevilLexer.l"
 { return DevilParser::make_LOGAND(drv->TokLoc()); }
 	YY_BREAK
 case 39:
 YY_RULE_SETUP
-#line 224 "DevilLexer.l"
+#line 243 "DevilLexer.l"
 { return DevilParser::make_LOGOR(drv->TokLoc()); }
 	YY_BREAK
 case 40:
 YY_RULE_SETUP
-#line 225 "DevilLexer.l"
+#line 244 "DevilLexer.l"
 { return DevilParser::make_LOGXOR(drv->TokLoc()); }
 	YY_BREAK
 case 41:
 YY_RULE_SETUP
-#line 226 "DevilLexer.l"
+#line 245 "DevilLexer.l"
 { return DevilParser::make_INC(drv->TokLoc()); }
 	YY_BREAK
 case 42:
 YY_RULE_SETUP
-#line 227 "DevilLexer.l"
+#line 246 "DevilLexer.l"
 { return DevilParser::make_DEC(drv->TokLoc()); }
 	YY_BREAK
 case 43:
 YY_RULE_SETUP
-#line 228 "DevilLexer.l"
+#line 247 "DevilLexer.l"
 { return DevilParser::make_ADDASS(drv->TokLoc()); }
 	YY_BREAK
 case 44:
 YY_RULE_SETUP
-#line 229 "DevilLexer.l"
+#line 248 "DevilLexer.l"
 { return DevilParser::make_SUBASS(drv->TokLoc()); }
 	YY_BREAK
 case 45:
 YY_RULE_SETUP
-#line 230 "DevilLexer.l"
+#line 249 "DevilLexer.l"
 { return DevilParser::make_MULASS(drv->TokLoc()); }
 	YY_BREAK
 case 46:
 YY_RULE_SETUP
-#line 231 "DevilLexer.l"
+#line 250 "DevilLexer.l"
 { return DevilParser::make_DIVASS(drv->TokLoc()); }
 	YY_BREAK
 case 47:
 YY_RULE_SETUP
-#line 232 "DevilLexer.l"
+#line 251 "DevilLexer.l"
 { return DevilParser::make_MODASS(drv->TokLoc()); }
 	YY_BREAK
 case 48:
 YY_RULE_SETUP
-#line 233 "DevilLexer.l"
+#line 252 "DevilLexer.l"
 { return DevilParser::make_ORASS(drv->TokLoc()); }
 	YY_BREAK
 case 49:
 YY_RULE_SETUP
-#line 234 "DevilLexer.l"
+#line 253 "DevilLexer.l"
 { return DevilParser::make_ANDASS(drv->TokLoc()); }
 	YY_BREAK
 case 50:
 YY_RULE_SETUP
-#line 235 "DevilLexer.l"
+#line 254 "DevilLexer.l"
 { return DevilParser::make_XORASS(drv->TokLoc()); }
 	YY_BREAK
 case 51:
 YY_RULE_SETUP
-#line 236 "DevilLexer.l"
+#line 255 "DevilLexer.l"
 { return DevilParser::make_SCOPE(drv->TokLoc()); }
 	YY_BREAK
 case 52:
 YY_RULE_SETUP
-#line 237 "DevilLexer.l"
+#line 256 "DevilLexer.l"
 { return DevilParser::make_PLUS(drv->TokLoc()); }
 	YY_BREAK
 case 53:
 YY_RULE_SETUP
-#line 238 "DevilLexer.l"
+#line 257 "DevilLexer.l"
 { return DevilParser::make_MINUS(drv->TokLoc()); }
 	YY_BREAK
 case 54:
 YY_RULE_SETUP
-#line 239 "DevilLexer.l"
+#line 258 "DevilLexer.l"
 { return DevilParser::make_STAR(drv->TokLoc()); }
 	YY_BREAK
 case 55:
 YY_RULE_SETUP
-#line 240 "DevilLexer.l"
+#line 259 "DevilLexer.l"
 { return DevilParser::make_SLASH(drv->TokLoc()); }
 	YY_BREAK
 case 56:
 YY_RULE_SETUP
-#line 241 "DevilLexer.l"
+#line 260 "DevilLexer.l"
 { return DevilParser::make_PERCENT(drv->TokLoc()); }
 	YY_BREAK
 case 57:
 YY_RULE_SETUP
-#line 242 "DevilLexer.l"
+#line 261 "DevilLexer.l"
 { return DevilParser::make_ASSIGN(drv->TokLoc()); }
 	YY_BREAK
 case 58:
 YY_RULE_SETUP
-#line 243 "DevilLexer.l"
+#line 262 "DevilLexer.l"
 { return DevilParser::make_DOT(drv->TokLoc()); }
 	YY_BREAK
 case 59:
 YY_RULE_SETUP
-#line 244 "DevilLexer.l"
+#line 263 "DevilLexer.l"
 { return DevilParser::make_LT(drv->TokLoc()); }
 	YY_BREAK
 case 60:
 YY_RULE_SETUP
-#line 245 "DevilLexer.l"
+#line 264 "DevilLexer.l"
 { return DevilParser::make_GT(drv->TokLoc()); }
 	YY_BREAK
 case 61:
 YY_RULE_SETUP
-#line 246 "DevilLexer.l"
+#line 265 "DevilLexer.l"
 { return DevilParser::make_AMP(drv->TokLoc()); }
 	YY_BREAK
 case 62:
 YY_RULE_SETUP
-#line 247 "DevilLexer.l"
+#line 266 "DevilLexer.l"
 { return DevilParser::make_BITOR(drv->TokLoc()); }
 	YY_BREAK
 case 63:
 YY_RULE_SETUP
-#line 248 "DevilLexer.l"
+#line 267 "DevilLexer.l"
 { return DevilParser::make_BITXOR(drv->TokLoc()); }
 	YY_BREAK
 case 64:
 YY_RULE_SETUP
-#line 249 "DevilLexer.l"
+#line 268 "DevilLexer.l"
 { return DevilParser::make_TILDE(drv->TokLoc()); }
 	YY_BREAK
 case 65:
 YY_RULE_SETUP
-#line 250 "DevilLexer.l"
+#line 269 "DevilLexer.l"
 { return DevilParser::make_NOT(drv->TokLoc()); }
 	YY_BREAK
 case 66:
 YY_RULE_SETUP
-#line 251 "DevilLexer.l"
+#line 270 "DevilLexer.l"
 { return DevilParser::make_QMARK(drv->TokLoc()); }
 	YY_BREAK
 case 67:
 YY_RULE_SETUP
-#line 252 "DevilLexer.l"
+#line 271 "DevilLexer.l"
 { return DevilParser::make_HANDLE(drv->TokLoc()); }
 	YY_BREAK
 case 68:
 YY_RULE_SETUP
-#line 253 "DevilLexer.l"
+#line 272 "DevilLexer.l"
 { return DevilParser::make_COLON(drv->TokLoc()); }
 	YY_BREAK
 case 69:
 YY_RULE_SETUP
-#line 254 "DevilLexer.l"
+#line 273 "DevilLexer.l"
 { return DevilParser::make_SEMI(drv->TokLoc()); }
 	YY_BREAK
 case 70:
 YY_RULE_SETUP
-#line 255 "DevilLexer.l"
+#line 274 "DevilLexer.l"
 { return DevilParser::make_COMMA(drv->TokLoc()); }
 	YY_BREAK
 case 71:
 YY_RULE_SETUP
-#line 256 "DevilLexer.l"
+#line 275 "DevilLexer.l"
 { return DevilParser::make_LBRACE(drv->TokLoc()); }
 	YY_BREAK
 case 72:
 YY_RULE_SETUP
-#line 257 "DevilLexer.l"
+#line 276 "DevilLexer.l"
 { return DevilParser::make_RBRACE(drv->TokLoc()); }
 	YY_BREAK
 case 73:
 YY_RULE_SETUP
-#line 258 "DevilLexer.l"
+#line 277 "DevilLexer.l"
 { return DevilParser::make_LPAREN(drv->TokLoc()); }
 	YY_BREAK
 case 74:
 YY_RULE_SETUP
-#line 259 "DevilLexer.l"
+#line 278 "DevilLexer.l"
 { return DevilParser::make_RPAREN(drv->TokLoc()); }
 	YY_BREAK
 case 75:
 YY_RULE_SETUP
-#line 260 "DevilLexer.l"
+#line 279 "DevilLexer.l"
 { return DevilParser::make_LBRACK(drv->TokLoc()); }
 	YY_BREAK
 case 76:
 YY_RULE_SETUP
-#line 261 "DevilLexer.l"
+#line 280 "DevilLexer.l"
 { return DevilParser::make_RBRACK(drv->TokLoc()); }
 	YY_BREAK
 case YY_STATE_EOF(INITIAL):
-#line 263 "DevilLexer.l"
+#line 282 "DevilLexer.l"
 { return DevilParser::make_YYEOF(drv->TokLoc()); }
 	YY_BREAK
 case 77:
 YY_RULE_SETUP
-#line 265 "DevilLexer.l"
+#line 284 "DevilLexer.l"
 {
                             auto loc=drv->TokLoc();
                             drv->Error(loc,std::string("unexpected character: '")+yytext[0]+"'");
@@ -1616,10 +1635,10 @@ YY_RULE_SETUP
 	YY_BREAK
 case 78:
 YY_RULE_SETUP
-#line 271 "DevilLexer.l"
+#line 290 "DevilLexer.l"
 YY_FATAL_ERROR( "flex scanner jammed" );
 	YY_BREAK
-#line 1622 "generated/DevilLexer.cpp"
+#line 1641 "generated/DevilLexer.cpp"
 
 	case YY_END_OF_BUFFER:
 		{
@@ -2749,5 +2768,5 @@ void yyfree (void * ptr , yyscan_t yyscanner)
 
 #define YYTABLES_NAME "yytables"
 
-#line 271 "DevilLexer.l"
+#line 290 "DevilLexer.l"
 

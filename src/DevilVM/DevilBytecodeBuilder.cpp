@@ -146,6 +146,60 @@ namespace hgl::devil
         return it->second;
     }
 
+    int32_t BytecodeBuilder::AddLocal(const std::string &name,TypeRef type)
+    {
+        const int32_t index=AddLocal(name);
+        local_types[name]=type;
+        return index;
+    }
+
+    int32_t BytecodeBuilder::MapStructId(int32_t local_id) const
+    {
+        if(struct_remap && local_id>=0 && static_cast<size_t>(local_id)<struct_remap->size())
+            return (*struct_remap)[static_cast<size_t>(local_id)];
+        return local_id;
+    }
+
+    bool BytecodeBuilder::LookupMemberBase(const std::string &base,const std::string &member,const std::string &pkg,
+                                           OpCode &load_op,int32_t &load_arg,int32_t &sid,int32_t &fidx)
+    {
+        TypeRef bt;
+        const int32_t local=GetLocal(base);
+        if(local>=0)
+        {
+            load_op=OpCode::LoadLocal; load_arg=local;
+            const auto it=local_types.find(base);
+            if(it==local_types.end()){error="member base has no type: "+base;return false;}
+            bt=it->second;
+            if(!bt.IsStruct()){error="member access on non-struct: "+base;return false;}
+            sid=MapStructId(bt.struct_id);   // 局部类型携带局部 struct_id
+        }
+        else if(qualify_calls && bytecode_module)
+        {
+            std::string gpkg=pkg;
+            if(gpkg.empty() && host_module) gpkg=host_module->GetPackageName();
+            const int32_t g=ResolveGlobal(gpkg,base);
+            if(g<0){error="unknown member base: "+base;return false;}
+            load_op=OpCode::LoadGlobal; load_arg=g;
+            bt=bytecode_module->GetGlobals()[static_cast<size_t>(g)].type;
+            if(!bt.IsStruct()){error="member access on non-struct: "+base;return false;}
+            sid=bt.struct_id;   // 全局类型已在收集期重映射为全局 struct_id
+        }
+        else
+        {
+            error="unknown member base: "+base;
+            return false;
+        }
+
+        const StructDef *sd=bytecode_module?bytecode_module->GetStructById(sid):nullptr;
+        if(!sd){error="unknown struct type for member: "+base;return false;}
+        fidx=-1;
+        for(size_t i=0;i<sd->fields.size();++i)
+            if(sd->fields[i].name==member){fidx=static_cast<int32_t>(i);break;}
+        if(fidx<0){error="unknown field '"+member+"' on struct "+base;return false;}
+        return true;
+    }
+
     int32_t BytecodeBuilder::ResolveGlobal(const std::string &pkg,const std::string &name) const
     {
         if(!bytecode_module)
@@ -344,7 +398,7 @@ namespace hgl::devil
         {
             if(!BuildExpr(func,cast->GetValue()))
                 return false;
-            Emit(func,OpCode::Cast,static_cast<int32_t>(cast->GetTargetType()));
+            Emit(func,OpCode::Cast,static_cast<int32_t>(cast->GetTargetType().kind));
             return true;
         }
 
@@ -384,6 +438,60 @@ namespace hgl::devil
             return true;
         }
 
+        if(const auto *mem=dynamic_cast<const MemberExpr *>(expr))
+        {
+            if(mem->IsEnum())
+            {
+                const int32_t idx=AddConst(func,mem->GetEnumValue());
+                Emit(func,OpCode::PushConst,idx);
+                return true;
+            }
+            OpCode load_op; int32_t load_arg,sid,fidx;
+            if(!LookupMemberBase(mem->GetBase(),mem->GetMember(),mem->GetPackage(),load_op,load_arg,sid,fidx))
+                return false;
+            Emit(func,load_op,load_arg);
+            Emit(func,OpCode::GetField,fidx,sid);
+            return true;
+        }
+
+        if(const auto *fa=dynamic_cast<const FieldAssignExpr *>(expr))
+        {
+            OpCode load_op; int32_t load_arg,sid,fidx;
+            if(!LookupMemberBase(fa->GetBase(),fa->GetMember(),"",load_op,load_arg,sid,fidx))
+                return false;
+            // 字段赋值须产出值（ExprStmt 随后 Pop）：值存临时量→写字段→再加载临时量。
+            const int32_t tmp=AddLocal("$fassign_"+std::to_string(locals.size()));
+            if(!BuildExpr(func,fa->GetValue()))
+                return false;
+            Emit(func,OpCode::StoreLocal,tmp);
+            Emit(func,load_op,load_arg);
+            Emit(func,OpCode::LoadLocal,tmp);
+            Emit(func,OpCode::SetField,fidx,sid);
+            Emit(func,OpCode::LoadLocal,tmp);
+            return true;
+        }
+
+        if(const auto *si=dynamic_cast<const StructInitExpr *>(expr))
+        {
+            const int32_t sid=MapStructId(si->GetStructId());
+            const StructDef *sd=bytecode_module?bytecode_module->GetStructById(sid):nullptr;
+            if(!sd){error="unknown struct type: "+si->GetStructName();return false;}
+            const auto &args=si->GetArgs();
+            if(args.size()>sd->fields.size()){error="too many initializers for struct "+si->GetStructName();return false;}
+            const int32_t tmp=AddLocal("$sinit_"+std::to_string(locals.size()));
+            Emit(func,OpCode::NewStruct,sid);
+            Emit(func,OpCode::StoreLocal,tmp);
+            for(size_t i=0;i<args.size();++i)
+            {
+                Emit(func,OpCode::LoadLocal,tmp);
+                if(!BuildExpr(func,args[i].get()))
+                    return false;
+                Emit(func,OpCode::SetField,static_cast<int32_t>(i),sid);
+            }
+            Emit(func,OpCode::LoadLocal,tmp);
+            return true;
+        }
+
         error="bytecode build unsupported expr";
         return false;
     }
@@ -412,6 +520,9 @@ namespace hgl::devil
         if(dynamic_cast<const EnumDeclStmt *>(stmt))
             return true;
 
+        if(dynamic_cast<const StructDeclStmt *>(stmt))
+            return true;
+
         if(const auto *var=dynamic_cast<const VarDeclStmt *>(stmt))
         {
             if(GetLocal(var->GetName())>=0)
@@ -419,11 +530,17 @@ namespace hgl::devil
                 error="duplicate local: "+var->GetName();
                 return false;
             }
-            const int32_t local=AddLocal(var->GetName());
+            const TypeRef vt=var->GetType();
+            const int32_t local=AddLocal(var->GetName(),vt);
             if(var->HasInit())
             {
                 if(!BuildExpr(func,var->GetInit()))
                     return false;
+            }
+            else if(vt.IsStruct())
+            {
+                // 结构体局部声明零初始化：分配 managed 槽（句柄）。
+                Emit(func,OpCode::NewStruct,MapStructId(vt.struct_id));
             }
             else
             {
@@ -769,6 +886,7 @@ namespace hgl::devil
         }
 
         locals.clear();
+        local_types.clear();
         labels.clear();
         pending_gotos.clear();
         error.clear();
@@ -784,7 +902,7 @@ namespace hgl::devil
                 error="duplicate param name: "+param.name;
                 return false;
             }
-            AddLocal(param.name);
+            AddLocal(param.name,param.type);
         }
 
         if(!BuildBlock(out_func,func->GetBody()))

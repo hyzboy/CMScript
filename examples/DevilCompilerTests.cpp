@@ -2349,6 +2349,188 @@ int main()
         Report(a!=0 && b==0 && ctx.GetStructLiveCount()==1,"s2","Context cap enforced on owned heap");
     }
 
+    // ═══ S3：struct 前端/语法/操作码/构建器/编译器集成（编译级，不执行 struct 指令）═══
+    {
+        auto count_op=[](const BytecodeFunction *f,OpCode op)->int
+        { int n=0; if(f) for(const auto &i:f->code) if(i.op==op) ++n; return n; };
+
+        // 正例：struct 声明 → 全局注册表 + Managed 布局（size/offset/align 确定性）+ 包符号。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package p; public struct Vec3{ float x; float y; float z; }"
+                "public int main(){ return 0; }") && c.BuildProgram(p);
+            Report(built,"s3","struct decl builds");
+            const StructDef *sd=p.bytecode.FindStruct("p::Vec3");
+            Report(sd && sd->kind==StructDef::Kind::Managed && sd->is_public,"s3","struct registry managed public");
+            Report(sd && sd->fields.size()==3
+                 && sd->size==static_cast<int32_t>(3*sizeof(AstValue))
+                 && sd->align==static_cast<int32_t>(alignof(AstValue)),"s3","managed layout size/align");
+            Report(sd && sd->fields[0].offset==0
+                 && sd->fields[1].offset==static_cast<int32_t>(sizeof(AstValue))
+                 && sd->fields[2].offset==static_cast<int32_t>(2*sizeof(AstValue))
+                 && sd->fields[2].size==static_cast<int32_t>(sizeof(AstValue)),"s3","managed field offsets deterministic");
+            Report(built && p.FindPackage("p") && p.FindPackage("p")->FindStruct("Vec3"),"s3","struct package symbol present");
+        }
+
+        // 正例：零初始化局部 `Vec3 v;` 发射 NewStruct。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package p; struct Vec3{ float x; float y; float z; }"
+                "public int main(){ Vec3 v; return 0; }") && c.BuildProgram(p);
+            const BytecodeFunction *f=built?p.bytecode.GetFunction("p::main"):nullptr;
+            Report(built && count_op(f,OpCode::NewStruct)==1,"s3","zero-init local emits NewStruct");
+        }
+
+        // 正例：位置构造 Vec3(1,2,3) → NewStruct + 3×SetField。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package p; struct Vec3{ float x; float y; float z; }"
+                "public int main(){ Vec3 v=Vec3(1,2,3); return 0; }") && c.BuildProgram(p);
+            const BytecodeFunction *f=built?p.bytecode.GetFunction("p::main"):nullptr;
+            Report(built && count_op(f,OpCode::NewStruct)>=1 && count_op(f,OpCode::SetField)==3,"s3","positional construction emits SetField x3");
+        }
+
+        // 正例：聚合构造 Vec3{1,2,3}。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package p; struct Vec3{ float x; float y; float z; }"
+                "public int main(){ Vec3 v=Vec3{1,2,3}; return 0; }") && c.BuildProgram(p);
+            const BytecodeFunction *f=built?p.bytecode.GetFunction("p::main"):nullptr;
+            Report(built && count_op(f,OpCode::SetField)==3,"s3","aggregate construction emits SetField x3");
+        }
+
+        // 正例：字段读取 v.x → GetField(a=字段下标,b=struct_id)。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package p; struct Vec3{ float x; float y; float z; }"
+                "public float main(){ Vec3 v; return v.y; }") && c.BuildProgram(p);
+            const BytecodeFunction *f=built?p.bytecode.GetFunction("p::main"):nullptr;
+            bool found=false;
+            if(f) for(const auto &i:f->code) if(i.op==OpCode::GetField && i.a==1) found=true;
+            Report(built && found,"s3","field read emits GetField with field index");
+        }
+
+        // 正例：字段赋值 v.x=5 → SetField。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package p; struct Vec3{ float x; float y; float z; }"
+                "public int main(){ Vec3 v; v.x=5; return 0; }") && c.BuildProgram(p);
+            const BytecodeFunction *f=built?p.bytecode.GetFunction("p::main"):nullptr;
+            Report(built && count_op(f,OpCode::SetField)>=1,"s3","field assign emits SetField");
+        }
+
+        // 正例：嵌套 struct 字段为句柄（引用语义），字段类型 struct_id 重映射到全局 id。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package p; struct Inner{ int a; } struct Outer{ Inner inner; int b; }"
+                "public int main(){ return 0; }") && c.BuildProgram(p);
+            const StructDef *outer=p.bytecode.FindStruct("p::Outer");
+            int32_t inner_id=-1;
+            { const auto &sv=p.bytecode.GetStructs(); for(size_t i=0;i<sv.size();++i) if(sv[i].qualified_name=="p::Inner") inner_id=static_cast<int32_t>(i); }
+            Report(built && outer && outer->fields[0].type.IsStruct()
+                 && outer->fields[0].type.struct_id==inner_id,"s3","nested struct field type remapped to global id");
+        }
+
+        // 正例：struct 全局仅 null 句柄（无初始化器）。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package p; struct Vec3{ float x; } public Vec3 g;"
+                "public int main(){ return 0; }") && c.BuildProgram(p);
+            bool gok=false;
+            for(const auto &gd:p.bytecode.GetGlobals())
+                if(gd.qualified_name=="p::g" && gd.type.IsStruct() && gd.init_value.IsNullStruct()) gok=true;
+            Report(built && gok,"s3","struct global null handle");
+        }
+
+        // 正例：跨文件同包枚举经 MemberExpr 链接期定值（回归）。
+        ExpectBuild("s3 cross-file enum via member",
+            {"package p; public enum E:int{ A=1,B=2 };",
+             "package p; public int main(){ return E.B; }"},true);
+
+        // 正例：含 struct 指令的程序 DBCM v4 往返 + Verify。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package p; public struct Vec3{ float x; float y; float z; }"
+                "public float main(){ Vec3 v=Vec3(1,2,3); v.x=9; return v.x; }") && c.BuildProgram(p);
+            std::vector<uint8_t> bytes;
+            Report(built && p.Serialize(bytes),"s3","serialize struct program v4");
+            Program p2;
+            std::string err;
+            Report(p2.Deserialize(bytes) && p2.bytecode.Verify(err),"s3","struct program roundtrip verifies");
+            const BytecodeFunction *f1=p.bytecode.GetFunction("p::main");
+            const BytecodeFunction *f2=p2.bytecode.GetFunction("p::main");
+            bool code_match=f1 && f2 && f1->code.size()==f2->code.size();
+            if(code_match) for(size_t i=0;i<f1->code.size();++i)
+                if(f1->code[i].op!=f2->code[i].op || f1->code[i].a!=f2->code[i].a || f1->code[i].b!=f2->code[i].b){ code_match=false; break; }
+            Report(code_match,"s3","struct opcode operands roundtrip");
+            Report(p2.bytecode.FindStruct("p::Vec3")!=nullptr,"s3","struct registry survives roundtrip");
+        }
+
+        // 反例：初始化器过多。
+        ExpectBuild("s3 too many initializers",
+            {"package p; struct Vec3{ float x; float y; float z; } public int main(){ Vec3 v=Vec3(1,2,3,4); return 0; }"},
+            false,"too many initializers");
+        // 反例：未知字段。
+        ExpectBuild("s3 unknown field",
+            {"package p; struct Vec3{ float x; } public float main(){ Vec3 v; return v.w; }"},
+            false,"unknown field");
+        // 反例：非 struct 基址成员访问。
+        ExpectBuild("s3 member on non-struct",
+            {"package p; public float main(){ int a; return a.x; }"},
+            false,"member access on non-struct");
+        // 反例：嵌套字段赋值不支持。
+        ExpectBuild("s3 nested field assign rejected",
+            {"package p; struct In{ int a; } struct Out{ In inner; } public int main(){ Out o; o.inner.a=1; return 0; }"},
+            false,"nested field assignment");
+        // 反例：cast 到 struct 拒绝。
+        ExpectBuild("s3 cast to struct rejected",
+            {"package p; struct Vec3{ float x; } public int main(){ Vec3 v; return (Vec3)v; }"},
+            false,"cannot cast to struct");
+        // 反例：struct 全局带初始化器拒绝。
+        ExpectBuild("s3 struct global initializer rejected",
+            {"package p; struct Vec3{ float x; } public Vec3 g=Vec3(1);"},
+            false,"struct global cannot have an initializer");
+        // 反例：重复 struct 名。
+        ExpectBuild("s3 duplicate struct",
+            {"package p; struct Vec3{ float x; } struct Vec3{ float y; }"},
+            false,"duplicate struct name");
+        // 反例：重复字段。
+        ExpectBuild("s3 duplicate field",
+            {"package p; struct S{ int x; int x; }"},
+            false,"duplicate struct field");
+        // 反例：void 字段（type 规则不含 void，语法层拒绝）。
+        ExpectBuild("s3 void field rejected",
+            {"package p; struct S{ void x; }"},
+            false,"syntax error");
+        // 反例：空 struct。
+        ExpectBuild("s3 empty struct rejected",
+            {"package p; struct S{ }"},
+            false,"struct must have at least one field");
+        // 反例：自引用 struct 字段（S3 不支持递归）。
+        ExpectBuild("s3 recursive struct rejected",
+            {"package p; struct Node{ Node next; }"},
+            false,"unknown type");
+        // 反例：跨文件 struct 类型不可见（prescan 限本文件；Vec3 在他文件被词法视为 IDENT，
+        // 而 type 规则不接受裸 IDENT，故语法层拒绝）。
+        ExpectBuild("s3 cross-file struct type invisible",
+            {"package p; public struct Vec3{ float x; }",
+             "package p; public int main(){ Vec3 v; return 0; }"},
+            false,"syntax error");
+        // 反例：未知裸引用沿用 legacy unresolved enum。
+        ExpectBuild("s3 unknown dotted base legacy diag",
+            {"package p; public int main(){ return Nope.A; }"},
+            false,"unresolved enum");
+    }
+
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;
     return g_fail==0?0:1;
 }

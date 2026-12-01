@@ -45,7 +45,9 @@ namespace hgl::devil
         int tok_col=1;
         bool prescan=false;             // 枚举名预扫描阶段
         bool prescan_expect_name=false;
+        bool prescan_expect_struct=false;
         std::unordered_set<std::string> enum_names;
+        std::unordered_set<std::string> struct_names;
         std::string heredoc_buf;
 
         // ── 函数构建状态 ──────────────────────────────────────────────
@@ -56,6 +58,11 @@ namespace hgl::devil
         std::string enum_name;
         ScriptEnum enum_builder;
         int64_t enum_next=0;            // 自增游标（上一项值 + 1，首项为 0）
+
+        // ── 结构体构建状态 ────────────────────────────────────────────
+        bool in_struct=false;
+        std::string struct_name;
+        ScriptStruct struct_builder;
 
         explicit DevilParseDriver(Module *m):module(m){}
 
@@ -75,7 +82,7 @@ namespace hgl::devil
 
         // ── 类型 ──────────────────────────────────────────────────────
         TypeSpec MakeType(TokenType raw,std::string name);
-        TokenType ResolveType(const TypeSpec &spec,const location_type &loc);
+        TypeRef ResolveType(const TypeSpec &spec,const location_type &loc);
 
         // ── 包 / 导入 / 可见性 / native ───────────────────────────────
         bool SetPackage(const location_type &loc,const std::string &name);
@@ -93,6 +100,12 @@ namespace hgl::devil
         bool AddEnumItem(const location_type &loc,const std::string &name,EnumValueSpec spec);
         bool EndEnum(const location_type &loc);
         std::unique_ptr<Stmt> MakeEnumDeclStmt();
+
+        // ── 结构体 ────────────────────────────────────────────────────
+        bool BeginStruct(const location_type &loc,const std::string &name);
+        bool AddStructField(const location_type &loc,const TypeSpec &type,const std::string &name);
+        bool EndStruct(const location_type &loc);
+        std::unique_ptr<Stmt> MakeStructDeclStmt();
 
         // ── 语句 ──────────────────────────────────────────────────────
         std::unique_ptr<BlockStmt> MakeBlock(StmtSeq seq);
@@ -119,6 +132,9 @@ namespace hgl::devil
         std::unique_ptr<Expr> MakeCastExpr(const location_type &loc,const TypeSpec &type,std::unique_ptr<Expr> value);
         std::unique_ptr<Expr> MakeCallExpr(const location_type &loc,const std::string &name,std::vector<std::unique_ptr<Expr>> args);
         std::unique_ptr<Expr> MakeEnumRefExpr(const location_type &loc,const std::string &enum_name,const std::string &value_name);
+        std::unique_ptr<Expr> MakeMemberExpr(const location_type &loc,const std::string &base,const std::string &member);
+        std::unique_ptr<Expr> MakeFieldAssignExpr(const location_type &loc,const std::string &path,std::unique_ptr<Expr> value);
+        std::unique_ptr<Expr> MakeStructInitExpr(const location_type &loc,const std::string &name,bool aggregate,std::vector<std::unique_ptr<Expr>> args);
         std::unique_ptr<Expr> MakePathExpr(const location_type &loc,const std::string &path);
         std::unique_ptr<Expr> MakeQualifiedCallExpr(const location_type &loc,const std::string &pkg,const std::string &name,std::vector<std::unique_ptr<Expr>> args);
         std::unique_ptr<Expr> MakeQualifiedEnumRefExpr(const location_type &loc,const std::string &pkg,const std::string &enum_name,const std::string &value_name);

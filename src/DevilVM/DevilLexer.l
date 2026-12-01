@@ -46,6 +46,7 @@ static int DevilKeywordToken(const std::string &text)
         {"case",        DevilParser::token::CASE},
         {"default",     DevilParser::token::DEFAULT},
         {"enum",        DevilParser::token::ENUM},
+        {"struct",      DevilParser::token::KW_STRUCT},
         {"return",      DevilParser::token::RETURN},
         {"goto",        DevilParser::token::GOTO},
         {"break",       DevilParser::token::BREAK},
@@ -188,14 +189,30 @@ static DevilParser::symbol_type DevilFloatToken(const char *text,int len,DevilPa
                             if(drv->prescan)
                             {
                                 if(text=="enum")
+                                {
                                     drv->prescan_expect_name=true;
+                                    drv->prescan_expect_struct=false;
+                                }
+                                else if(text=="struct")
+                                {
+                                    drv->prescan_expect_struct=true;
+                                    drv->prescan_expect_name=false;
+                                }
                                 else if(drv->prescan_expect_name && kw<0)
                                 {
                                     drv->enum_names.insert(text);
                                     drv->prescan_expect_name=false;
                                 }
+                                else if(drv->prescan_expect_struct && kw<0)
+                                {
+                                    drv->struct_names.insert(text);
+                                    drv->prescan_expect_struct=false;
+                                }
                                 else
+                                {
                                     drv->prescan_expect_name=false;
+                                    drv->prescan_expect_struct=false;
+                                }
                             }
 
                             if(kw>=0)
@@ -207,6 +224,8 @@ static DevilParser::symbol_type DevilFloatToken(const char *text,int len,DevilPa
 
                             if(drv->enum_names.count(text) || drv->module->GetScriptEnum(text))
                                 return DevilParser::make_ENUMTYPE(std::move(text),loc);
+                            if(drv->struct_names.count(text) || drv->module->GetScriptStruct(text))
+                                return DevilParser::make_STRUCTTYPE(std::move(text),loc);
                             return DevilParser::make_IDENT(std::move(text),loc);
                         }
 

@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include <hgl/devil/DevilToken.h>
+#include <hgl/devil/DevilType.h>
 #include <hgl/devil/DevilValue.h>
 #include <hgl/devil/DevilSourceLocation.h>
 #include <cstdint>
@@ -105,13 +106,13 @@ namespace hgl::devil
 
     class CastExpr final:public Expr
     {
-        TokenType target_type;
+        TypeRef target_type;
         std::unique_ptr<Expr> value;
 
     public:
-        CastExpr(TokenType type,std::unique_ptr<Expr> v)
+        CastExpr(TypeRef type,std::unique_ptr<Expr> v)
             : target_type(type), value(std::move(v)){}
-        TokenType GetTargetType() const{return target_type;}
+        TypeRef GetTargetType() const{return target_type;}
         const Expr *GetValue() const{return value.get();}
     };
 
@@ -132,15 +133,71 @@ namespace hgl::devil
 
     class BlockStmt;
 
+    // 成员读取 base.member。base 非解析期已知枚举时产生此节点（结构体字段或跨文件枚举占位）。
+    // 链接期若 base 解析为枚举则置 is_enum/enum_value；否则构建期按 base 局部/全局的结构体类型解析字段。
+    class MemberExpr final:public Expr
+    {
+        std::string base;
+        std::string member;
+        std::string package;   // 限定包前缀（空=本包）
+        bool is_enum=false;
+        AstValue enum_value=AstValue::MakeVoid();
+
+    public:
+        MemberExpr(std::string b,std::string m):base(std::move(b)),member(std::move(m)){}
+        const std::string &GetBase() const{return base;}
+        const std::string &GetMember() const{return member;}
+        const std::string &GetPackage() const{return package;}
+        void SetPackage(std::string p){package=std::move(p);}
+        bool IsEnum() const{return is_enum;}
+        const AstValue &GetEnumValue() const{return enum_value;}
+        void SetEnumValue(AstValue v){is_enum=true;enum_value=std::move(v);}
+    };
+
+    // 字段赋值 base.member = value（S3 仅单层：base 为简单标识符）。
+    class FieldAssignExpr final:public Expr
+    {
+        std::string base;
+        std::string member;
+        std::unique_ptr<Expr> value;
+
+    public:
+        FieldAssignExpr(std::string b,std::string m,std::unique_ptr<Expr> v)
+            : base(std::move(b)),member(std::move(m)),value(std::move(v)){}
+        const std::string &GetBase() const{return base;}
+        const std::string &GetMember() const{return member;}
+        const Expr *GetValue() const{return value.get();}
+        std::unique_ptr<Expr> ReleaseValue(){return std::move(value);}
+    };
+
+    // 结构体构造 TypeName(args) 位置 / TypeName{args} 聚合（均按字段声明顺序）。
+    // struct_id 为本模块局部 id，构建期经重映射表转全局 id。
+    class StructInitExpr final:public Expr
+    {
+        std::string struct_name;
+        int32_t struct_id;
+        bool aggregate;
+        std::vector<std::unique_ptr<Expr>> args;
+
+    public:
+        StructInitExpr(std::string n,int32_t id,bool agg,std::vector<std::unique_ptr<Expr>> a)
+            : struct_name(std::move(n)),struct_id(id),aggregate(agg),args(std::move(a)){}
+        const std::string &GetStructName() const{return struct_name;}
+        int32_t GetStructId() const{return struct_id;}
+        bool IsAggregate() const{return aggregate;}
+        const std::vector<std::unique_ptr<Expr>> &GetArgs() const{return args;}
+    };
+
     class VarDeclStmt final:public Stmt
     {
-        TokenType type;
+        TypeRef type;
         std::string name;
         std::unique_ptr<Expr> init;
 
     public:
-        VarDeclStmt(TokenType t,std::string n,std::unique_ptr<Expr> i)
+        VarDeclStmt(TypeRef t,std::string n,std::unique_ptr<Expr> i)
             : type(t), name(std::move(n)), init(std::move(i)){}
+        TypeRef GetType() const{return type;}
         const std::string &GetName() const{return name;}
         const Expr *GetInit() const{return init.get();}
         bool HasInit() const{return static_cast<bool>(init);}
@@ -279,6 +336,11 @@ namespace hgl::devil
     };
 
     class EnumDeclStmt final:public Stmt
+    {
+    };
+
+    // 结构体声明占位语句（定义已登记进 Module；函数体内出现时构建为空操作，与 EnumDeclStmt 一致）。
+    class StructDeclStmt final:public Stmt
     {
     };
 

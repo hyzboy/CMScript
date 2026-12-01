@@ -81,7 +81,10 @@ namespace hgl::devil
         CallFunc,
         Ret,
         LoadGlobal,     // a=global_idx（阶段9 启用执行）
-        StoreGlobal     // a=global_idx（阶段9 启用执行）
+        StoreGlobal,    // a=global_idx（阶段9 启用执行）
+        NewStruct,      // a=struct_id：分配零初始化 managed 槽，压入句柄（S4 启用执行）
+        GetField,       // a=field_idx,b=struct_id：弹句柄压字段值（S4 启用执行）
+        SetField        // a=field_idx,b=struct_id：弹值弹句柄写字段，净 -2（S4 启用执行）
     };
 
     struct Instruction
