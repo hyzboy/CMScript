@@ -67,6 +67,7 @@ set(DEVIL_VM_CORE_FILES
 option(DEVIL_REGEN_PARSER "Regenerate DevilParser/DevilLexer from .y/.l (requires bison>=3.8 and flex)" OFF)
 
 set(DEVIL_VM_FRONTEND_FILES
+	${CMAKE_CURRENT_SOURCE_DIR}/DevilSemantics.h
 	${CMAKE_CURRENT_SOURCE_DIR}/DevilFrontend.h
 	${CMAKE_CURRENT_SOURCE_DIR}/DevilFrontend.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/DevilParser.y
@@ -117,6 +118,7 @@ endif()
 
 # 字节码文件拆两组：VM 侧（执行/序列化/native ABI/反汇编）与编译器侧（AST→字节码发射）
 set(DEVIL_VM_BYTECODE_VM_FILES
+	${CMAKE_CURRENT_SOURCE_DIR}/DevilSemantics.h
 	${CMAKE_CURRENT_SOURCE_DIR}/DevilBytecode.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/DevilBytecodeSerialize.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/DevilBytecodeNative.cpp

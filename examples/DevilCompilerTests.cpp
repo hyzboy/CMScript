@@ -860,10 +860,10 @@ int main()
         }
     }
 
-    // 非常量初始化器 → 受控拒绝（解析期语义错误，具体原因经 LogError 输出）
+    // 非常量初始化器 → 受控拒绝（解析期语义错误，具体原因经诊断透传）
     ExpectBuild("non-constant global init rejected",
         {"package app; int x=1; int g=x; public int main(){ return g; }"},
-        false,"syntax error");
+        false,"constant expression");
 
     // 同包全局重名（跨源合并查重）→ 拒绝
     ExpectBuild("duplicate global rejected",
@@ -1403,6 +1403,204 @@ int main()
                 Report(ran && vm.GetLastResult().ToInt64()==(-9223372036854775807LL-1),"p2","INT64_MAX+1 wraps",ran?nullptr:vm.GetError().c_str());
                 ran=vm.Execute("app::ushl64",{AstValue::MakeUInt64(1),AstValue::MakeUInt64(65)});
                 Report(ran && vm.GetLastResult().ToUInt64()==2,"p2","(uint64)1<<65==2",ran?nullptr:vm.GetError().c_str());
+            }
+        }
+    }
+
+    // ── P3 回归：常量折叠与运行时共用 DevilSemantics.h 语义 ──
+    {
+        //X1：int/int '/'→float、int64 '/'→double（折叠不再截断）
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource("package app; float g=7/2; public float f(){ return g; }") && c.BuildProgram(p);
+            Report(built,"p3","build float g=7/2");
+            if(built)
+            {
+                BytecodeVM vm(&p.bytecode);
+                const bool ran=vm.Execute("app::f",{});
+                Report(ran && vm.GetLastResult().ToFloat()==3.5f,"p3","fold 7/2==3.5f",ran?nullptr:vm.GetError().c_str());
+            }
+        }
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package app; double g=7L/2L;"
+                "public double f(){ return g; } public double h(){ return 7L/2L; }") && c.BuildProgram(p);
+            Report(built,"p3","build double g=7L/2L");
+            if(built)
+            {
+                BytecodeVM vm(&p.bytecode);
+                bool ran=vm.Execute("app::f",{});
+                Report(ran && vm.GetLastResult().ToDouble()==3.5,"p3","fold 7L/2L==3.5",ran?nullptr:vm.GetError().c_str());
+                ran=vm.Execute("app::h",{});
+                Report(ran && vm.GetLastResult().ToDouble()==3.5,"p3","runtime 7L/2L==3.5",ran?nullptr:vm.GetError().c_str());
+            }
+        }
+        //X2：字符串比较字典序（折叠不再经 ToInt64()==0）
+        {
+            struct StrCmp { const char *expr; bool expect; };
+            const StrCmp scases[]={
+                {"\"a\"==\"b\"",false},{"\"a\"<\"b\"",true},{"\"b\">\"a\"",true},
+                {"\"a\"==\"a\"",true},{"\"abc\"<\"abd\"",true},{"\"a\"!=\"b\"",true},
+            };
+            for(const StrCmp &tc:scases)
+            {
+                Compiler c; Program p;
+                const std::string src=std::string("package app; bool g=")+tc.expr+"; public bool f(){ return g; }";
+                const bool built=c.AddSource(src.c_str()) && c.BuildProgram(p);
+                Report(built,"p3",(std::string("build fold strcmp ")+tc.expr).c_str());
+                if(built)
+                {
+                    BytecodeVM vm(&p.bytecode);
+                    const bool ran=vm.Execute("app::f",{});
+                    Report(ran && vm.GetLastResult().ToBool()==tc.expect,"p3",(std::string("fold strcmp ")+tc.expr).c_str(),ran?nullptr:vm.GetError().c_str());
+                }
+            }
+        }
+        //M5：string↔数值混合 '+' → 构建诊断（复用运行时错误文案）
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource("package app; string g=\"a\"+5; public string f(){ return g; }") && c.BuildProgram(p);
+            Report(!built,"p3","mixed string+numeric build fails");
+            bool has_string_diag=false;
+            for(const auto &d:c.GetDiagnostics())
+                if(d.message.find("string")!=std::string::npos) has_string_diag=true;
+            Report(has_string_diag,"p3","mixed '+' diagnostic mentions string");
+        }
+        //浮点操作数 %/移位：折叠不再报 unsupported，且与运行时同值
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package app; int g=7%2.5; int h=1<<2.0;"
+                "public int f(){ return g; } public int r(){ return 7%2.5; }"
+                "public int s(){ return h; } public int t(){ return 1<<2.0; }") && c.BuildProgram(p);
+            Report(built,"p3","build float-operand %/<<");
+            if(built)
+            {
+                BytecodeVM vm(&p.bytecode);
+                bool ran=vm.Execute("app::f",{});
+                const int fv=ran?vm.GetLastResult().ToInt():-999;
+                ran=vm.Execute("app::r",{});
+                Report(ran && vm.GetLastResult().ToInt()==fv && fv==1,"p3","7%2.5 fold==runtime==1",ran?nullptr:vm.GetError().c_str());
+                ran=vm.Execute("app::s",{});
+                const int sv=ran?vm.GetLastResult().ToInt():-999;
+                ran=vm.Execute("app::t",{});
+                Report(ran && vm.GetLastResult().ToInt()==sv && sv==4,"p3","1<<2.0 fold==runtime==4",ran?nullptr:vm.GetError().c_str());
+            }
+        }
+        //除零 fail-fast 保留（与运行时返回 0 的有意分歧）
+        {
+            const char *zsrc[]={
+                "package app; int g=1/0; public int f(){ return g; }",
+                "package app; int g=1%0; public int f(){ return g; }",
+                "package app; double g=1.0/0.0; public double f(){ return g; }",
+            };
+            for(const char *src:zsrc)
+            {
+                Compiler c; Program p;
+                const bool built=c.AddSource(src) && c.BuildProgram(p);
+                Report(!built,"p3","global div-zero build error kept");
+            }
+        }
+        //一元取负/按位取反折叠与运行时一致（回绕/标签）
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package app; int g=-2147483647-1; uint64 u=~0UL; int64 v=-9223372036854775807L-1L;"
+                "public int f(){ return g; } public int fr(){ return -2147483647-1; }"
+                "public uint64 g2(){ return u; } public uint64 g2r(){ return ~0UL; }"
+                "public int64 h(){ return v; } public int64 hr(){ return -9223372036854775807L-1L; }") && c.BuildProgram(p);
+            Report(built,"p3","build unary fold");
+            if(built)
+            {
+                BytecodeVM vm(&p.bytecode);
+                bool ran=vm.Execute("app::f",{});
+                Report(ran && vm.GetLastResult().ToInt()==(-2147483647-1),"p3","fold -INT_MIN wraps",ran?nullptr:vm.GetError().c_str());
+                ran=vm.Execute("app::fr",{});
+                Report(ran && vm.GetLastResult().ToInt()==(-2147483647-1),"p3","runtime -INT_MIN wraps",ran?nullptr:vm.GetError().c_str());
+                ran=vm.Execute("app::g2",{});
+                Report(ran && vm.GetLastResult().ToUInt64()==18446744073709551615ULL,"p3","fold ~0UL==UINT64_MAX",ran?nullptr:vm.GetError().c_str());
+                ran=vm.Execute("app::g2r",{});
+                Report(ran && vm.GetLastResult().ToUInt64()==18446744073709551615ULL,"p3","runtime ~0UL==UINT64_MAX",ran?nullptr:vm.GetError().c_str());
+                ran=vm.Execute("app::h",{});
+                Report(ran && vm.GetLastResult().ToInt64()==(-9223372036854775807LL-1),"p3","fold INT64_MIN",ran?nullptr:vm.GetError().c_str());
+                ran=vm.Execute("app::hr",{});
+                Report(ran && vm.GetLastResult().ToInt64()==(-9223372036854775807LL-1),"p3","runtime INT64_MIN",ran?nullptr:vm.GetError().c_str());
+            }
+        }
+        //一致性矩阵：{int,int64,uint64,float,double} × {+,-,*,/,%,<<,>>,&,|,^,==,<}
+        //断言全局折叠值==函数运行时值（按声明类型访问器比较）
+        {
+            struct TypeCase { const char *type; const char *a; const char *b; const char *ca; const char *cb; int kind; };
+            const TypeCase tcases[]={
+                {"int","7","2","2","7",0},
+                {"int64","7L","2L","2L","7L",1},
+                {"uint64","7UL","2UL","2UL","7UL",2},
+                {"float","7.0f","2.0f","2.0f","7.0f",3},
+                {"double","7.0","2.0","2.0","7.0",4},
+            };
+            const char *ops[]={"+","-","*","/","%","<<",">>","&","|","^","==","<"};
+            for(const TypeCase &tc:tcases)
+            {
+                std::string src="package app;";
+                for(int i=0;i<12;i++)
+                {
+                    const bool cmp=(i>=10);
+                    const char *decl=cmp?"bool":tc.type;
+                    const char *a=cmp?tc.ca:tc.a;
+                    const char *b=cmp?tc.cb:tc.b;
+                    const std::string idx=std::to_string(i);
+                    src+=std::string(decl)+" g"+idx+"="+a+ops[i]+b+";";
+                    src+=std::string("public ")+decl+" fold"+idx+"(){ return g"+idx+"; }";
+                    src+=std::string("public ")+decl+" run"+idx+"(){ return "+a+ops[i]+b+"; }";
+                }
+                Compiler c; Program p;
+                const bool built=c.AddSource(src.c_str()) && c.BuildProgram(p);
+                Report(built,"p3",(std::string("build matrix ")+tc.type).c_str());
+                if(!built) continue;
+                BytecodeVM vm(&p.bytecode);
+                for(int i=0;i<12;i++)
+                {
+                    const std::string idx=std::to_string(i);
+                    const bool okf=vm.Execute("app::fold"+idx,{});
+                    const AstValue fv=vm.GetLastResult();
+                    const bool okr=vm.Execute("app::run"+idx,{});
+                    const AstValue rv=vm.GetLastResult();
+                    bool same=false;
+                    if(okf && okr)
+                    {
+                        if(i>=10)
+                            same=fv.ToBool()==rv.ToBool();
+                        else
+                        {
+                            switch(tc.kind)
+                            {
+                                case 0:same=fv.ToInt()==rv.ToInt();break;
+                                case 1:same=fv.ToInt64()==rv.ToInt64();break;
+                                case 2:same=fv.ToUInt64()==rv.ToUInt64();break;
+                                case 3:same=fv.ToFloat()==rv.ToFloat();break;
+                                case 4:same=fv.ToDouble()==rv.ToDouble();break;
+                            }
+                        }
+                    }
+                    Report(okf && okr && same,"p3",(std::string("matrix ")+tc.type+" "+ops[i]).c_str(),(okf&&okr)?nullptr:vm.GetError().c_str());
+                }
+            }
+        }
+        //string 抽样：'+' 拼接折叠==运行时
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package app; string g=\"a\"+\"b\";"
+                "public string f(){ return g; } public string r(){ return \"a\"+\"b\"; }") && c.BuildProgram(p);
+            Report(built,"p3","build matrix string +");
+            if(built)
+            {
+                BytecodeVM vm(&p.bytecode);
+                bool ran=vm.Execute("app::f",{});
+                Report(ran && vm.GetLastResult().ToString()=="ab","p3","fold string + ab",ran?nullptr:vm.GetError().c_str());
+                ran=vm.Execute("app::r",{});
+                Report(ran && vm.GetLastResult().ToString()=="ab","p3","runtime string + ab",ran?nullptr:vm.GetError().c_str());
             }
         }
     }

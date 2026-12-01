@@ -657,6 +657,7 @@ unary_expr
     | MINUS unary_expr %prec NEG { $$ = drv->MakeUnary(@$, TokenType::Minus, std::move($2)); }
     | PLUS unary_expr  %prec NEG { $$ = drv->MakeUnary(@$, TokenType::Plus,  std::move($2)); }
     | NOT unary_expr   %prec NEG { $$ = drv->MakeUnary(@$, TokenType::Not,   std::move($2)); }
+    | TILDE unary_expr %prec NEG { $$ = drv->MakeUnary(@$, TokenType::BitNot, std::move($2)); }
     ;
 
 primary

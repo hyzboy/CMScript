@@ -155,10 +155,11 @@ namespace hgl::devil
 
         auto module=std::make_unique<Module>();
 
-        if(!ParseScript(module.get(),src,len))
+        std::string parse_error;
+        if(!ParseScript(module.get(),src,len,&parse_error))
         {
             Diagnostic d;
-            d.message="syntax error in "+fname;
+            d.message=parse_error.empty()?("syntax error in "+fname):(parse_error+" in "+fname);
             d.package=module->GetPackageName();
             diagnostics_.push_back(std::move(d));
             return false;

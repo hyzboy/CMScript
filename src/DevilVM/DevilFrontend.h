@@ -31,6 +31,7 @@ namespace hgl::devil
         const char *source=nullptr;
         int source_length=0;
         bool has_error=false;
+        std::string first_error;        // 首个错误文案（供 Compiler 诊断透传）
 
         // ── 包 / 导入 / 可见性状态 ────────────────────────────────────
         std::string package_name;
@@ -135,7 +136,8 @@ namespace hgl::devil
     };
 
     // 解析整段脚本（函数与枚举），成功时函数/枚举已注册进 module。
-    bool ParseScript(Module *module,const char *source,int source_length);
+    // error_out 非空时回填首个错误文案（语法/语义），失败诊断不再只有泛型 syntax error。
+    bool ParseScript(Module *module,const char *source,int source_length,std::string *error_out=nullptr);
 
     // ParseTypeAndName 已移至 DevilToken.h（devil_vm 侧，Module::MapProperty 用）。
 }

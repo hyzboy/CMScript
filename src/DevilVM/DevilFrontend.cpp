@@ -1,5 +1,6 @@
 #include "DevilFrontend.h"
 #include "DevilNumber.h"
+#include "DevilSemantics.h"
 
 #include <hgl/type/Str.Number.h>
 
@@ -153,6 +154,8 @@ namespace hgl::devil
         has_error=true;
         if(prescan)
             return;
+        if(first_error.empty())
+            first_error=msg;
         SourceLocation sl=MakeLoc(loc);
         LogError("%s",(msg+" at "+NumberToString(sl.line)+":"+NumberToString(sl.column)
             +"\n"+sl.line_text+"\n"+sl.caret_line).c_str());
@@ -291,62 +294,63 @@ namespace hgl::devil
             }
         }
 
+        // 常量折叠的除零/模零：构建期 fail-fast（与运行时返回 0 为有意分歧，见 docs/DevilScript.md）。
+        bool IsZeroConst(const AstValue &v)
+        {
+            if(v.type==TokenType::Float)return v.ToFloat()==0.0f;
+            if(v.type==TokenType::Double)return v.ToDouble()==0.0;
+            if(v.type==TokenType::UInt || v.type==TokenType::UInt64)return v.ToUInt64()==0;
+            return v.ToInt64()==0;
+        }
+
+        // X1：常量折叠与运行时共用 DevilSemantics.h 的数值/比较语义，消除第三份实现。
+        // 仅除零/模零保留构建期错误；string↔数值混合 '+' 复用运行时受控错误文案。
         bool EvalConstBinary(TokenType op,const AstValue &l,const AstValue &r,AstValue &out,std::string &err)
         {
             if(op==TokenType::And){out=AstValue::MakeBool(l.ToBool()&&r.ToBool());return true;}
             if(op==TokenType::Or){out=AstValue::MakeBool(l.ToBool()||r.ToBool());return true;}
-            if(op==TokenType::Plus && l.type==TokenType::String && r.type==TokenType::String)
-            {out=AstValue::MakeString(l.ToString()+r.ToString());return true;}
 
-            const bool is_float=(l.type==TokenType::Float||l.type==TokenType::Double||
-                                 r.type==TokenType::Float||r.type==TokenType::Double);
-            if(is_float)
-            {
-                const double a=l.ToDouble(),b=r.ToDouble();
-                switch(op)
-                {
-                    case TokenType::Plus:out=AstValue::MakeDouble(a+b);return true;
-                    case TokenType::Minus:out=AstValue::MakeDouble(a-b);return true;
-                    case TokenType::Star:out=AstValue::MakeDouble(a*b);return true;
-                    case TokenType::Slash:
-                        if(b==0){err="division by zero in global initializer";return false;}
-                        out=AstValue::MakeDouble(a/b);return true;
-                    case TokenType::Equal:out=AstValue::MakeBool(a==b);return true;
-                    case TokenType::NotEqual:out=AstValue::MakeBool(a!=b);return true;
-                    case TokenType::LessThan:out=AstValue::MakeBool(a<b);return true;
-                    case TokenType::LessThanOrEqual:out=AstValue::MakeBool(a<=b);return true;
-                    case TokenType::GreaterThan:out=AstValue::MakeBool(a>b);return true;
-                    case TokenType::GreaterThanOrEqual:out=AstValue::MakeBool(a>=b);return true;
-                    default:err="unsupported operator in global initializer";return false;
-                }
-            }
-
-            const int64_t a=l.ToInt64(),b=r.ToInt64();
+            OpCode bop;
             switch(op)
             {
-                case TokenType::Plus:out=AstValue::MakeInt64(a+b);return true;
-                case TokenType::Minus:out=AstValue::MakeInt64(a-b);return true;
-                case TokenType::Star:out=AstValue::MakeInt64(a*b);return true;
-                case TokenType::Slash:
-                    if(b==0){err="division by zero in global initializer";return false;}
-                    out=AstValue::MakeInt64(a/b);return true;
-                case TokenType::Percent:
-                    if(b==0){err="division by zero in global initializer";return false;}
-                    out=AstValue::MakeInt64(a%b);return true;
-                case TokenType::Amp:out=AstValue::MakeInt64(a&b);return true;
-                case TokenType::BitOr:out=AstValue::MakeInt64(a|b);return true;
-                case TokenType::BitXor:out=AstValue::MakeInt64(a^b);return true;
-                case TokenType::BitShiftLeft:out=AstValue::MakeInt64(a<<b);return true;
+                case TokenType::Plus:bop=OpCode::Add;break;
+                case TokenType::Minus:bop=OpCode::Sub;break;
+                case TokenType::Star:bop=OpCode::Mul;break;
+                case TokenType::Slash:bop=OpCode::Div;break;
+                case TokenType::Percent:bop=OpCode::Mod;break;
+                case TokenType::Amp:bop=OpCode::BitAnd;break;
+                case TokenType::BitOr:bop=OpCode::BitOr;break;
+                case TokenType::BitXor:bop=OpCode::BitXor;break;
+                case TokenType::BitShiftLeft:bop=OpCode::Shl;break;
                 case TokenType::BitShiftRight:
-                case TokenType::BitShiftRightArith:out=AstValue::MakeInt64(a>>b);return true;
-                case TokenType::Equal:out=AstValue::MakeBool(a==b);return true;
-                case TokenType::NotEqual:out=AstValue::MakeBool(a!=b);return true;
-                case TokenType::LessThan:out=AstValue::MakeBool(a<b);return true;
-                case TokenType::LessThanOrEqual:out=AstValue::MakeBool(a<=b);return true;
-                case TokenType::GreaterThan:out=AstValue::MakeBool(a>b);return true;
-                case TokenType::GreaterThanOrEqual:out=AstValue::MakeBool(a>=b);return true;
+                case TokenType::BitShiftRightArith:bop=OpCode::Shr;break;
+                case TokenType::Equal:bop=OpCode::Eq;break;
+                case TokenType::NotEqual:bop=OpCode::Ne;break;
+                case TokenType::LessThan:bop=OpCode::Lt;break;
+                case TokenType::LessThanOrEqual:bop=OpCode::Le;break;
+                case TokenType::GreaterThan:bop=OpCode::Gt;break;
+                case TokenType::GreaterThanOrEqual:bop=OpCode::Ge;break;
                 default:err="unsupported operator in global initializer";return false;
             }
+
+            if(bop==OpCode::Add)
+                return StrictAdd(l,r,out,err);
+
+            if((bop==OpCode::Div || bop==OpCode::Mod) && IsZeroConst(r))
+            {
+                err="division by zero in global initializer";
+                return false;
+            }
+
+            if(bop==OpCode::Eq || bop==OpCode::Ne || bop==OpCode::Lt
+                || bop==OpCode::Le || bop==OpCode::Gt || bop==OpCode::Ge)
+            {
+                out=CompareValues(l,r,bop,err);
+                return err.empty();
+            }
+
+            out=BinaryNumeric(l,r,bop);
+            return true;
         }
 
         // 常量初始化求值（解析期）：字面量/枚举值/一元/二元/转换；
@@ -368,13 +372,9 @@ namespace hgl::devil
                 switch(u->GetOp())
                 {
                     case TokenType::Plus:out=v;return true;
-                    case TokenType::Minus:
-                        if(v.type==TokenType::Double)out=AstValue::MakeDouble(-v.ToDouble());
-                        else if(v.type==TokenType::Float)out=AstValue::MakeFloat(-v.ToFloat());
-                        else out=AstValue::MakeInt64(-v.ToInt64());
-                        return true;
+                    case TokenType::Minus:out=NegValue(v);return true;
                     case TokenType::Not:out=AstValue::MakeBool(!v.ToBool());return true;
-                    case TokenType::BitNot:out=AstValue::MakeInt64(~v.ToInt64());return true;
+                    case TokenType::BitNot:out=BitNotValue(v);return true;
                     default:err="unsupported unary operator in global initializer";return false;
                 }
             }
@@ -1036,8 +1036,10 @@ namespace hgl::devil
 
     // ── 入口 ──────────────────────────────────────────────────────────
 
-    bool ParseScript(Module *module,const char *source,int source_length)
+    bool ParseScript(Module *module,const char *source,int source_length,std::string *error_out)
     {
+        if(error_out)
+            error_out->clear();
         if(!module || !source)
             return false;
         if(source_length<0)
@@ -1080,6 +1082,8 @@ namespace hgl::devil
         DevilParser parser(scanner,&drv);
         int rc=parser.parse();
         devil_lex_destroy(scanner);
+        if(error_out)
+            *error_out=drv.first_error;
         return rc==0 && !drv.has_error;
     }
 
