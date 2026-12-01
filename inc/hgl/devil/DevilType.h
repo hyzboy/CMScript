@@ -18,14 +18,21 @@ namespace hgl::devil
     {
         TokenType kind=TokenType::Void;
         int32_t struct_id=-1;
+        int32_t container_id=-1;   // 仅 kind==Array/Map/Set 有效：指向容器类型表下标；其余恒 -1
 
         TypeRef()=default;
         TypeRef(TokenType t):kind(t){}
         TypeRef(TokenType t,int32_t sid):kind(t),struct_id(sid){}
 
         bool IsStruct()const{return kind==TokenType::Struct;}
+        bool IsContainer()const{return kind==TokenType::Array||kind==TokenType::Map||kind==TokenType::Set;}
 
-        bool operator==(const TypeRef &o)const{return kind==o.kind&&struct_id==o.struct_id;}
+        // C1：容器类型工厂（kind + 容器表下标）。
+        static TypeRef MakeArray(int32_t cid){TypeRef t(TokenType::Array);t.container_id=cid;return t;}
+        static TypeRef MakeMap(int32_t cid){TypeRef t(TokenType::Map);t.container_id=cid;return t;}
+        static TypeRef MakeSet(int32_t cid){TypeRef t(TokenType::Set);t.container_id=cid;return t;}
+
+        bool operator==(const TypeRef &o)const{return kind==o.kind&&struct_id==o.struct_id&&container_id==o.container_id;}
         bool operator!=(const TypeRef &o)const{return !(*this==o);}
     };
 }//namespace hgl::devil

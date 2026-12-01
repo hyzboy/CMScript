@@ -130,7 +130,12 @@ namespace hgl::devil
         Null,                // null
         Class,               // class
         Cast,                // cast
-        Struct               // struct（结构体类型；追加于枚举末尾以保持既有序号与 DBCM 序列化兼容）
+        Struct,              // struct（结构体类型；追加于枚举末尾以保持既有序号与 DBCM 序列化兼容）
+
+        // C1：脚本容器类型关键字 array/map/set（追加于枚举末尾以保持既有序号与 DBCM 序列化兼容）
+        Array,
+        Map,
+        Set,
     };
 
     /**

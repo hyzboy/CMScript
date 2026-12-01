@@ -2266,6 +2266,85 @@ int main()
         }
     }
 
+    // ═══ C1：TypeRef 容器扩展 + ContainerTypeDef 注册表 + DBCM v5 容器段 ═══
+    {
+        // TypeRef 工厂/IsContainer/相等性（container_id 参与比较）。
+        TypeRef ai=TypeRef::MakeArray(0);
+        Report(ai.IsContainer() && ai.kind==TokenType::Array && ai.container_id==0 && ai.struct_id<0,"c1","MakeArray type ref");
+        Report(ai==TypeRef::MakeArray(0) && ai!=TypeRef::MakeArray(1),"c1","container_id participates in equality");
+        Report(TypeRef::MakeMap(2).kind==TokenType::Map && TypeRef::MakeSet(3).kind==TokenType::Set,"c1","MakeMap/MakeSet kinds");
+        Report(!TypeRef(TokenType::Int).IsContainer() && !TypeRef(TokenType::Struct,0).IsContainer(),"c1","scalar/struct not container");
+        Report(TypeRef(TokenType::Int)==TypeRef(TokenType::Int),"c1","scalar equality unchanged");
+
+        // 正例：注入容器注册表（array<int>、map<string,int>、set<float>、嵌套 array<array<int>>）
+        //       + 含容器字段的结构体，v5 往返保真。
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public int main(){ return 1; }") && c.BuildProgram(p);
+        Report(built,"c1","build host program for container registry");
+        if(built)
+        {
+            auto &cts=p.bytecode.GetContainerTypes();
+            ContainerTypeDef c0; c0.kind=ContainerKind::Array; c0.elem=TypeRef(TokenType::Int);
+            ContainerTypeDef c1; c1.kind=ContainerKind::Map; c1.key=TypeRef(TokenType::String); c1.value=TypeRef(TokenType::Int);
+            ContainerTypeDef c2; c2.kind=ContainerKind::Set; c2.elem=TypeRef(TokenType::Float);
+            ContainerTypeDef c3; c3.kind=ContainerKind::Array; c3.elem=TypeRef::MakeArray(0);   // 嵌套引用 id0
+            cts.push_back(c0); cts.push_back(c1); cts.push_back(c2); cts.push_back(c3);
+
+            StructDef sd; sd.qualified_name="app::Bag"; sd.kind=StructDef::Kind::Managed;
+            FieldDef f; f.name="items"; f.type=TypeRef::MakeArray(0); f.offset=0; f.size=8;
+            sd.fields.push_back(f);
+            p.bytecode.GetStructs().push_back(sd);
+
+            std::vector<uint8_t> bytes;
+            Report(p.Serialize(bytes),"c1","serialize v5 with container registry");
+            Program p2;
+            Report(p2.Deserialize(bytes),"c1","deserialize v5 with container registry");
+            const auto &cts2=p2.bytecode.GetContainerTypes();
+            const bool ok=cts2.size()==4
+                 && cts2[0].kind==ContainerKind::Array && cts2[0].elem==TypeRef(TokenType::Int)
+                 && cts2[1].kind==ContainerKind::Map && cts2[1].key==TypeRef(TokenType::String) && cts2[1].value==TypeRef(TokenType::Int)
+                 && cts2[2].kind==ContainerKind::Set && cts2[2].elem==TypeRef(TokenType::Float)
+                 && cts2[3].kind==ContainerKind::Array && cts2[3].elem.IsContainer() && cts2[3].elem.container_id==0;
+            Report(ok,"c1","container registry roundtrip (incl nested)");
+            const auto &sts=p2.bytecode.GetStructs();
+            Report(sts.size()==1 && sts[0].fields.size()==1 && sts[0].fields[0].type==TypeRef::MakeArray(0),"c1","struct container-typed field roundtrip");
+            std::vector<uint8_t> bytes2;
+            Report(p2.Serialize(bytes2) && bytes2==bytes,"c1","v5 container roundtrip byte-identical");
+        }
+
+        // 反例：容器 elem 引用越界 container_id → Verify type_ok 拒绝。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource("package app; public int main(){ return 1; }") && c.BuildProgram(p);
+            if(built)
+            {
+                ContainerTypeDef cd; cd.kind=ContainerKind::Array; cd.elem=TypeRef::MakeArray(9);   // 越界
+                p.bytecode.GetContainerTypes().push_back(cd);
+                std::vector<uint8_t> bytes;
+                Report(p.Serialize(bytes),"c1","serialize forged out-of-range container elem");
+                Program p2;
+                Report(!p2.Deserialize(bytes),"c1","out-of-range container elem rejected");
+            }
+        }
+
+        // 反例：结构体字段容器类型引用越界 container_id（容器表为空）→ 拒绝。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource("package app; public int main(){ return 1; }") && c.BuildProgram(p);
+            if(built)
+            {
+                StructDef sd; sd.qualified_name="app::Bad";
+                FieldDef f; f.name="items"; f.type=TypeRef::MakeArray(3);   // containers 为空，越界
+                sd.fields.push_back(f);
+                p.bytecode.GetStructs().push_back(sd);
+                std::vector<uint8_t> bytes;
+                Report(p.Serialize(bytes),"c1","serialize forged field container_id");
+                Program p2;
+                Report(!p2.Deserialize(bytes),"c1","out-of-range field container_id rejected");
+            }
+        }
+    }
+
     // ═══ S2：StructHeap 句柄槽表 + 引用计数 + 宿主分配器 ═══
     {
         StructHeap heap;

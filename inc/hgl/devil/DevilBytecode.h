@@ -188,6 +188,24 @@ namespace hgl::devil
         int32_t align=0;      // native 对齐
     };
 
+    // C1：容器种类（与 TokenType::Array/Map/Set 对应；DBCM 以 uint8 序列化）。
+    enum class ContainerKind:uint8_t
+    {
+        Array=0,
+        Map=1,
+        Set=2,
+    };
+
+    // C1：容器类型定义（类型擦除：运行时统一 AstValue 元素；元素类型仅供编译期检查与序列化）。
+    // container_id = 模块容器类型表下标。elem 用于 Array/Set；key/value 用于 Map。
+    struct ContainerTypeDef
+    {
+        ContainerKind kind=ContainerKind::Array;
+        TypeRef elem;   // Array/Set 元素类型
+        TypeRef key;    // Map 键类型（首版 int/string）
+        TypeRef value;  // Map 值类型
+    };
+
     // S5：宿主 native 结构体布局 + 释放回调。字段 offset 为宿主真实内存偏移（offsetof）。
     // 字段顺序必须与脚本 struct 声明顺序一致（VM 以字段下标访问）。
     struct NativeStructInfo
@@ -210,6 +228,7 @@ namespace hgl::devil
         std::vector<GlobalDef> globals;
         std::vector<EnumDef> enums;
         std::vector<StructDef> structs;   // S1：结构体类型注册表（struct_id=下标）
+        std::vector<ContainerTypeDef> containers;   // C1：容器类型注册表（container_id=下标）
 
         // 惰性 native 绑定表：qualified_name → 宿主实现（接管所有权；加载时为空）。
         ankerl::unordered_dense::map<std::string,FuncMap *> native_bindings;
@@ -258,6 +277,15 @@ namespace hgl::devil
             if(id<0 || static_cast<size_t>(id)>=structs.size())
                 return nullptr;
             return &structs[static_cast<size_t>(id)];
+        }
+
+        std::vector<ContainerTypeDef> &GetContainerTypes(){return containers;}
+        const std::vector<ContainerTypeDef> &GetContainerTypes() const{return containers;}
+        const ContainerTypeDef *GetContainerTypeById(int32_t id) const
+        {
+            if(id<0 || static_cast<size_t>(id)>=containers.size())
+                return nullptr;
+            return &containers[static_cast<size_t>(id)];
         }
 
         const SymbolEntry *FindSymbol(const std::string &qualified_name) const;

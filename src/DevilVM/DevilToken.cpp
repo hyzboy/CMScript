@@ -90,6 +90,9 @@ namespace hgl::devil
             case TokenType::Default:            return "default";
             case TokenType::Class:              return "class";
             case TokenType::Struct:             return "struct";
+            case TokenType::Array:              return "array";
+            case TokenType::Map:                return "map";
+            case TokenType::Set:                return "set";
             default:                            return nullptr;
         }//switch
     }

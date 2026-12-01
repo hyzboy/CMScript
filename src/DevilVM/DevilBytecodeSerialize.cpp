@@ -298,14 +298,16 @@ namespace hgl::devil
             return true;
         }
 
-        // v4：类型引用编码为 kind(i32)+struct_id(i32)；v3 仅 kind(i32)，struct_id 恒 -1。
-        // 标量类型 struct_id=-1；结构体类型 kind=Struct 且 struct_id 指向模块结构体表下标。
+        // v5：类型引用编码为 kind(i32)+struct_id(i32)+container_id(i32)；v4 无 container_id；v3 仅 kind。
+        // 标量 struct_id=container_id=-1；Struct 用 struct_id；Array/Map/Set 用 container_id。
         void WriteType(std::vector<uint8_t> &out,const TypeRef &t)
         {
             const int32_t kind=static_cast<int32_t>(t.kind);
             WriteBytes(out,&kind,sizeof(kind));
             const int32_t sid=t.struct_id;
             WriteBytes(out,&sid,sizeof(sid));
+            const int32_t cid=t.container_id;
+            WriteBytes(out,&cid,sizeof(cid));
         }
 
         bool ReadType(const std::vector<uint8_t> &data,size_t &offset,TypeRef &t,uint32_t version)
@@ -323,6 +325,15 @@ namespace hgl::devil
             }
             else
                 t.struct_id=-1;   // v3 无结构体
+            if(version>=5)
+            {
+                int32_t cid=-1;
+                if(!ReadBytes(data,offset,&cid,sizeof(cid)))
+                    return false;
+                t.container_id=cid;
+            }
+            else
+                t.container_id=-1;   // v3/v4 无容器
             return true;
         }
     }
@@ -341,7 +352,7 @@ namespace hgl::devil
     {
         out_data.clear();
         const uint32_t magic=0x4D434244; // DBCM
-        const uint32_t version=4;        // S1：TypeRef(kind+struct_id) 编码 + 结构体类型段
+        const uint32_t version=5;        // C1：TypeRef(kind+struct_id+container_id) 编码 + 容器类型段
         const uint32_t flags=native_imports.empty()?0u:1u; // bit0=含 native 导入
         WriteBytes(out_data,&magic,sizeof(magic));
         WriteBytes(out_data,&version,sizeof(version));
@@ -455,6 +466,18 @@ namespace hgl::devil
             }
         }
 
+        // [8] container_table（C1/v5 新增）：容器类型注册表，container_id=下标。
+        const uint32_t ct_count=static_cast<uint32_t>(containers.size());
+        WriteBytes(out_data,&ct_count,sizeof(ct_count));
+        for(const ContainerTypeDef &cd:containers)
+        {
+            const uint8_t ck=static_cast<uint8_t>(cd.kind);
+            WriteBytes(out_data,&ck,sizeof(ck));
+            WriteType(out_data,cd.elem);
+            WriteType(out_data,cd.key);
+            WriteType(out_data,cd.value);
+        }
+
         return true;
     }
 
@@ -474,14 +497,14 @@ namespace hgl::devil
                 return false;
             if(!ReadBytes(data,offset,&version,sizeof(version)))
                 return false;
-            if(magic!=0x4D434244 || (version!=3 && version!=4))   // v3（标量）/v4（TypeRef+结构体）；拒绝旧 v1/v2
+            if(magic!=0x4D434244 || (version!=3 && version!=4 && version!=5))   // v3（标量）/v4（结构体）/v5（容器）；拒绝旧 v1/v2
                 return false;
             if(!ReadBytes(data,offset,&flags,sizeof(flags)))
                 return false;
 
-            // 类型引用编码宽度：v3=4(kind)，v4=8(kind+struct_id)。count_ok 下界须随版本调整，
-            // 否则用 v4 的较大下界校验 v3 数据会误拒恰好填满缓冲的合法计数。
-            const size_t tsz=(version>=4)?8u:4u;
+            // 类型引用编码宽度：v3=4(kind)，v4=8(kind+struct_id)，v5=12(+container_id)。
+            // count_ok 下界须随版本调整，否则用较大下界校验旧版数据会误拒恰好填满缓冲的合法计数。
+            const size_t tsz=(version>=5)?12u:((version>=4)?8u:4u);
 
             //X6：段计数上界 = 剩余字节 / 最小元素编码尺寸，防伪造巨量计数触发巨额 reserve。
             auto count_ok=[&](uint32_t count,size_t min_elem)->bool
@@ -699,7 +722,7 @@ namespace hgl::devil
                     uint32_t fc=0;
                     if(!ReadBytes(data,offset,&fc,sizeof(fc)))
                         return false;
-                    if(!count_ok(fc,20))   // name(≥4)+type(8)+offset(4)+size(4)
+                    if(!count_ok(fc,12+tsz))   // name(≥4)+type(tsz)+offset(4)+size(4)
                         return false;
                     sd.fields.reserve(fc);
                     for(uint32_t k=0;k<fc;++k)
@@ -718,6 +741,34 @@ namespace hgl::devil
                     if(sd.qualified_name.empty())
                         return false;
                     tmp.structs.push_back(std::move(sd));
+                }
+            }
+
+            // [8] container_table（v5 新增；v3/v4 无此段，containers 保持空）
+            if(version>=5)
+            {
+                uint32_t ct_count=0;
+                if(!ReadBytes(data,offset,&ct_count,sizeof(ct_count)))
+                    return false;
+                if(!count_ok(ct_count,1+3*tsz))   // kind(1)+elem(tsz)+key(tsz)+value(tsz)
+                    return false;
+                tmp.containers.reserve(ct_count);
+                for(uint32_t i=0;i<ct_count;++i)
+                {
+                    ContainerTypeDef cd;
+                    uint8_t ck=0;
+                    if(!ReadBytes(data,offset,&ck,sizeof(ck)))
+                        return false;
+                    if(ck>static_cast<uint8_t>(ContainerKind::Set))
+                        return false;
+                    cd.kind=static_cast<ContainerKind>(ck);
+                    if(!ReadType(data,offset,cd.elem,version))
+                        return false;
+                    if(!ReadType(data,offset,cd.key,version))
+                        return false;
+                    if(!ReadType(data,offset,cd.value,version))
+                        return false;
+                    tmp.containers.push_back(std::move(cd));
                 }
             }
 
@@ -742,6 +793,7 @@ namespace hgl::devil
         globals.swap(tmp.globals);
         enums.swap(tmp.enums);
         structs.swap(tmp.structs);
+        containers.swap(tmp.containers);
         native_bindings.swap(tmp.native_bindings);
         global_bindings.swap(tmp.global_bindings);
         return true;
@@ -763,14 +815,33 @@ namespace hgl::devil
             if(s.package_idx>=packages.size() && !packages.empty())
                 return fail(s.qualified_name,"package_idx out of range");
 
-        // S1：类型引用合法性——Struct 类型的 struct_id 必须落在结构体表内；非结构体不得携带 struct_id。
+        // S1/C1：类型引用合法性——Struct 的 struct_id 落在结构体表内；Array/Map/Set 的 container_id
+        // 落在容器表内；标量两者皆 -1。互斥：Struct 不带 container_id，容器不带 struct_id。
         auto type_ok=[&](const TypeRef &t)->bool
         {
             if(t.kind==TokenType::Struct)
-                return t.struct_id>=0 && static_cast<size_t>(t.struct_id)<structs.size();
-            return t.struct_id<0;
+                return t.struct_id>=0 && static_cast<size_t>(t.struct_id)<structs.size() && t.container_id<0;
+            if(t.IsContainer())
+                return t.container_id>=0 && static_cast<size_t>(t.container_id)<containers.size() && t.struct_id<0;
+            return t.struct_id<0 && t.container_id<0;
         };
         auto struct_ok=[&](int32_t id)->bool{return id>=0 && static_cast<size_t>(id)<structs.size();};
+        // C1：容器类型表合法性——elem/key/value 类型引用须有效（嵌套经全表逐项校验保证）。
+        for(const ContainerTypeDef &cd:containers)
+        {
+            if(cd.kind==ContainerKind::Map)
+            {
+                if(!type_ok(cd.key))
+                    return fail("<container>","invalid map key type ref");
+                if(!type_ok(cd.value))
+                    return fail("<container>","invalid map value type ref");
+            }
+            else
+            {
+                if(!type_ok(cd.elem))
+                    return fail("<container>","invalid container elem type ref");
+            }
+        }
         for(const StructDef &sd:structs)
         {
             if(sd.qualified_name.empty())
