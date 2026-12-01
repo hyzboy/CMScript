@@ -28,6 +28,7 @@ namespace devil
                 case detail::BindType::Float:  return TokenType::Float;
                 case detail::BindType::Double: return TokenType::Double;
                 case detail::BindType::String: return TokenType::String;
+                case detail::BindType::Struct: return TokenType::Struct;
             }
 
             return TokenType::Void;

@@ -20,7 +20,7 @@
 
 namespace hgl::devil
 {
-    bool CallNativeFunc(FuncMap *map,const std::vector<AstValue> &args,std::vector<std::string> &string_list,AstValue &out_value);
+    bool CallNativeFunc(FuncMap *map,const std::vector<AstValue> &args,std::vector<std::string> &string_list,AstValue &out_value,const NativeCallContext *ctx=nullptr);
 
     namespace
     {
@@ -172,6 +172,41 @@ namespace hgl::devil
         if(it==native_bindings.end())
             return nullptr;
         return it->second;
+    }
+
+    int32_t BytecodeModule::BindNativeStruct(const std::string &qualified_name,NativeStructInfo info,bool is_public)
+    {
+        if(qualified_name.empty())
+            return -1;
+
+        int32_t id=-1;
+        for(size_t i=0;i<structs.size();++i)
+        {
+            if(structs[i].qualified_name==qualified_name)
+            {
+                id=static_cast<int32_t>(i);
+                break;
+            }
+        }
+
+        if(id<0)
+        {
+            // 必须绑定脚本已声明的结构体（就地改写布局，保持 struct_id 与已编译字段下标一致）。
+            return -1;
+        }
+        else
+        {
+            // 就地改写脚本声明的 Managed 定义为 Native 布局，保持 struct_id 不变。
+            StructDef &sd=structs[static_cast<size_t>(id)];
+            sd.kind=StructDef::Kind::Native;
+            sd.fields=info.fields;
+            sd.size=info.size;
+            sd.align=info.align;
+            sd.is_public=is_public;
+        }
+
+        native_structs[id]=std::move(info);
+        return id;
     }
 
     bool BytecodeModule::BindGlobalAddress(const std::string &qualified_name,void *addr)
@@ -2067,7 +2102,7 @@ namespace hgl::devil
                     return false;
                 }
                 StructHeap::Slot *slot=struct_heap.Resolve(hv.ToStructHandle());
-                if(!slot || slot->kind!=StructHeap::SlotKind::Managed)
+                if(!slot)
                 {
                     ReleaseVal(hv);
                     error="bytecode get field invalid handle";
@@ -2079,16 +2114,41 @@ namespace hgl::devil
                     error="bytecode get field type mismatch";
                     return false;
                 }
-                if(ins.a<0 || ins.a>=slot->field_count)
+                if(slot->kind==StructHeap::SlotKind::Managed)
                 {
-                    ReleaseVal(hv);
-                    error="bytecode get field index out of range";
-                    return false;
+                    if(ins.a<0 || ins.a>=slot->field_count)
+                    {
+                        ReleaseVal(hv);
+                        error="bytecode get field index out of range";
+                        return false;
+                    }
+                    AstValue *fields=struct_heap.GetFields(hv.ToStructHandle());
+                    PushVal(fields[ins.a]);   // S4：字段值入栈 retain（嵌套 struct 句柄共享实例）
+                    ReleaseVal(hv);           // 释放弹出的对象句柄引用
+                    return true;
                 }
-                AstValue *fields=struct_heap.GetFields(hv.ToStructHandle());
-                PushVal(fields[ins.a]);   // S4：字段值入栈 retain（嵌套 struct 句柄共享实例）
-                ReleaseVal(hv);           // 释放弹出的对象句柄引用
-                return true;
+                // S5：Native 槽按宿主真实偏移读取标量字段（字段顺序须与脚本声明一致）。
+                {
+                    const StructDef *sd=module?module->GetStructById(ins.b):nullptr;
+                    if(!sd || ins.a<0 || static_cast<size_t>(ins.a)>=sd->fields.size())
+                    {
+                        ReleaseVal(hv);
+                        error="bytecode get field index out of range";
+                        return false;
+                    }
+                    const FieldDef &fd=sd->fields[static_cast<size_t>(ins.a)];
+                    void *addr=static_cast<char *>(slot->native_ptr)+fd.offset;
+                    AstValue fv;
+                    if(!ReadHostGlobal(fd.type.kind,addr,fv))
+                    {
+                        ReleaseVal(hv);
+                        error="bytecode get field unsupported native field type";
+                        return false;
+                    }
+                    PushVal(fv);
+                    ReleaseVal(hv);
+                    return true;
+                }
             }
 
             case OpCode::SetField:
@@ -2114,7 +2174,7 @@ namespace hgl::devil
                     return false;
                 }
                 StructHeap::Slot *slot=struct_heap.Resolve(hv.ToStructHandle());
-                if(!slot || slot->kind!=StructHeap::SlotKind::Managed)
+                if(!slot)
                 {
                     ReleaseVal(value);
                     ReleaseVal(hv);
@@ -2128,18 +2188,44 @@ namespace hgl::devil
                     error="bytecode set field type mismatch";
                     return false;
                 }
-                if(ins.a<0 || ins.a>=slot->field_count)
+                if(slot->kind==StructHeap::SlotKind::Managed)
                 {
+                    if(ins.a<0 || ins.a>=slot->field_count)
+                    {
+                        ReleaseVal(value);
+                        ReleaseVal(hv);
+                        error="bytecode set field index out of range";
+                        return false;
+                    }
+                    AstValue *fields=struct_heap.GetFields(hv.ToStructHandle());
+                    ReleaseVal(fields[ins.a]);          // S4：释放旧字段值
+                    fields[ins.a]=std::move(value);     // 转移新值所有权（不 retain）
+                    ReleaseVal(hv);                     // 释放弹出的对象句柄引用
+                    return true;
+                }
+                // S5：Native 槽按宿主真实偏移写入标量字段。
+                {
+                    const StructDef *sd=module?module->GetStructById(ins.b):nullptr;
+                    if(!sd || ins.a<0 || static_cast<size_t>(ins.a)>=sd->fields.size())
+                    {
+                        ReleaseVal(value);
+                        ReleaseVal(hv);
+                        error="bytecode set field index out of range";
+                        return false;
+                    }
+                    const FieldDef &fd=sd->fields[static_cast<size_t>(ins.a)];
+                    void *addr=static_cast<char *>(slot->native_ptr)+fd.offset;
+                    if(!WriteHostGlobal(fd.type.kind,addr,value))
+                    {
+                        ReleaseVal(value);
+                        ReleaseVal(hv);
+                        error="bytecode set field unsupported native field type";
+                        return false;
+                    }
                     ReleaseVal(value);
                     ReleaseVal(hv);
-                    error="bytecode set field index out of range";
-                    return false;
+                    return true;
                 }
-                AstValue *fields=struct_heap.GetFields(hv.ToStructHandle());
-                ReleaseVal(fields[ins.a]);          // S4：释放旧字段值
-                fields[ins.a]=std::move(value);     // 转移新值所有权（不 retain）
-                ReleaseVal(hv);                     // 释放弹出的对象句柄引用
-                return true;
             }
 
             case OpCode::AddLocalConst:
@@ -2618,8 +2704,22 @@ namespace hgl::devil
                     }
                 }
 
+                // S5：从脚本 native 声明取结构体类型信息，供编组与 native 返回入堆。
+                NativeCallContext nctx;
+                nctx.heap=&struct_heap;
+                if(const NativeImport *ni=module->FindNativeImport(name))
+                {
+                    nctx.param_types=&ni->param_types;
+                    if(ni->result_type.IsStruct())
+                    {
+                        nctx.result_struct_id=ni->result_type.struct_id;
+                        if(const NativeStructInfo *nsi=module->GetNativeStructInfo(nctx.result_struct_id))
+                            nctx.result_deleter=nsi->deleter;
+                    }
+                }
+
                 AstValue out;
-                if(!CallNativeFunc(map,arg_buffer,string_list,out))
+                if(!CallNativeFunc(map,arg_buffer,string_list,out,&nctx))
                 {
                     for(const AstValue &av:arg_buffer)
                         ReleaseVal(av);   // S4：错误路径释放转移入缓冲的实参
@@ -2635,7 +2735,9 @@ namespace hgl::devil
                 arg_buffer.clear();
                 string_list.clear();
 
-                PushVal(out);   // S4：native 返回值入栈 retain（S5 可能为 struct 句柄）
+                // S5：struct 返回经 WrapNative 已带 refcount=1，所有权随 out 转移入栈（不再 retain）；
+                // 标量返回 push 无副作用。与 NewStruct 的转移语义一致。
+                value_stack.push_back(std::move(out));
                 return true;
             }
 

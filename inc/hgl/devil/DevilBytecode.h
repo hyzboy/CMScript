@@ -14,6 +14,15 @@ namespace hgl::devil
     class Module;
     struct FuncMap;
 
+    // S5：native 调用的结构体编组上下文（由 VM 从脚本 native 声明 + 宿主注册表填充）。
+    struct NativeCallContext
+    {
+        StructHeap *heap=nullptr;                 // 解析句柄 / 包装 native 返回
+        int32_t result_struct_id=-1;              // 返回结构体全局 id（-1=非结构体）
+        void (*result_deleter)(void *)=nullptr;   // native 返回槽的宿主释放回调
+        const std::vector<TypeRef> *param_types=nullptr;  // 脚本声明的形参类型（取 struct_id）
+    };
+
     enum class OpCode : uint8_t
     {
         Nop,
@@ -179,6 +188,16 @@ namespace hgl::devil
         int32_t align=0;      // native 对齐
     };
 
+    // S5：宿主 native 结构体布局 + 释放回调。字段 offset 为宿主真实内存偏移（offsetof）。
+    // 字段顺序必须与脚本 struct 声明顺序一致（VM 以字段下标访问）。
+    struct NativeStructInfo
+    {
+        int32_t size=0;
+        int32_t align=0;
+        std::vector<FieldDef> fields;
+        void (*deleter)(void *)=nullptr;   // null 表示宿主自行管理内存，堆不释放
+    };
+
     class BytecodeModule
     {
         Module *host_module=nullptr;
@@ -197,6 +216,9 @@ namespace hgl::devil
 
         // 阶段9：宿主全局地址绑定表 qualified_name → 宿主内存（不接管所有权；加载时为空）。
         ankerl::unordered_dense::map<std::string,void *> global_bindings;
+
+        // S5：宿主 native 结构体注册表 struct_id → 布局/释放回调（加载时为空，宿主 BindNativeStruct 填充）。
+        ankerl::unordered_dense::map<int32_t,NativeStructInfo> native_structs;
 
     public:
         void SetHostModule(Module *module){host_module=module;}
@@ -244,6 +266,16 @@ namespace hgl::devil
         // 惰性 native 绑定：始终接管 map 所有权；空名/重名返回 false 并释放 map。
         bool BindNativeMap(const std::string &qualified_name,FuncMap *map);
         FuncMap *GetNativeBinding(const std::string &qualified_name) const;
+
+        // S5：注册宿主 native 结构体。若同名 StructDef 已存在（脚本声明），就地改写为 Native
+        // 布局（保持 struct_id 不变，使已编译的 GetField/SetField 下标仍有效）；否则追加新 StructDef。
+        // 返回全局 struct_id；空名返回 -1。字段顺序须与脚本声明一致。
+        int32_t BindNativeStruct(const std::string &qualified_name,NativeStructInfo info,bool is_public=false);
+        const NativeStructInfo *GetNativeStructInfo(int32_t struct_id) const
+        {
+            auto it=native_structs.find(struct_id);
+            return it==native_structs.end()?nullptr:&it->second;
+        }
         // 阶段9：宿主全局地址绑定（不接管所有权）；空名/空址/重名返回 false。
         bool BindGlobalAddress(const std::string &qualified_name,void *addr);
         void *GetGlobalAddress(const std::string &qualified_name) const;

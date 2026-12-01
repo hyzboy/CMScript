@@ -32,7 +32,8 @@ namespace hgl::devil
             UInt64,
             Float,
             Double,
-            String
+            String,
+            Struct
         };
 
         template<typename>
@@ -60,6 +61,10 @@ namespace hgl::devil
         template<> struct BindTypeTraits<double>        { static constexpr BindType value = BindType::Double; };
         template<> struct BindTypeTraits<char *>        { static constexpr BindType value = BindType::String; };
         template<> struct BindTypeTraits<const char *>  { static constexpr BindType value = BindType::String; };
+
+        // S5：宿主结构体指针（NativeT*）编组为 Struct。char*/const char* 的显式特化更特化，仍走 String。
+        // 具体 struct_id 不在编译期 traits 中携带，而由脚本 native 声明的 TypeRef 在运行期提供。
+        template<typename T> struct BindTypeTraits<T *> { static constexpr BindType value = BindType::Struct; };
 
         template<typename T>
         constexpr BindType BindTypeOf()

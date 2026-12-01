@@ -10,7 +10,7 @@ namespace hgl::devil
 {
     namespace
     {
-        bool SetParamFromValue(SystemFuncParam &out_param,TokenType expected,const AstValue &value,std::vector<std::string> &string_list)
+        bool SetParamFromValue(SystemFuncParam &out_param,TokenType expected,const AstValue &value,std::vector<std::string> &string_list,StructHeap *heap,int32_t struct_id)
         {
             switch(expected)
             {
@@ -46,13 +46,26 @@ namespace hgl::devil
                     out_param.str=const_cast<char *>(string_list.back().c_str());
                     return true;
                 }
+                case TokenType::Struct:
+                {
+                    // S5：仅 Native 槽可按真实指针传给宿主；Managed 槽无宿主布局，拒绝（宿主改用句柄访问器）。
+                    if(!heap || value.type!=TokenType::Struct || value.IsNullStruct())
+                        return false;
+                    StructHeap::Slot *slot=heap->Resolve(value.ToStructHandle());
+                    if(!slot || slot->kind!=StructHeap::SlotKind::Native)
+                        return false;
+                    if(struct_id>=0 && static_cast<int32_t>(slot->type_id)!=struct_id)
+                        return false;
+                    out_param.void_pointer=slot->native_ptr;
+                    return true;
+                }
                 default:
                     return false;
             }
         }
     }
 
-    bool CallNativeFunc(FuncMap *map,const std::vector<AstValue> &args,std::vector<std::string> &string_list,AstValue &out_value)
+    bool CallNativeFunc(FuncMap *map,const std::vector<AstValue> &args,std::vector<std::string> &string_list,AstValue &out_value,const NativeCallContext *ctx)
     {
         const size_t param_count=map->param.size();
         if(args.size()!=param_count)
@@ -77,7 +90,10 @@ namespace hgl::devil
 
         for(size_t i=0;i<param_count;++i)
         {
-            if(!SetParamFromValue(params[i+offset],map->param[i],args[i],string_list))
+            int32_t sid=-1;
+            if(ctx && ctx->param_types && i<ctx->param_types->size() && (*ctx->param_types)[i].IsStruct())
+                sid=(*ctx->param_types)[i].struct_id;
+            if(!SetParamFromValue(params[i+offset],map->param[i],args[i],string_list,ctx?ctx->heap:nullptr,sid))
                 return false;
         }
 
@@ -205,6 +221,25 @@ namespace hgl::devil
             char *ret=nullptr;
             map->Call(call_args,param_size,&ret);
             out_value=AstValue::MakeString(ret?ret:"");
+            return true;
+        }
+
+        if(map->result==TokenType::Struct)
+        {
+            // S5：宿主返回 native 指针 → WrapNative 入堆（refcount=1，所有权随 out_value 转移给 VM）。
+            void *ret=nullptr;
+            map->Call(call_args,param_size,&ret);
+            if(!ctx || !ctx->heap || ctx->result_struct_id<0)
+                return false;
+            if(!ret)
+            {
+                out_value=AstValue::MakeStruct(0);   // null 结构体
+                return true;
+            }
+            uint64_t h=ctx->heap->WrapNative(ctx->result_struct_id,ret,ctx->result_deleter);
+            if(h==0)
+                return false;
+            out_value=AstValue::MakeStruct(h);
             return true;
         }
 

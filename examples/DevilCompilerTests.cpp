@@ -9,6 +9,7 @@
 #include <iostream>
 #include <string>
 #include <cstring>
+#include <cstddef>
 #include <initializer_list>
 #include <type_traits>
 
@@ -97,6 +98,26 @@ namespace
     int64_t  HostAdd64(int64_t a,int64_t b){ return a+b; }
     uint64_t HostMul64(uint64_t a,uint64_t b){ return a*b; }
     double   HostHalf(double x){ return x*0.5; }
+
+    // S5：宿主 native 结构体（供 BindNativeStruct + BindNative 编组）。
+    struct HostVec{ int x; int y; };
+    int g_s5_freed=0;
+    HostVec *HostMakeVec(int x,int y){ HostVec *v=new HostVec; v->x=x; v->y=y; return v; }
+    int      HostVecSum(HostVec *v){ return v?v->x+v->y:0; }
+    void     HostVecSetX(HostVec *v,int val){ if(v) v->x=val; }
+    HostVec *HostNullVec(){ return nullptr; }
+    void     HostFreeVec(void *p){ delete static_cast<HostVec *>(p); ++g_s5_freed; }
+
+    NativeStructInfo MakeVecInfo()
+    {
+        NativeStructInfo info;
+        info.size=static_cast<int32_t>(sizeof(HostVec));
+        info.align=static_cast<int32_t>(alignof(HostVec));
+        info.fields.push_back(FieldDef{"x",TokenType::Int,static_cast<int32_t>(offsetof(HostVec,x)),static_cast<int32_t>(sizeof(int))});
+        info.fields.push_back(FieldDef{"y",TokenType::Int,static_cast<int32_t>(offsetof(HostVec,y)),static_cast<int32_t>(sizeof(int))});
+        info.deleter=&HostFreeVec;
+        return info;
+    }
 
     bool HasCallNativeConst(const BytecodeFunction *f,const char *name)
     {
@@ -2646,6 +2667,147 @@ int main()
         }
         else
             Report(false,"s4","global struct decl builds");
+    }
+
+    // ═══ S5：宿主 native 结构体绑定与编组（运行级）═══
+    // 脚本声明 struct（managed 布局）→ 宿主 BindNativeStruct 以真实 offsetof 布局原地改写为 Native
+    // （struct_id 不变，已编译字段下标仍有效）。native 函数返回/接收 NativeT* 编组为 Struct 句柄；
+    // 字段顺序须与脚本声明一致；Native 类型不可 NewStruct；managed 实例不可按指针传 native。
+    {
+        // native 返回结构体 → 字段读取往返；帧弹出释放并触发宿主 deleter。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct NVec{ int x; int y; }"
+            "public native NVec make_vec(int a,int b);"
+            "public int main(){ NVec v=make_vec(3,4); return v.x+v.y; }") && c.BuildProgram(p);
+        Report(built,"s5","build native struct return",built?nullptr:"built=false");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            const int32_t sid=mod.BindNativeStruct("p::NVec",MakeVecInfo());
+            Report(sid>=0,"s5","bind native struct layout");
+            Report(BindNative(mod,"p::make_vec",&HostMakeVec),"s5","bind native make_vec");
+            g_s5_freed=0;
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("p::main",{});
+            Report(ran && vm.GetLastResult().ToInt()==7,"s5","native struct field read round-trip",ran?nullptr:vm.GetError().c_str());
+            Report(vm.GetStructHeap().GetLiveCount()==0,"s5","native struct freed on frame pop");
+            Report(g_s5_freed==1,"s5","native deleter invoked on release");
+        }
+    }
+    {
+        // native 结构体实参传递：vec_sum(NVec) 收到真实宿主指针。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct NVec{ int x; int y; }"
+            "public native NVec make_vec(int a,int b);"
+            "public native int vec_sum(NVec v);"
+            "public int main(){ NVec v=make_vec(3,4); return vec_sum(v); }") && c.BuildProgram(p);
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            mod.BindNativeStruct("p::NVec",MakeVecInfo());
+            BindNative(mod,"p::make_vec",&HostMakeVec);
+            BindNative(mod,"p::vec_sum",&HostVecSum);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("p::main",{});
+            Report(ran && vm.GetLastResult().ToInt()==7,"s5","native struct param passing",ran?nullptr:vm.GetError().c_str());
+            Report(vm.GetStructHeap().GetLiveCount()==0,"s5","native param struct freed");
+        }
+        else Report(false,"s5","build native struct param");
+    }
+    {
+        // 脚本侧 SetField 写 Native 槽：按宿主偏移写入 v.x=9。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct NVec{ int x; int y; }"
+            "public native NVec make_vec(int a,int b);"
+            "public int main(){ NVec v=make_vec(3,4); v.x=9; return v.x+v.y; }") && c.BuildProgram(p);
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            mod.BindNativeStruct("p::NVec",MakeVecInfo());
+            BindNative(mod,"p::make_vec",&HostMakeVec);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("p::main",{});
+            Report(ran && vm.GetLastResult().ToInt()==13,"s5","native field write via SetField",ran?nullptr:vm.GetError().c_str());
+        }
+        else Report(false,"s5","build native field write");
+    }
+    {
+        // native setter 写宿主内存：set_x(v,9) 后脚本读 v.x==9。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct NVec{ int x; int y; }"
+            "public native NVec make_vec(int a,int b);"
+            "public native void set_x(NVec v,int val);"
+            "public int main(){ NVec v=make_vec(3,4); set_x(v,9); return v.x; }") && c.BuildProgram(p);
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            mod.BindNativeStruct("p::NVec",MakeVecInfo());
+            BindNative(mod,"p::make_vec",&HostMakeVec);
+            BindNative(mod,"p::set_x",&HostVecSetX);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("p::main",{});
+            Report(ran && vm.GetLastResult().ToInt()==9,"s5","native setter writes host memory",ran?nullptr:vm.GetError().c_str());
+        }
+        else Report(false,"s5","build native setter");
+    }
+    {
+        // Native 类型不可零初始化 NewStruct（须由 native 函数返回）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct NVec{ int x; int y; }"
+            "public int main(){ NVec v; return 0; }") && c.BuildProgram(p);
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            mod.BindNativeStruct("p::NVec",MakeVecInfo());
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("p::main",{});
+            Report(!ran && vm.GetError().find("new struct on native type")!=std::string::npos,
+                   "s5","NewStruct on native type rejected",vm.GetError().c_str());
+        }
+        else Report(false,"s5","build native zero-init rejection");
+    }
+    {
+        // native 返回 null 指针 → null 结构体句柄（不包裹、不释放）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct NVec{ int x; int y; }"
+            "public native NVec null_vec();"
+            "public NVec main(){ return null_vec(); }") && c.BuildProgram(p);
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            mod.BindNativeStruct("p::NVec",MakeVecInfo());
+            BindNative(mod,"p::null_vec",&HostNullVec);
+            g_s5_freed=0;
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("p::main",{});
+            Report(ran && vm.GetLastResult().IsNullStruct() && vm.GetStructHeap().GetLiveCount()==0 && g_s5_freed==0,
+                   "s5","null native return yields null struct",ran?nullptr:vm.GetError().c_str());
+        }
+        else Report(false,"s5","build null native return");
+    }
+    {
+        // 未知结构体名绑定被拒（返回 -1）。
+        Compiler c; Program p;
+        const bool built=c.AddSource("package p; struct NVec{ int x; int y; } public int main(){ return 0; }") && c.BuildProgram(p);
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            Report(mod.BindNativeStruct("p::NoSuch",MakeVecInfo())<0,"s5","bind unknown struct rejected");
+        }
+        else Report(false,"s5","build unknown struct bind");
     }
 
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;

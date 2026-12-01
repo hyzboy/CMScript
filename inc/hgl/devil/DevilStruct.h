@@ -86,4 +86,24 @@ namespace hgl::devil
         // 预留 tracing GC 钩子（本轮不实现）：未来 Mark/Sweep/EnumerateRoots/TraceSlot
         // 将复用 Slot.mark 与槽表遍历；当前回收完全由 Retain/Release 引用计数驱动。
     };
+
+    // S5：宿主侧 managed 结构体访问器。managed 实例无宿主内存布局，不能按 NativeT* 编组；
+    // 宿主改用本访问器按句柄读写字段数组。写入 struct 值字段时须自行 Retain 新值 / Release 旧值
+    // （与 VM SetField 所有权语义一致）；标量字段直接赋值即可。
+    struct DevilStructRef
+    {
+        uint64_t handle=0;
+        StructHeap *heap=nullptr;
+
+        DevilStructRef()=default;
+        DevilStructRef(uint64_t h,StructHeap *hp):handle(h),heap(hp){}
+
+        bool IsValid() const{return heap && heap->Resolve(handle)!=nullptr;}
+        int32_t FieldCount() const
+        {
+            StructHeap::Slot *s=heap?heap->Resolve(handle):nullptr;
+            return s?s->field_count:0;
+        }
+        AstValue *Fields() const{return heap?heap->GetFields(handle):nullptr;}
+    };
 }
