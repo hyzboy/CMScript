@@ -159,6 +159,11 @@ if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8)
 	add_custom_target(DevilCallX64 DEPENDS ${DEVIL_VM_CALLX64_OBJ})
 	set(DEVIL_VM_CALLX64_TARGET DevilCallX64 PARENT_SCOPE)
 	list(APPEND DEVIL_VM_CORE_FILES ${DEVIL_VM_CALLX64_OBJ})
+elseif(NOT WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"))
+	# Linux/Unix x64（SysV AMD64 ABI）原生调用 thunk：GccCallX64.cpp 内联汇编，
+	# 与 Windows 的 MicrosoftCallX64.asm 平台互斥，严禁跨平台混用（见文件头平台边界注释）。
+	# 内联汇编随 .cpp 编译，无需 enable_language(ASM)。待 Linux/CI 验证。
+	list(APPEND DEVIL_VM_CORE_FILES ${CMAKE_CURRENT_SOURCE_DIR}/GccCallX64.cpp)
 endif()
 
 set(DEVILSCRIPT_SOURCE

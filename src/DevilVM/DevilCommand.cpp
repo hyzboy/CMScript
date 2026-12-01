@@ -20,7 +20,10 @@ namespace devil
         return(true);
     }
 #elif HGL_CPU == HGL_CPU_X86_64
-    extern "C" void *CallX64(void *func,int argc,const void *argv, const void *argv_float);
+    //param_size_bytes 为参数区总字节数。Windows（MicrosoftCallX64.asm）：argv/argv_float 为同一
+    //声明序共享数组，按位置装填 rcx/rdx/r8/r9 与 xmm0-3；Linux/Unix（GccCallX64.cpp）：argv 为
+    //[6 整数槽][8 浮点槽][溢出(声明序)] 的 SysV 分类布局（≥112 字节），argv_float 不使用。
+    extern "C" void *CallX64(void *func,int param_size_bytes,const void *argv, const void *argv_float);
     extern "C" uint64_t GetReturnedDouble();
     extern "C" uint32_t GetReturnedFloat();
 

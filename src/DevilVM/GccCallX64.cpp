@@ -1,101 +1,102 @@
-﻿#include <cstdint>
-#include <hgl/platform/Platform.h>
+// Copyright (c) 2008-2013, Bitdefender S.R.L.
+// Originally derived from Bitdefender asmlib (https://github.com/bitdefender/asmlib);
+// the call thunk below has been rewritten for this project's SysV argument layout.
+//
+// ⚠ 平台边界（项目约定，勿改）：
+//   · MicrosoftCallX64.asm 仅服务 Windows（MS x64 ABI：rcx/rdx/r8/r9 按位置分配，argv/argv_float 共享数组）。
+//   · 本文件仅服务 Linux/Unix x64（SysV AMD64 ABI：整数/浮点寄存器按种类独立分配）。
+//   严禁把本文件改成 Windows 参数传递方式；严禁在 Windows 构建中编译/链接本文件。
+//   CMake 仅在非 WIN32 的 x64 GCC/Clang 下将本文件加入 devil_vm。
+//
+// CallX64 签名与 Windows 侧一致：
+//   void *CallX64(void *func,int param_size_bytes,const void *argv,const void *argv_float)
+// Linux 侧 argv 布局（由 DevilBytecodeNative.cpp 按 SysV 规则打包，argv_float 不使用）：
+//   [0..5]   整数类参数槽 → rdi/rsi/rdx/rcx/r8/r9（不足 6 个补零）
+//   [6..13]  浮点类参数槽 → xmm0..xmm7（不足 8 个补零）
+//   [14..]   超出寄存器容量的溢出参数，按声明序 → 栈
+//   param_size_bytes = 槽位总数×8（恒 ≥112）。thunk 无条件装填全部 14 个寄存器槽，
+//   未使用的寄存器对被调函数无害。
+//
+// 返回值：整数类经 RAX 返回；浮点类在 call 返回后立即把 xmm0 低 64 位捕获到
+// g_returned_fp，由 GetReturnedDouble/GetReturnedFloat 取回——避免两次调用之间
+// 编译器生成的指令破坏 xmm0。
 
-/*
- * Implements the AMD64 calling convention for gcc-based 64bit Unices
- *
- * Author: Ionut "gargltk" Leonte <ileonte@bitdefender.com>
- *
- * Initial author: niteice
- */
+#include <cstdint>
 
-using namespace hgl;
+#if defined(_WIN32) || !defined(__x86_64__) || !(defined(__GNUC__) || defined(__clang__))
+    #error "GccCallX64.cpp 仅服务 Linux/Unix x64（SysV ABI）；Windows 请用 MicrosoftCallX64.asm，禁止跨平台混用。"
+#endif
 
-typedef uint64_t ( *funcptr_t )( void );
+static uint64_t g_returned_fp=0;    //CallX64 返回后 xmm0 的低 64 位（float/double 返回值）
 
-static uint64_t __attribute__((noinline)) CallX64(const uint64_t *args, int cnt, funcptr_t func, uint64_t &retQW2, bool returnFloat)
+extern "C" void *CallX64(void *func,int param_size_bytes,const void *argv,const void * /*argv_float*/)
 {
-    uint64_t retQW1;
+    const uint64_t *args=static_cast<const uint64_t *>(argv);
+    const int slots=param_size_bytes/8;
+    const int overflow=slots>14?slots-14:0;
+    uint64_t ret=0;
 
-    // Reference: http://www.x86-64.org/documentation/abi.pdf
+    __asm__ __volatile__(
+        "pushq %%r15\n\t"                       //保存调用方 r15（SysV callee-saved）
+        "movq %%rsp, %%r15\n\t"                 //r15 = 栈恢复点
+        "movq %[args], %%r10\n\t"               //r10 = args（输入操作数须在被破坏前消费）
+        "movq %[func], %%r11\n\t"               //r11 = func
+        "movl %[ovf], %%r8d\n\t"                //r8d = 溢出槽数
 
-    __asm__ __volatile__ (
+        //分配溢出栈区：跳过 128 字节红区并绝对 16 对齐（SysV 要求 call 时 rsp%16==0）
+        "movq %%r8, %%rax\n\t"
+        "shlq $3, %%rax\n\t"                    //rax = overflow*8
+        "addq $128, %%rax\n\t"
+        "movq %%rsp, %%rcx\n\t"
+        "subq %%rax, %%rcx\n\t"
+        "andq $-16, %%rcx\n\t"
+        "movq %%rcx, %%rsp\n\t"
 
-        "  movq %0, %%rcx \n"   // rcx = cnt
-        "  movq %1, %%r10 \n"   // r10 = args
-        "  movq %2, %%r11 \n"   // r11 = func
+        //前向复制溢出槽到 [rsp..]（首个溢出参数在最低地址，符合 SysV 栈参声明序）
+        "testl %%r8d, %%r8d\n\t"
+        "jz 2f\n\t"
+        "movq %%r8, %%rdx\n\t"
+        "shlq $3, %%rdx\n\t"                    //rdx = 溢出字节数（循环上界）
+        "xorl %%ecx, %%ecx\n\t"
+        "1:\n\t"
+        "movq 112(%%r10,%%rcx), %%rax\n\t"
+        "movq %%rax, (%%rsp,%%rcx)\n\t"
+        "addq $8, %%rcx\n\t"
+        "cmpq %%rdx, %%rcx\n\t"
+        "jb 1b\n\t"
+        "2:\n\t"
 
-    // Backup stack pointer in R15 that is guaranteed to maintain its value over function calls
-        "  movq %%rsp, %%r15 \n"
+        //整数类寄存器（rdi/rsi/rdx/rcx/r8/r9）
+        "movq 0(%%r10), %%rdi\n\t"
+        "movq 8(%%r10), %%rsi\n\t"
+        "movq 16(%%r10), %%rdx\n\t"
+        "movq 24(%%r10), %%rcx\n\t"
+        "movq 32(%%r10), %%r8\n\t"
+        "movq 40(%%r10), %%r9\n\t"
+        //浮点类寄存器（xmm0..xmm7）
+        "movsd 48(%%r10), %%xmm0\n\t"
+        "movsd 56(%%r10), %%xmm1\n\t"
+        "movsd 64(%%r10), %%xmm2\n\t"
+        "movsd 72(%%r10), %%xmm3\n\t"
+        "movsd 80(%%r10), %%xmm4\n\t"
+        "movsd 88(%%r10), %%xmm5\n\t"
+        "movsd 96(%%r10), %%xmm6\n\t"
+        "movsd 104(%%r10), %%xmm7\n\t"
+        "movb $8, %%al\n\t"                     //变参上界：8 个向量寄存器（非变参被调函数忽略）
+        "call *%%r11\n\t"
 
-    // Skip the first 128 bytes on the stack frame, called "red zone",
-    // that might be used by the compiler to store temporary values
-        "  sub $128, %%rsp \n"
+        "movq %%xmm0, g_returned_fp(%%rip)\n\t" //立即捕获浮点返回，防止后续指令破坏 xmm0
+        "movq %%rax, %[ret]\n\t"
+        "movq %%r15, %%rsp\n\t"
+        "popq %%r15\n\t"
+        : [ret] "=r" (ret)
+        : [args] "r" (args), [func] "r" (func), [ovf] "r" (overflow)
+        : "rax","rcx","rdx","rsi","rdi","r8","r9","r10","r11","r15",
+          "xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7","memory","cc"
+    );
 
-    // Make sure the stack pointer will be aligned to 16 bytes when the function is called
-        "  movq %%rcx, %%rdx \n"
-        "  salq $3, %%rdx \n"
-        "  movq %%rsp, %%rax \n"
-        "  sub %%rdx, %%rax \n"
-        "  and $15, %%rax \n"
-        "  sub %%rax, %%rsp \n"
-
-    // Push the stack parameters, i.e. the arguments that won't be loaded into registers
-        "  movq %%rcx, %%rsi \n"
-        "  testl %%esi, %%esi \n"
-        "  jle endstack \n"
-        "  subl $1, %%esi \n"
-        "  xorl %%edx, %%edx \n"
-        "  leaq 8(, %%rsi, 8), %%rcx \n"
-        "loopstack: \n"
-        "  movq 112(%%r10, %%rdx), %%rax \n"
-        "  pushq %%rax \n"
-        "  addq $8, %%rdx \n"
-        "  cmpq %%rcx, %%rdx \n"
-        "  jne loopstack \n"
-        "endstack: \n"
-
-    // Populate integer and floating point parameters
-        "  movq %%r10, %%rax \n"
-        "  mov     (%%rax), %%rdi \n"
-        "  mov    8(%%rax), %%rsi \n"
-        "  mov   16(%%rax), %%rdx \n"
-        "  mov   24(%%rax), %%rcx \n"
-        "  mov   32(%%rax), %%r8 \n"
-        "  mov   40(%%rax), %%r9 \n"
-        "  add   $48, %%rax \n"
-        "  movsd   (%%rax), %%xmm0 \n"
-        "  movsd  8(%%rax), %%xmm1 \n"
-        "  movsd 16(%%rax), %%xmm2 \n"
-        "  movsd 24(%%rax), %%xmm3 \n"
-        "  movsd 32(%%rax), %%xmm4 \n"
-        "  movsd 40(%%rax), %%xmm5 \n"
-        "  movsd 48(%%rax), %%xmm6 \n"
-        "  movsd 56(%%rax), %%xmm7 \n"
-
-    // Call the function
-        "  call *%%r11 \n"
-
-    // Restore stack pointer
-        "  mov %%r15, %%rsp \n"
-
-    // Put return value in retQW1 and retQW2, using either RAX:RDX or XMM0:XMM1 depending on type of return value
-        "  movl %5, %%ecx \n"
-        "  testb %%cl, %%cl \n"
-        "  je intret \n"
-        "  lea %3, %%rax \n"
-        "  movq %%xmm0, (%%rax) \n"
-        "  lea %4, %%rdx \n"
-        "  movq %%xmm1, (%%rdx) \n"
-        "  jmp endcall \n"
-        "intret: \n"
-        "  movq %%rax, %3 \n"
-        "  movq %%rdx, %4 \n"
-        "endcall: \n"
-
-        : : "r" (static_cast<uint64_t>(cnt)), "r" (args), "r" (func), "m" (retQW1), "m" (retQW2), "m" (returnFloat)
-        : "%xmm0", "%xmm1", "%xmm2", "%xmm3", "%xmm4", "%xmm5", "%xmm6", "%xmm7",
-          "%rdi", "%rsi", "%rax", "%rdx", "%rcx", "%r8", "%r9", "%r10", "%r11", "%r15");
-
-    return retQW1;
+    return reinterpret_cast<void *>(static_cast<uintptr_t>(ret));
 }
+
+extern "C" uint64_t GetReturnedDouble(){ return g_returned_fp; }
+extern "C" uint32_t GetReturnedFloat(){ return static_cast<uint32_t>(g_returned_fp); }

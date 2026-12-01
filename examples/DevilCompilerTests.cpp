@@ -86,6 +86,10 @@ namespace
     int HostThreeStr(const char *a,const char *b,const char *c){ return static_cast<int>(std::strlen(a)*10000+std::strlen(b)*100+std::strlen(c)); }
     double HostMix(int i,const char *s,double f){ return i+static_cast<double>(std::strlen(s))+f; }
     int HostSum3(int a,int b,int c){ return a+b+c; }
+    double HostMixIF(int a,float b){ return a+b; }
+    double HostMixFI(float a,int b){ return a+b; }
+    int HostSum7(int a,int b,int c,int d,int e,int f,int g){ return a+b+c+d+e+f+g; }
+    double HostSum5D(double a,double b,double c,double d,double e){ return a+b+c+d+e; }
     bool HostYes(){ return true; }
     bool HostNo(){ return false; }
 
@@ -2025,6 +2029,36 @@ int main()
     // 反例：本地枚举未知成员仍解析期报错（保持单文件行为）
     ExpectBuild("p7 local enum unknown member still parse error",
         {"package p; enum E:int{ A=1 }; public int f(){ return E.Z; }"},false,"unknown enum value");
+
+    // ── 阶段8：native ABI 参数装填（Windows 按位置 / Linux SysV 按种类；混合序与寄存器溢出）──
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package app;"
+            "public native double mif(int a,float b);"
+            "public native double mfi(float a,int b);"
+            "public native int s7(int a,int b,int c,int d,int e,int f,int g);"
+            "public native double s5d(double a,double b,double c,double d,double e);"
+            "public double fa(){ return mif(3,1.5); }"
+            "public double fb(){ return mfi(1.5,3); }"
+            "public int fc(){ return s7(1,2,3,4,5,6,7); }"
+            "public double fd(){ return s5d(1.0,2.0,3.0,4.0,5.0); }") && c.BuildProgram(p);
+        Report(built,"p8","build native ABI program");
+        if(built)
+        {
+            VM vm; vm.Load(p);
+            Report(vm.BindNative("app::mif",&HostMixIF),"p8","bind mif");
+            Report(vm.BindNative("app::mfi",&HostMixFI),"p8","bind mfi");
+            Report(vm.BindNative("app::s7",&HostSum7),"p8","bind s7");
+            Report(vm.BindNative("app::s5d",&HostSum5D),"p8","bind s5d");
+            Context *ctx=vm.CreateContext();
+            Report(ctx->Call("app::fa").ToDouble()==4.5,"p8","int+float order (mif)");
+            Report(ctx->Call("app::fb").ToDouble()==4.5,"p8","float+int order (mfi)");
+            Report(ctx->Call("app::fc").ToInt()==28,"p8","7 int params (register overflow)");
+            Report(ctx->Call("app::fd").ToDouble()==15.0,"p8","5 double params (float regs)");
+            delete ctx;
+        }
+    }
 
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;
     return g_fail==0?0:1;
