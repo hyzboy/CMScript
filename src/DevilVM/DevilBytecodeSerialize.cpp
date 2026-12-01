@@ -117,6 +117,16 @@ namespace hgl::devil
                     WriteBytes(out,&h,sizeof(h));
                     return true;
                 }
+                case TokenType::Array:
+                case TokenType::Map:
+                case TokenType::Set:
+                {
+                    // C2：容器句柄（u64）。DBCM 常量/全局仅允许 null 容器（句柄 0）；
+                    // 运行期实例由 DBCS v3 状态序列化（C7）按原 index/generation 重建。
+                    const uint64_t h=value.ToContainerHandle();
+                    WriteBytes(out,&h,sizeof(h));
+                    return true;
+                }
                 case TokenType::Void:
                     return true;
                 default:
@@ -207,6 +217,18 @@ namespace hgl::devil
                     if(!ReadBytes(data,offset,&h,sizeof(h)))
                         return false;
                     out_value=AstValue::MakeStruct(h);
+                    return true;
+                }
+                case TokenType::Array:
+                case TokenType::Map:
+                case TokenType::Set:
+                {
+                    uint64_t h=0;
+                    if(!ReadBytes(data,offset,&h,sizeof(h)))
+                        return false;
+                    out_value=(tt==TokenType::Array)?AstValue::MakeArray(h)
+                             :(tt==TokenType::Map)?AstValue::MakeMap(h)
+                             :AstValue::MakeSet(h);
                     return true;
                 }
                 case TokenType::Void:

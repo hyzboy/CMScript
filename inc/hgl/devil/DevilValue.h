@@ -48,6 +48,11 @@ namespace hgl::devil
         // S2：结构体实例句柄（slot index|generation 编码于 data.u64）；0 表示 null 结构体。
         // 句柄为普通值拷贝，不自动 retain；引用计数由 VM 在明确站点维护（见 DevilStruct.h）。
         static AstValue MakeStruct(uint64_t handle);
+        // C2：容器实例句柄（array/map/set），编码同 struct（index|generation 于 data.u64）；0=null。
+        // 句柄为普通值拷贝，不自动 retain；引用计数由 VM/容器在明确站点维护（见 DevilStruct.h）。
+        static AstValue MakeArray(uint64_t handle);
+        static AstValue MakeMap(uint64_t handle);
+        static AstValue MakeSet(uint64_t handle);
 
         bool IsNumeric() const;
         bool ToBool() const;
@@ -60,6 +65,9 @@ namespace hgl::devil
         std::string ToString() const;
         uint64_t ToStructHandle() const;   // 仅 Struct 标签有意义
         bool IsNullStruct() const;         // Struct 标签且句柄为 0
+        uint64_t ToContainerHandle() const;   // Array/Map/Set 标签有意义
+        bool IsContainer() const;             // tag ∈ {Array,Map,Set}
+        bool IsNullContainer() const;         // 容器标签且句柄为 0
     };
 }
 

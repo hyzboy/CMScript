@@ -269,17 +269,21 @@ namespace hgl::devil
         return nullptr;
     }
 
-    // ── S4：struct 句柄引用计数显式管理点 ──────────────────────────────────
+    // ── S4/C2：实例句柄（struct + array/map/set）引用计数显式管理点 ──────────
     void BytecodeVM::RetainVal(const AstValue &v)
     {
         if(v.type==TokenType::Struct && !v.IsNullStruct())
             struct_heap.Retain(v.ToStructHandle());
+        else if(v.IsContainer() && !v.IsNullContainer())
+            struct_heap.Retain(v.ToContainerHandle());
     }
 
     void BytecodeVM::ReleaseVal(const AstValue &v)
     {
         if(v.type==TokenType::Struct && !v.IsNullStruct())
             struct_heap.Release(v.ToStructHandle());
+        else if(v.IsContainer() && !v.IsNullContainer())
+            struct_heap.Release(v.ToContainerHandle());
     }
 
     void BytecodeVM::PushVal(const AstValue &v)

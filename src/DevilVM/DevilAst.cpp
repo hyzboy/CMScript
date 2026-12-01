@@ -15,6 +15,9 @@ namespace hgl::devil
     AstValue AstValue::MakeDouble(double v){AstValue r; r.type=TokenType::Double; r.data.d=v; return r;}
     AstValue AstValue::MakeString(std::string v){AstValue r; r.type=TokenType::String; r.s=std::move(v); return r;}
     AstValue AstValue::MakeStruct(uint64_t handle){AstValue r; r.type=TokenType::Struct; r.data.u64=handle; return r;}
+    AstValue AstValue::MakeArray(uint64_t handle){AstValue r; r.type=TokenType::Array; r.data.u64=handle; return r;}
+    AstValue AstValue::MakeMap(uint64_t handle){AstValue r; r.type=TokenType::Map; r.data.u64=handle; return r;}
+    AstValue AstValue::MakeSet(uint64_t handle){AstValue r; r.type=TokenType::Set; r.data.u64=handle; return r;}
 
     bool AstValue::IsNumeric() const
     {
@@ -186,5 +189,20 @@ namespace hgl::devil
     bool AstValue::IsNullStruct() const
     {
         return type==TokenType::Struct && data.u64==0;
+    }
+
+    uint64_t AstValue::ToContainerHandle() const
+    {
+        return data.u64;
+    }
+
+    bool AstValue::IsContainer() const
+    {
+        return type==TokenType::Array || type==TokenType::Map || type==TokenType::Set;
+    }
+
+    bool AstValue::IsNullContainer() const
+    {
+        return IsContainer() && data.u64==0;
     }
 }

@@ -2345,6 +2345,236 @@ int main()
         }
     }
 
+    // ═══ C2：统一实例堆 array/map/set 存储 + 引用计数 + 键 + 恢复 ═══
+    {
+        StructHeap heap;
+        const uint64_t a=heap.AllocArray(7);
+        Report(a!=0,"c2","alloc array returns handle");
+        StructHeap::Slot *s=heap.Resolve(a);
+        Report(s && s->refcount==1 && s->kind==StructHeap::SlotKind::Array && s->type_id==7,"c2","array slot refcount=1 kind/type");
+        ArrayData *ad=heap.GetArray(a);
+        Report(ad && ad->Length()==0,"c2","fresh array empty");
+        Report(heap.GetMap(a)==nullptr && heap.GetSet(a)==nullptr,"c2","kind mismatch accessor rejected");
+        Report(heap.GetLiveCount()==1,"c2","array live count 1");
+        heap.Release(a);
+        Report(heap.Resolve(a)==nullptr && heap.GetLiveCount()==0,"c2","array release frees slot");
+    }
+    {
+        StructHeap heap;
+        const uint64_t a=heap.AllocArray(0);
+        ArrayData *ad=heap.GetArray(a);
+        Report(ad->Push(AstValue::MakeInt(1)) && ad->Push(AstValue::MakeInt(2)) && ad->Push(AstValue::MakeInt(3)),"c2","array push grows");
+        Report(ad->Length()==3 && ad->Get(0)->ToInt()==1 && ad->Get(2)->ToInt()==3,"c2","array get by index");
+        Report(ad->Get(3)==nullptr,"c2","array out-of-range get nullptr");
+        AstValue out;
+        Report(ad->Pop(out) && out.ToInt()==3 && ad->Length()==2,"c2","array pop transfers last");
+        Report(ad->Insert(1,AstValue::MakeInt(9)) && ad->Get(1)->ToInt()==9 && ad->Get(2)->ToInt()==2,"c2","array insert shifts");
+        Report(!ad->Insert(99,AstValue::MakeInt(0)),"c2","array insert out-of-range rejected");
+        Report(ad->Remove(0) && ad->Length()==2 && ad->Get(0)->ToInt()==9,"c2","array remove shifts");
+        Report(ad->Set(0,AstValue::MakeInt(5)) && ad->Get(0)->ToInt()==5,"c2","array set replaces");
+        ad->Resize(4);
+        Report(ad->Length()==4 && ad->Get(3)->type==TokenType::Void,"c2","array resize grow zero-init");
+        ad->Resize(1);
+        Report(ad->Length()==1,"c2","array resize shrink");
+        ad->Clear();
+        Report(ad->Length()==0,"c2","array clear");
+        heap.Release(a);
+    }
+    {
+        StructHeap heap;
+        const uint64_t arr=heap.AllocArray(0);
+        const uint64_t s1=heap.AllocManaged(0,0);
+        const uint64_t s2=heap.AllocManaged(0,0);
+        ArrayData *ad=heap.GetArray(arr);
+        ad->Push(AstValue::MakeStruct(s1));
+        Report(heap.Resolve(s1)->refcount==1,"c2","push transfers struct ref (no extra retain)");
+        ad->Set(0,AstValue::MakeStruct(s2));
+        Report(heap.Resolve(s1)==nullptr,"c2","array set releases old element struct");
+        Report(heap.Resolve(s2)->refcount==1,"c2","array set transfers new struct ref");
+        ad->Remove(0);
+        Report(heap.Resolve(s2)==nullptr,"c2","array remove releases element struct");
+        const uint64_t s3=heap.AllocManaged(0,0);
+        ad->Push(AstValue::MakeStruct(s3));
+        heap.Release(arr);
+        Report(heap.Resolve(s3)==nullptr,"c2","array destroy releases remaining element structs");
+    }
+    {
+        StructHeap heap;
+        const uint64_t outer=heap.AllocArray(0);
+        const uint64_t inner=heap.AllocArray(0);
+        heap.GetArray(outer)->Push(AstValue::MakeArray(inner));
+        Report(heap.Resolve(inner)->refcount==1,"c2","nested container push transfers ref");
+        heap.Release(outer);
+        Report(heap.Resolve(inner)==nullptr,"c2","outer array destroy releases inner container");
+    }
+    {
+        StructHeap heap;
+        const uint64_t st=heap.AllocManaged(0,1);
+        const uint64_t arr=heap.AllocArray(0);
+        heap.GetFields(st)[0]=AstValue::MakeArray(arr);
+        heap.Retain(arr);
+        Report(heap.Resolve(arr)->refcount==2,"c2","struct field holds container handle");
+        heap.Release(st);
+        Report(heap.Resolve(arr) && heap.Resolve(arr)->refcount==1,"c2","struct free releases field container");
+        heap.Release(arr);
+        Report(heap.Resolve(arr)==nullptr,"c2","container freed after last release");
+    }
+    {
+        StructHeap heap;
+        const uint64_t m=heap.AllocMap(3);
+        Report(m!=0 && heap.Resolve(m)->kind==StructHeap::SlotKind::Map,"c2","alloc map slot");
+        HashData *hd=heap.GetMap(m);
+        const DevilKey k1=DevilKey::FromValue(AstValue::MakeInt(1));
+        Report(hd->Set(k1,AstValue::MakeInt(10)),"c2","map set new key");
+        Report(!hd->Set(k1,AstValue::MakeInt(20)),"c2","map set existing key returns false");
+        AstValue out;
+        Report(hd->Get(k1,out) && out.ToInt()==20,"c2","map overwrite value");
+        Report(hd->Has(k1) && !hd->Has(DevilKey::FromValue(AstValue::MakeInt(2))),"c2","map has");
+        Report(hd->Length()==1,"c2","map length after overwrite");
+        Report(hd->Remove(k1) && !hd->Has(k1) && hd->Length()==0,"c2","map remove");
+        Report(!hd->Remove(k1),"c2","map remove missing returns false");
+        heap.Release(m);
+    }
+    {
+        StructHeap heap;
+        const uint64_t m=heap.AllocMap(0);
+        HashData *hd=heap.GetMap(m);
+        const DevilKey k=DevilKey::FromValue(AstValue::MakeString("key"));
+        const uint64_t v1=heap.AllocManaged(0,0);
+        const uint64_t v2=heap.AllocManaged(0,0);
+        hd->Set(k,AstValue::MakeStruct(v1));
+        Report(heap.Resolve(v1)->refcount==1,"c2","map set transfers value struct ref");
+        hd->Set(k,AstValue::MakeStruct(v2));
+        Report(heap.Resolve(v1)==nullptr,"c2","map overwrite releases old value struct");
+        hd->Remove(k);
+        Report(heap.Resolve(v2)==nullptr,"c2","map remove releases value struct");
+        const uint64_t v3=heap.AllocManaged(0,0);
+        hd->Set(k,AstValue::MakeStruct(v3));
+        heap.Release(m);
+        Report(heap.Resolve(v3)==nullptr,"c2","map destroy releases value structs");
+    }
+    {
+        StructHeap heap;
+        const uint64_t st=heap.AllocSet(5);
+        Report(st!=0 && heap.Resolve(st)->kind==StructHeap::SlotKind::Set,"c2","alloc set slot");
+        HashData *hd=heap.GetSet(st);
+        const DevilKey k=DevilKey::FromValue(AstValue::MakeInt(42));
+        Report(hd->Add(k),"c2","set add new");
+        Report(!hd->Add(k),"c2","set add duplicate dedup");
+        Report(hd->Length()==1 && hd->Has(k),"c2","set length/has");
+        Report(hd->Remove(k) && !hd->Has(k) && hd->Length()==0,"c2","set remove");
+        heap.Release(st);
+    }
+    {
+        const DevilKey ki=DevilKey::FromValue(AstValue::MakeInt(5));
+        const DevilKey ku=DevilKey::FromValue(AstValue::MakeUInt(5));
+        Report(!(ki==ku),"c2","int vs uint key tag discrimination");
+        const DevilKey ks1=DevilKey::FromValue(AstValue::MakeString("abc"));
+        const DevilKey ks2=DevilKey::FromValue(AstValue::MakeString("abc"));
+        Report(ks1==ks2 && ks1.Hash()==ks2.Hash(),"c2","string key equality+hash");
+        const DevilKey kd1=DevilKey::FromValue(AstValue::MakeDouble(0.0));
+        const DevilKey kd2=DevilKey::FromValue(AstValue::MakeDouble(-0.0));
+        Report(kd1==kd2 && kd1.Hash()==kd2.Hash(),"c2","double ±0.0 equal+hash normalized");
+        const DevilKey kf=DevilKey::FromValue(AstValue::MakeFloat(1.5f));
+        Report(!(kf==DevilKey::FromValue(AstValue::MakeDouble(1.5))),"c2","float vs double tag discrimination");
+        Report(DevilKey::FromValue(AstValue::MakeInt64(-7))==DevilKey::FromValue(AstValue::MakeInt64(-7)),"c2","int64 key equality");
+    }
+    {
+        StructHeap heap;
+        const uint64_t m=heap.AllocMap(0);
+        HashData *hd=heap.GetMap(m);
+        for(int i=0;i<1000;++i)
+            hd->Set(DevilKey::FromValue(AstValue::MakeInt(i)),AstValue::MakeInt(i*10));
+        Report(hd->Length()==1000,"c2","map grows to 1000 entries");
+        bool ok=true;
+        for(int i=0;i<1000;++i)
+        {
+            AstValue out;
+            if(!hd->Get(DevilKey::FromValue(AstValue::MakeInt(i)),out) || out.ToInt()!=i*10){ok=false;break;}
+        }
+        Report(ok,"c2","all keys retrievable after rehash");
+        Report(hd->BucketCount()>1000,"c2","bucket count grew past load factor");
+        hd->Clear();
+        Report(hd->Length()==0,"c2","map clear");
+        heap.Release(m);
+    }
+    {
+        StructHeap heap;
+        heap.SetCapSlots(1);
+        const uint64_t a=heap.AllocArray(0);
+        Report(a!=0,"c2","array alloc within cap");
+        Report(heap.AllocMap(0)==0 && heap.AllocSet(0)==0,"c2","container alloc over cap returns 0");
+        heap.Release(a);
+        Report(heap.AllocMap(0)!=0,"c2","container alloc after free within cap");
+    }
+    {
+        StructHeap heap;
+        const uint64_t a=heap.AllocArray(0);
+        heap.Release(a);
+        const uint64_t b=heap.AllocArray(0);
+        Report((a&0xFFFFFFFFu)==(b&0xFFFFFFFFu) && a!=b,"c2","container slot index reused, generation bumped");
+        Report(heap.GetArray(a)==nullptr && heap.GetArray(b)!=nullptr,"c2","stale container handle rejected");
+    }
+    {
+        StructHeap heap;
+        const uint64_t arr=heap.AllocArray(7);
+        ArrayData *ad=heap.GetArray(arr);
+        ad->Push(AstValue::MakeInt(1));
+        ad->Push(AstValue::MakeInt(2));
+        const uint32_t idx=static_cast<uint32_t>(arr&0xFFFFFFFFu);
+        const uint32_t gen=static_cast<uint32_t>(arr>>32);
+        const AstValue elems[2]={*ad->Get(0),*ad->Get(1)};
+        heap.ClearForRestore();
+        Report(heap.GetLiveCount()==0,"c2","ClearForRestore resets live count");
+        Report(heap.RestoreArray(idx,gen,7,1,2,elems),"c2","restore array");
+        ArrayData *ad2=heap.GetArray(arr);
+        Report(ad2 && ad2->Length()==2 && ad2->Get(0)->ToInt()==1 && ad2->Get(1)->ToInt()==2,"c2","restored array contents");
+        Report(heap.Resolve(arr)->refcount==1 && heap.Resolve(arr)->type_id==7,"c2","restored array refcount/type");
+        Report(!heap.RestoreArray(idx,gen,7,1,0,nullptr),"c2","restore onto live slot rejected");
+        Report(!heap.RestoreArray(idx,0,7,1,0,nullptr),"c2","restore generation 0 rejected");
+    }
+    {
+        StructHeap heap;
+        const uint64_t m=heap.AllocMap(3);
+        const uint32_t idx=static_cast<uint32_t>(m&0xFFFFFFFFu);
+        const uint32_t gen=static_cast<uint32_t>(m>>32);
+        heap.ClearForRestore();
+        const DevilKey keys[2]={DevilKey::FromValue(AstValue::MakeInt(1)),DevilKey::FromValue(AstValue::MakeString("k"))};
+        const AstValue vals[2]={AstValue::MakeInt(10),AstValue::MakeInt(20)};
+        Report(heap.RestoreMap(idx,gen,3,1,2,keys,vals),"c2","restore map");
+        HashData *hd=heap.GetMap(m);
+        AstValue out;
+        Report(hd && hd->Length()==2 && hd->Get(keys[0],out) && out.ToInt()==10 && hd->Get(keys[1],out) && out.ToInt()==20,"c2","restored map contents");
+    }
+    {
+        StructHeap heap;
+        const uint64_t st=heap.AllocSet(5);
+        const uint32_t idx=static_cast<uint32_t>(st&0xFFFFFFFFu);
+        const uint32_t gen=static_cast<uint32_t>(st>>32);
+        heap.ClearForRestore();
+        const DevilKey keys[2]={DevilKey::FromValue(AstValue::MakeInt(1)),DevilKey::FromValue(AstValue::MakeInt(2))};
+        Report(heap.RestoreSet(idx,gen,5,1,2,keys),"c2","restore set");
+        HashData *hd=heap.GetSet(st);
+        Report(hd && hd->Length()==2 && hd->Has(keys[0]) && hd->Has(keys[1]),"c2","restored set contents");
+    }
+    {
+        struct CountingAlloc : IStructAllocator
+        {
+            CrtStructAllocator crt;
+            int allocs=0,frees=0;
+            void *Alloc(size_t b) override{++allocs;return crt.Alloc(b);}
+            void Free(void *p) override{++frees;crt.Free(p);}
+        } ca;
+        StructHeap heap;
+        heap.SetAllocator(&ca);
+        const uint64_t a=heap.AllocArray(0);
+        Report(ca.allocs>=1,"c2","container storage uses injected allocator");
+        heap.GetArray(a)->Push(AstValue::MakeInt(1));
+        heap.Release(a);
+        Report(ca.frees>=1,"c2","container storage freed via injected allocator");
+        Report(ca.allocs==ca.frees,"c2","container alloc/free balanced");
+    }
+
     // ═══ S2：StructHeap 句柄槽表 + 引用计数 + 宿主分配器 ═══
     {
         StructHeap heap;
