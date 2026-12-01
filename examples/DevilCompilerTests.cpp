@@ -2060,6 +2060,107 @@ int main()
         }
     }
 
+    // ── fast_float 回归（Medium 修复）：带标签 double 栈精确镜像通用 DevilSemantics ──
+    // 旧 fast_float 用无标签 double 栈：整数运算不回绕、float 不逐操作舍入、Ret 一律 Float/Double，
+    // 且 32 位 UInt 按 double 而非有符号 int 比较。每用例三形态：直跑（fast_float）、序列化往返
+    // （重算 fast_float）、掺字符串常量迫使走通用 Step（差分参照）。
+    {
+        auto check=[&](const char *name,const std::string &fastSrc,const std::string &genSrc,
+                       const std::vector<AstValue> &args,auto ok)
+        {
+            {
+                Compiler c; Program p;
+                const bool built=c.AddSource(fastSrc.c_str()) && c.BuildProgram(p);
+                Report(built,"ff",(std::string(name)+" build").c_str());
+                if(built)
+                {
+                    BytecodeVM vm(&p.bytecode);
+                    const bool ran=vm.Execute("app::f",args);
+                    Report(ran && ok(vm.GetLastResult()),"ff",(std::string(name)+" direct").c_str(),ran?nullptr:vm.GetError().c_str());
+                }
+            }
+            {
+                Compiler c; Program p;
+                if(c.AddSource(fastSrc.c_str()) && c.BuildProgram(p))
+                {
+                    std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+                    BytecodeModule mod; mod.Deserialize(bytes);
+                    BytecodeVM vm(&mod);
+                    const bool ran=vm.Execute("app::f",args);
+                    Report(ran && ok(vm.GetLastResult()),"ff",(std::string(name)+" roundtrip").c_str(),ran?nullptr:vm.GetError().c_str());
+                }
+            }
+            {
+                Compiler c; Program p;
+                const bool built=c.AddSource(genSrc.c_str()) && c.BuildProgram(p);
+                Report(built,"ff",(std::string(name)+" generic build").c_str());
+                if(built)
+                {
+                    BytecodeVM vm(&p.bytecode);
+                    const bool ran=vm.Execute("app::f",args);
+                    Report(ran && ok(vm.GetLastResult()),"ff",(std::string(name)+" generic").c_str(),ran?nullptr:vm.GetError().c_str());
+                }
+            }
+        };
+
+        // (1) 整数加法溢出回绕后经 float cast（确认的 Medium 现场）：2147483647+1 → -2147483648
+        check("int add wrap->float",
+            "package app; public float f(int x){ x=x+1; return (float)x; }",
+            "package app; public float f(int x){ string s=\"u\"; x=x+1; return (float)x; }",
+            {2147483647},
+            [](const AstValue &v){ return v.type==TokenType::Float && v.ToFloat()==-2147483648.0f; });
+
+        // (2) float 逐操作单精度舍入：2^24 处 +1+1 应丢失（旧 double 累积会得 16777218）
+        check("float per-op rounding",
+            "package app; public float f(float x){ x=x+1.0f; x=x+1.0f; return x; }",
+            "package app; public float f(float x){ string s=\"u\"; x=x+1.0f; x=x+1.0f; return x; }",
+            {16777216.0f},
+            [](const AstValue &v){ return v.type==TokenType::Float && v.ToFloat()==16777216.0f; });
+
+        // (3) float 比较返回 Bool 标签（旧 Ret 误产 Float/Double）
+        check("bool return tag (true)",
+            "package app; public bool f(float x){ return x>0.0f; }",
+            "package app; public bool f(float x){ string s=\"u\"; return x>0.0f; }",
+            {1.0f},
+            [](const AstValue &v){ return v.type==TokenType::Bool && v.ToBool()==true; });
+        check("bool return tag (false)",
+            "package app; public bool f(float x){ return x>0.0f; }",
+            "package app; public bool f(float x){ string s=\"u\"; return x>0.0f; }",
+            {-1.0f},
+            [](const AstValue &v){ return v.type==TokenType::Bool && v.ToBool()==false; });
+
+        // (4a) 栈式比较：32 位 UInt 按有符号 ToInt 回绕（CompareValues）：4000000000u<1u → true。
+        //      旧 fast_float 无标签 double 栈得 false（0.0f），新路径镜像 CompareValues 得 1.0f。
+        //      a<b 作为返回值子表达式 → 栈式 Lt（非融合跳转）；+0.0f 引入 Float 常量确保走 fast_float。
+        check("uint stack signed compare",
+            "package app; public float f(uint a,uint b){ return (float)(a<b)+0.0f; }",
+            "package app; public float f(uint a,uint b){ string s=\"u\"; return (float)(a<b)+0.0f; }",
+            {4000000000u,1u},
+            [](const AstValue &v){ return v.type==TokenType::Float && v.ToFloat()==1.0f; });
+
+        // (4b) 融合跳转：通用 JumpIfLocal* 非 64 位/String 分支按 ToDouble 比较（与栈式不一致，
+        //      系通用路径既有行为）：4000000000u<1u → false → 0.0f。fast_float 须忠实镜像此 double 域。
+        check("uint fused-jump double compare",
+            "package app; public float f(uint a,uint b){ if(a<b){ return 1.0f; } return 0.0f; }",
+            "package app; public float f(uint a,uint b){ string s=\"u\"; if(a<b){ return 1.0f; } return 0.0f; }",
+            {4000000000u,1u},
+            [](const AstValue &v){ return v.type==TokenType::Float && v.ToFloat()==0.0f; });
+
+        // (5) 整数取负溢出回绕：-INT_MIN → INT_MIN（旧 double 取负得 +2147483648）
+        check("int neg wrap->float",
+            "package app; public float f(int x){ return (float)(-x); }",
+            "package app; public float f(int x){ string s=\"u\"; return (float)(-x); }",
+            {(-2147483647-1)},
+            [](const AstValue &v){ return v.type==TokenType::Float && v.ToFloat()==-2147483648.0f; });
+
+        // (6) double 域加法保持双精度（守护 Double 路径未被破坏）
+        check("double domain add",
+            "package app; public double f(double a,double b){ return a+b; }",
+            "package app; public double f(double a,double b){ string s=\"u\"; return a+b; }",
+            {1.5,2.25},
+            [](const AstValue &v){ return v.type==TokenType::Double && v.ToDouble()==3.75; });
+    }
+
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;
     return g_fail==0?0:1;
 }

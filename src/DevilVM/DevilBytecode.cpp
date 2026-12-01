@@ -1270,7 +1270,6 @@ namespace hgl::devil
         if(func.fast_float)
         {
             bool args_ok=true;
-            bool use_double_result=func.fast_double;
             for(const AstValue &v:args)
             {
                 switch(v.type)
@@ -1289,26 +1288,171 @@ namespace hgl::devil
                         args_ok=false;
                         break;
                 }
-                if(v.type==TokenType::Double)
-                    use_double_result=true;
                 if(!args_ok)
                     break;
             }
 
             if(args_ok)
             {
-                std::vector<double> fstack;
+                //review 修复（Medium）：fast_float 此前用无标签 double 栈，整数运算不回绕、
+                //float 运算不按单精度逐操作舍入，且 Ret 一律产出 Float/Double，与通用路径
+                //（DevilSemantics 值标签驱动）产生偏差。此处改为「double 数值 + 并行值标签」，
+                //按 Double>Float>Int32 域规则精确镜像通用语义：
+                //  · 整数域经 ToInt（UInt 族按 uint32 回绕）+ Wrap*32，结果 Int 标签；
+                //  · int/int '/' 产生 Float（与通用一致）；
+                //  · float 域每步舍入到单精度，double 域双精度；
+                //  · 比较/逻辑/Not 产出 Bool；Ret 按栈顶真实标签还原（含 Void/Bool/UInt）。
+                //数值存储不变量：double 槽精确持有其标签类型的数值（Int 存回绕后 int32、
+                //UInt 存 uint32 原值、Float 存单精度舍入值、Bool 存 0/1、Void 存 0）。
+                //子集内不会出现 Int64/UInt64/String（常量白名单与 args_ok 已排除），故无需 64 位域。
+                struct FSlot{double v;TokenType t;};
+                std::vector<FSlot> fstack;
                 fstack.reserve(static_cast<size_t>(func.local_count)+args.size()+16);
                 callstack.reserve(16);
 
+                //镜像 AstValue::ToInt()：UInt 族经 uint32→int32 回绕，其余直接截断。
+                const auto to_int=[](TokenType t,double v)->int32_t
+                {
+                    if(t==TokenType::UInt||t==TokenType::UInt8||t==TokenType::UInt16)
+                        return static_cast<int32_t>(static_cast<uint32_t>(v));
+                    return static_cast<int32_t>(v);
+                };
+                //镜像 BinaryNumeric（子集内无 64 位/String）：Double>Float>Int32 域。
+                const auto binary=[&](TokenType lt,double lv,TokenType rt,double rv,OpCode op)->FSlot
+                {
+                    //镜像 BinaryNumeric 第(1)步：Mod 恒走整数域（ToInt），先于 Double/Float 判断。
+                    //（Mod 不在 ComputeFastFloat 白名单内，此分支为防御性死代码，但保持语义忠实。）
+                    if(op==OpCode::Mod)
+                        return FSlot{static_cast<double>(Mod32(to_int(lt,lv),to_int(rt,rv))),TokenType::Int};
+                    if(lt==TokenType::Double||rt==TokenType::Double)
+                    {
+                        double out=0.0;
+                        switch(op)
+                        {
+                            case OpCode::Add: out=lv+rv; break;
+                            case OpCode::Sub: out=lv-rv; break;
+                            case OpCode::Mul: out=lv*rv; break;
+                            case OpCode::Div: out=(rv!=0.0?lv/rv:0.0); break;
+                            default: break;
+                        }
+                        return FSlot{out,TokenType::Double};
+                    }
+                    if(lt==TokenType::Float||rt==TokenType::Float)
+                    {
+                        const float a=static_cast<float>(lv),b=static_cast<float>(rv);
+                        float out=0.0f;
+                        switch(op)
+                        {
+                            case OpCode::Add: out=a+b; break;
+                            case OpCode::Sub: out=a-b; break;
+                            case OpCode::Mul: out=a*b; break;
+                            case OpCode::Div: out=(b!=0.0f?a/b:0.0f); break;
+                            default: break;
+                        }
+                        return FSlot{static_cast<double>(out),TokenType::Float};
+                    }
+                    const int32_t ia=to_int(lt,lv),ib=to_int(rt,rv);
+                    switch(op)
+                    {
+                        case OpCode::Add: return FSlot{static_cast<double>(WrapAdd32(ia,ib)),TokenType::Int};
+                        case OpCode::Sub: return FSlot{static_cast<double>(WrapSub32(ia,ib)),TokenType::Int};
+                        case OpCode::Mul: return FSlot{static_cast<double>(WrapMul32(ia,ib)),TokenType::Int};
+                        case OpCode::Div: return FSlot{static_cast<double>(ib?static_cast<float>(ia)/static_cast<float>(ib):0.0f),TokenType::Float};
+                        default: return FSlot{0.0,TokenType::Int};
+                    }
+                };
+                //镜像 CompareValues（子集内无 64 位/String）：Double>Float>Int32（有符号）域。
+                const auto compare=[&](TokenType lt,double lv,TokenType rt,double rv,OpCode op)->bool
+                {
+                    if(lt==TokenType::Double||rt==TokenType::Double)
+                    {
+                        switch(op)
+                        {
+                            case OpCode::Eq: return lv==rv;
+                            case OpCode::Ne: return lv!=rv;
+                            case OpCode::Lt: return lv<rv;
+                            case OpCode::Le: return lv<=rv;
+                            case OpCode::Gt: return lv>rv;
+                            case OpCode::Ge: return lv>=rv;
+                            default: return false;
+                        }
+                    }
+                    if(lt==TokenType::Float||rt==TokenType::Float)
+                    {
+                        const float a=static_cast<float>(lv),b=static_cast<float>(rv);
+                        switch(op)
+                        {
+                            case OpCode::Eq: return a==b;
+                            case OpCode::Ne: return a!=b;
+                            case OpCode::Lt: return a<b;
+                            case OpCode::Le: return a<=b;
+                            case OpCode::Gt: return a>b;
+                            case OpCode::Ge: return a>=b;
+                            default: return false;
+                        }
+                    }
+                    const int32_t ia=to_int(lt,lv),ib=to_int(rt,rv);
+                    switch(op)
+                    {
+                        case OpCode::Eq: return ia==ib;
+                        case OpCode::Ne: return ia!=ib;
+                        case OpCode::Lt: return ia<ib;
+                        case OpCode::Le: return ia<=ib;
+                        case OpCode::Gt: return ia>ib;
+                        case OpCode::Ge: return ia>=ib;
+                        default: return false;
+                    }
+                };
+                //镜像通用「融合跳转」JumpIfLocal* 的非 64 位/String 分支：直接按 ToDouble 比较。
+                //注意：这与栈式比较（CompareValues，32 位 UInt 按有符号 ToInt）不同——通用路径
+                //本身对 UInt 的两处比较语义不一致，此处忠实镜像各自行为，不做「统一」。
+                //子集内无 Int64/UInt64/String（args_ok 与常量白名单已排除），故融合跳转恒走 double
+                //域；存储不变量保证 FSlot.v≡ToDouble()，直接比较 v 即等价通用 lv<rv。
+                const auto jump_cmp=[](double lv,double rv,OpCode op)->bool
+                {
+                    switch(op)
+                    {
+                        case OpCode::Eq: return lv==rv;
+                        case OpCode::Ne: return lv!=rv;
+                        case OpCode::Lt: return lv<rv;
+                        case OpCode::Le: return lv<=rv;
+                        case OpCode::Gt: return lv>rv;
+                        case OpCode::Ge: return lv>=rv;
+                        default: return false;
+                    }
+                };
+                //镜像 NegValue（子集内无 64 位）。
+                const auto neg=[&](TokenType t,double v)->FSlot
+                {
+                    if(t==TokenType::Double) return FSlot{-v,TokenType::Double};
+                    if(t==TokenType::Float)    return FSlot{static_cast<double>(-static_cast<float>(v)),TokenType::Float};
+                    return FSlot{static_cast<double>(WrapNeg32(to_int(t,v))),TokenType::Int};
+                };
+                //按栈顶真实标签还原 AstValue（镜像通用 Ret 的原样返回，不做声明类型强制）。
+                const auto to_value=[](TokenType t,double v)->AstValue
+                {
+                    switch(t)
+                    {
+                        case TokenType::Void:   return AstValue::MakeVoid();
+                        case TokenType::Bool:   return AstValue::MakeBool(v!=0.0);
+                        case TokenType::UInt:
+                        case TokenType::UInt8:
+                        case TokenType::UInt16: return AstValue::MakeUInt(static_cast<uint32_t>(v));
+                        case TokenType::Float:  return AstValue::MakeFloat(static_cast<float>(v));
+                        case TokenType::Double: return AstValue::MakeDouble(v);
+                        default:                return AstValue::MakeInt(static_cast<int32_t>(v));
+                    }
+                };
+
                 const size_t base=fstack.size();
                 for(const AstValue &v:args)
-                    fstack.push_back(v.ToDouble());
+                    fstack.push_back(FSlot{v.ToDouble(),v.type});
 
                 if(func.local_count>func.param_count)
                 {
                     const size_t extra=static_cast<size_t>(func.local_count-func.param_count);
-                    fstack.resize(fstack.size()+extra,0.0);
+                    for(size_t i=0;i<extra;++i)
+                        fstack.push_back(FSlot{0.0,TokenType::Void});
                 }
 
                 callstack.push_back(Frame{&func,0,base});
@@ -1335,12 +1479,13 @@ namespace hgl::devil
                             break;
                         case OpCode::PushConst:
                         {
-                            if(ins.a<0 || static_cast<size_t>(ins.a)>=frame.func->const_floats.size())
+                            if(ins.a<0 || static_cast<size_t>(ins.a)>=frame.func->constants.size())
                             {
                                 error="bytecode fastfloat const out of range";
                                 return false;
                             }
-                            fstack.push_back(frame.func->const_floats[static_cast<size_t>(ins.a)]);
+                            const size_t ci=static_cast<size_t>(ins.a);
+                            fstack.push_back(FSlot{frame.func->const_floats[ci],frame.func->constants[ci].type});
                             break;
                         }
                         case OpCode::Pop:
@@ -1379,9 +1524,9 @@ namespace hgl::devil
                                 error="bytecode fastfloat store local underflow";
                                 return false;
                             }
-                            const double v=fstack.back();
+                            const FSlot slot=fstack.back();
                             fstack.pop_back();
-                            fstack[index]=v;
+                            fstack[index]=slot;
                             break;
                         }
                         case OpCode::AddLocalConst:
@@ -1403,10 +1548,11 @@ namespace hgl::devil
                                 return false;
                             }
 #endif
-                            double rhs=0.0;
-                            if(ins.op==OpCode::AddLocalLocal || ins.op==OpCode::SubLocalLocal
-                                || ins.op==OpCode::MulLocalLocal || ins.op==OpCode::DivLocalLocal
-                                || ins.op==OpCode::ModLocalLocal)
+                            const bool is_local=(ins.op==OpCode::AddLocalLocal||ins.op==OpCode::SubLocalLocal
+                                ||ins.op==OpCode::MulLocalLocal||ins.op==OpCode::DivLocalLocal
+                                ||ins.op==OpCode::ModLocalLocal);
+                            FSlot rhs{0.0,TokenType::Void};
+                            if(is_local)
                             {
                                 const size_t other=frame.base+static_cast<size_t>(ins.b);
 #if HGL_BYTECODE_BOUNDS_CHECK
@@ -1421,29 +1567,27 @@ namespace hgl::devil
                             else
                             {
 #if HGL_BYTECODE_BOUNDS_CHECK
-                                if(ins.b<0 || static_cast<size_t>(ins.b)>=frame.func->const_floats.size())
+                                if(ins.b<0 || static_cast<size_t>(ins.b)>=frame.func->constants.size())
                                 {
                                     error="bytecode fastfloat const out of range";
                                     return false;
                                 }
 #endif
-                                rhs=frame.func->const_floats[static_cast<size_t>(ins.b)];
+                                const size_t ci=static_cast<size_t>(ins.b);
+                                rhs=FSlot{frame.func->const_floats[ci],frame.func->constants[ci].type};
                             }
-
+                            OpCode base_op=OpCode::Add;
                             switch(ins.op)
                             {
-                                case OpCode::AddLocalConst: fstack[index]+=rhs; break;
-                                case OpCode::SubLocalConst: fstack[index]-=rhs; break;
-                                case OpCode::MulLocalConst: fstack[index]*=rhs; break;
-                                case OpCode::DivLocalConst: fstack[index]=(rhs!=0.0?fstack[index]/rhs:0.0); break;
-                                case OpCode::ModLocalConst: fstack[index]=(rhs!=0.0?std::fmod(fstack[index],rhs):0.0); break;
-                                case OpCode::AddLocalLocal: fstack[index]+=rhs; break;
-                                case OpCode::SubLocalLocal: fstack[index]-=rhs; break;
-                                case OpCode::MulLocalLocal: fstack[index]*=rhs; break;
-                                case OpCode::DivLocalLocal: fstack[index]=(rhs!=0.0?fstack[index]/rhs:0.0); break;
-                                case OpCode::ModLocalLocal: fstack[index]=(rhs!=0.0?std::fmod(fstack[index],rhs):0.0); break;
+                                case OpCode::AddLocalConst: case OpCode::AddLocalLocal: base_op=OpCode::Add; break;
+                                case OpCode::SubLocalConst: case OpCode::SubLocalLocal: base_op=OpCode::Sub; break;
+                                case OpCode::MulLocalConst: case OpCode::MulLocalLocal: base_op=OpCode::Mul; break;
+                                case OpCode::DivLocalConst: case OpCode::DivLocalLocal: base_op=OpCode::Div; break;
+                                case OpCode::ModLocalConst: case OpCode::ModLocalLocal: base_op=OpCode::Mod; break;
                                 default: break;
                             }
+                            const FSlot lhs=fstack[index];
+                            fstack[index]=binary(lhs.t,lhs.v,rhs.t,rhs.v,base_op);
                             break;
                         }
                         case OpCode::Add:
@@ -1457,21 +1601,11 @@ namespace hgl::devil
                                 error="bytecode fastfloat binary underflow";
                                 return false;
                             }
-                            const double rhs=fstack.back();
+                            const FSlot rhs=fstack.back();
                             fstack.pop_back();
-                            const double lhs=fstack.back();
+                            const FSlot lhs=fstack.back();
                             fstack.pop_back();
-                            double out=0.0;
-                            switch(ins.op)
-                            {
-                                case OpCode::Add: out=lhs+rhs; break;
-                                case OpCode::Sub: out=lhs-rhs; break;
-                                case OpCode::Mul: out=lhs*rhs; break;
-                                case OpCode::Div: out=(rhs!=0.0?lhs/rhs:0.0); break;
-                                case OpCode::Mod: out=(rhs!=0.0?std::fmod(lhs,rhs):0.0); break;
-                                default: break;
-                            }
-                            fstack.push_back(out);
+                            fstack.push_back(binary(lhs.t,lhs.v,rhs.t,rhs.v,ins.op));
                             break;
                         }
                         case OpCode::Neg:
@@ -1481,7 +1615,7 @@ namespace hgl::devil
                                 error="bytecode fastfloat neg underflow";
                                 return false;
                             }
-                            fstack.back()=-fstack.back();
+                            fstack.back()=neg(fstack.back().t,fstack.back().v);
                             break;
                         }
                         case OpCode::Not:
@@ -1491,7 +1625,7 @@ namespace hgl::devil
                                 error="bytecode fastfloat not underflow";
                                 return false;
                             }
-                            fstack.back()=(fstack.back()!=0.0)?0.0:1.0;
+                            fstack.back()=FSlot{(fstack.back().v==0.0)?1.0:0.0,TokenType::Bool};
                             break;
                         }
                         case OpCode::Eq:
@@ -1506,22 +1640,11 @@ namespace hgl::devil
                                 error="bytecode fastfloat compare underflow";
                                 return false;
                             }
-                            const double rhs=fstack.back();
+                            const FSlot rhs=fstack.back();
                             fstack.pop_back();
-                            const double lhs=fstack.back();
+                            const FSlot lhs=fstack.back();
                             fstack.pop_back();
-                            bool out=false;
-                            switch(ins.op)
-                            {
-                                case OpCode::Eq: out=(lhs==rhs); break;
-                                case OpCode::Ne: out=(lhs!=rhs); break;
-                                case OpCode::Lt: out=(lhs<rhs); break;
-                                case OpCode::Le: out=(lhs<=rhs); break;
-                                case OpCode::Gt: out=(lhs>rhs); break;
-                                case OpCode::Ge: out=(lhs>=rhs); break;
-                                default: break;
-                            }
-                            fstack.push_back(out?1.0:0.0);
+                            fstack.push_back(FSlot{compare(lhs.t,lhs.v,rhs.t,rhs.v,ins.op)?1.0:0.0,TokenType::Bool});
                             break;
                         }
                         case OpCode::And:
@@ -1532,12 +1655,12 @@ namespace hgl::devil
                                 error="bytecode fastfloat logical underflow";
                                 return false;
                             }
-                            const double rhs=fstack.back();
+                            const FSlot rhs=fstack.back();
                             fstack.pop_back();
-                            const double lhs=fstack.back();
+                            const FSlot lhs=fstack.back();
                             fstack.pop_back();
-                            const bool out=(ins.op==OpCode::And)?(lhs!=0.0 && rhs!=0.0):(lhs!=0.0 || rhs!=0.0);
-                            fstack.push_back(out?1.0:0.0);
+                            const bool out=(ins.op==OpCode::And)?(lhs.v!=0.0 && rhs.v!=0.0):(lhs.v!=0.0 || rhs.v!=0.0);
+                            fstack.push_back(FSlot{out?1.0:0.0,TokenType::Bool});
                             break;
                         }
                         case OpCode::Jump:
@@ -1559,7 +1682,7 @@ namespace hgl::devil
                                 error="bytecode fastfloat jump if false underflow";
                                 return false;
                             }
-                            const double cond=fstack.back();
+                            const double cond=fstack.back().v;
                             fstack.pop_back();
                             if(cond==0.0)
                             {
@@ -1600,11 +1723,11 @@ namespace hgl::devil
                                 return false;
                             }
 #endif
-                            const double lhs=fstack[index];
-                            double rhs=0.0;
-                            if(ins.op==OpCode::JumpIfLocalGeLocal || ins.op==OpCode::JumpIfLocalGtLocal
-                                || ins.op==OpCode::JumpIfLocalLeLocal || ins.op==OpCode::JumpIfLocalLtLocal
-                                || ins.op==OpCode::JumpIfLocalEqLocal || ins.op==OpCode::JumpIfLocalNeLocal)
+                            const bool is_local=(ins.op==OpCode::JumpIfLocalGeLocal||ins.op==OpCode::JumpIfLocalGtLocal
+                                ||ins.op==OpCode::JumpIfLocalLeLocal||ins.op==OpCode::JumpIfLocalLtLocal
+                                ||ins.op==OpCode::JumpIfLocalEqLocal||ins.op==OpCode::JumpIfLocalNeLocal);
+                            FSlot rhs{0.0,TokenType::Void};
+                            if(is_local)
                             {
                                 const size_t other=frame.base+static_cast<size_t>(ins.b);
 #if HGL_BYTECODE_BOUNDS_CHECK
@@ -1619,32 +1742,28 @@ namespace hgl::devil
                             else
                             {
 #if HGL_BYTECODE_BOUNDS_CHECK
-                                if(ins.b<0 || static_cast<size_t>(ins.b)>=frame.func->const_floats.size())
+                                if(ins.b<0 || static_cast<size_t>(ins.b)>=frame.func->constants.size())
                                 {
                                     error="bytecode fastfloat const out of range";
                                     return false;
                                 }
 #endif
-                                rhs=frame.func->const_floats[static_cast<size_t>(ins.b)];
+                                const size_t ci=static_cast<size_t>(ins.b);
+                                rhs=FSlot{frame.func->const_floats[ci],frame.func->constants[ci].type};
                             }
-                            bool cond=false;
+                            OpCode cmp=OpCode::Eq;
                             switch(ins.op)
                             {
-                                case OpCode::JumpIfLocalGeConst: cond=lhs>=rhs; break;
-                                case OpCode::JumpIfLocalGtConst: cond=lhs>rhs; break;
-                                case OpCode::JumpIfLocalLeConst: cond=lhs<=rhs; break;
-                                case OpCode::JumpIfLocalLtConst: cond=lhs<rhs; break;
-                                case OpCode::JumpIfLocalEqConst: cond=lhs==rhs; break;
-                                case OpCode::JumpIfLocalNeConst: cond=lhs!=rhs; break;
-                                case OpCode::JumpIfLocalGeLocal: cond=lhs>=rhs; break;
-                                case OpCode::JumpIfLocalGtLocal: cond=lhs>rhs; break;
-                                case OpCode::JumpIfLocalLeLocal: cond=lhs<=rhs; break;
-                                case OpCode::JumpIfLocalLtLocal: cond=lhs<rhs; break;
-                                case OpCode::JumpIfLocalEqLocal: cond=lhs==rhs; break;
-                                case OpCode::JumpIfLocalNeLocal: cond=lhs!=rhs; break;
+                                case OpCode::JumpIfLocalGeConst: case OpCode::JumpIfLocalGeLocal: cmp=OpCode::Ge; break;
+                                case OpCode::JumpIfLocalGtConst: case OpCode::JumpIfLocalGtLocal: cmp=OpCode::Gt; break;
+                                case OpCode::JumpIfLocalLeConst: case OpCode::JumpIfLocalLeLocal: cmp=OpCode::Le; break;
+                                case OpCode::JumpIfLocalLtConst: case OpCode::JumpIfLocalLtLocal: cmp=OpCode::Lt; break;
+                                case OpCode::JumpIfLocalEqConst: case OpCode::JumpIfLocalEqLocal: cmp=OpCode::Eq; break;
+                                case OpCode::JumpIfLocalNeConst: case OpCode::JumpIfLocalNeLocal: cmp=OpCode::Ne; break;
                                 default: break;
                             }
-                            if(cond)
+                            const FSlot lhs=fstack[index];
+                            if(jump_cmp(lhs.v,rhs.v,cmp))
                                 frame.pc=static_cast<size_t>(ins.c);
                             break;
                         }
@@ -1656,12 +1775,13 @@ namespace hgl::devil
                                 return false;
                             }
                             const TokenType target=static_cast<TokenType>(ins.a);
+                            const double v=fstack.back().v;
                             if(target==TokenType::Bool)
-                                fstack.back()=(fstack.back()!=0.0)?1.0:0.0;
+                                fstack.back()=FSlot{(v!=0.0)?1.0:0.0,TokenType::Bool};
                             else if(target==TokenType::Float)
-                                fstack.back()=static_cast<float>(fstack.back());
+                                fstack.back()=FSlot{static_cast<double>(static_cast<float>(v)),TokenType::Float};
                             else if(target==TokenType::Double)
-                                fstack.back()=fstack.back();
+                                fstack.back()=FSlot{v,TokenType::Double};
                             else
                             {
                                 error="bytecode fastfloat unsupported cast";
@@ -1676,7 +1796,7 @@ namespace hgl::devil
                                 error="bytecode fastfloat return underflow";
                                 return false;
                             }
-                            const double ret=fstack.back();
+                            const FSlot ret=fstack.back();
                             fstack.pop_back();
                             callstack.pop_back();
                             if(!callstack.empty())
@@ -1684,10 +1804,7 @@ namespace hgl::devil
                                 fstack.push_back(ret);
                                 break;
                             }
-                            if(use_double_result)
-                                last_result=AstValue::MakeDouble(ret);
-                            else
-                                last_result=AstValue::MakeFloat(static_cast<float>(ret));
+                            last_result=to_value(ret.t,ret.v);
                             return true;
                         }
                         default:

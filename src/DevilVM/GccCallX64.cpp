@@ -91,6 +91,12 @@ extern "C" void *CallX64(void *func,int param_size_bytes,const void *argv,const 
         "popq %%r15\n\t"
         : [ret] "=r" (ret)
         : [args] "r" (args), [func] "r" (func), [ovf] "r" (overflow)
+        //⚠ 已知缺陷（Low，待 Linux 侧修复，本次仅标注）：SysV ABI 下 xmm8–xmm15 同为
+        //  caller-saved，被调函数可能破坏它们，但下方 clobber 列表仅声明了 xmm0–xmm7。
+        //  若编译器在本 asm 块前后将活跃值保存在 xmm8–15，未声明 clobber 可能导致这些值
+        //  被静默破坏。本文件仅服务 Linux/Unix（见文件头平台边界，严禁改成 Windows 传参），
+        //  该修复须在 Linux 工具链下验证，不在本次 Windows 侧改动范围内。
+        //  修复方式：把 "xmm8".."xmm15" 补入下方 clobber 列表。
         : "rax","rcx","rdx","rsi","rdi","r8","r9","r10","r11","r15",
           "xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7","memory","cc"
     );
