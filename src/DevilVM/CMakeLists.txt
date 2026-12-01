@@ -119,6 +119,7 @@ endif()
 # 字节码文件拆两组：VM 侧（执行/序列化/native ABI/反汇编）与编译器侧（AST→字节码发射）
 set(DEVIL_VM_BYTECODE_VM_FILES
 	${CMAKE_CURRENT_SOURCE_DIR}/DevilSemantics.h
+	${CMAKE_CURRENT_SOURCE_DIR}/DevilFastPath.h
 	${CMAKE_CURRENT_SOURCE_DIR}/DevilBytecode.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/DevilBytecodeSerialize.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/DevilBytecodeNative.cpp

@@ -2,7 +2,6 @@
 
 #include <cstdint>
 #include <string>
-#include <string>
 #include <hgl/devil/DevilToken.h>
 
 namespace hgl::devil

@@ -1,4 +1,4 @@
-// Copyright (c) 2008-2013, Bitdefender S.R.L.
+﻿// Copyright (c) 2008-2013, Bitdefender S.R.L.
 // Originally derived from Bitdefender asmlib (https://github.com/bitdefender/asmlib);
 // the call thunk below has been rewritten for this project's SysV argument layout.
 //
