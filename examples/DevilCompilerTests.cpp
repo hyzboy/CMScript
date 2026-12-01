@@ -2996,6 +2996,62 @@ int main()
         }
     }
 
+    // ═══ S7：struct 回归补遗（运行级语义边界）═══
+    // 声明/字段/构造/嵌套/引用/native/序列化/refcount/上限 已由 S2–S6 覆盖；
+    // 此处补齐运行期取值与 null 句柄守卫。循环引用（A↔B）因递归字段与嵌套赋值均被编译期拒绝
+    // 而在当前语言中不可构造，属文档明示的引用计数固有局限（tracing GC 钩子已预留）。
+    {
+        // 零初始化局部：V v; 运行期字段全 0。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct V{ int x; int y; int z; }"
+            "public int main(){ V v; return v.x; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==0,"s7","zero-init local runtime value 0",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"s7","zero-init local freed on pop");
+    }
+    {
+        // 聚合构造 V{1,2,3} 运行期取值正确。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct V{ int x; int y; int z; }"
+            "public int main(){ V v=V{1,2,3}; return v.y; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==2,"s7","aggregate construction runtime value",vm.GetError().c_str());
+    }
+    {
+        // 位置构造 V(1,2,3) 运行期取值正确。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct V{ int x; int y; int z; }"
+            "public int main(){ V v=V(1,2,3); return v.z; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==3,"s7","positional construction runtime value",vm.GetError().c_str());
+    }
+    {
+        // 聚合构造缺省字段补零：V{1} → y==0。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct V{ int x; int y; int z; }"
+            "public int main(){ V v=V{1}; return v.y; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==0,"s7","aggregate partial init zero-fills",vm.GetError().c_str());
+    }
+    {
+        // null 句柄守卫：未初始化全局 struct 为 null，读其字段须受控报错而非崩溃。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct V{ int x; } V g;"
+            "public int main(){ return g.x; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(built && !ran && !vm.GetError().empty(),"s7","null struct field read controlled error",vm.GetError().c_str());
+    }
+
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;
     return g_fail==0?0:1;
 }

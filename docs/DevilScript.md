@@ -7,7 +7,8 @@ VM 分离的现代化改造后，当前形态如下：
 - **两段式编译**：`Compiler.AddSource`（逐源解析）→ `Compiler.BuildProgram`（整程序链接 + 发射）。
 - **纯字节码执行**：AST 解释引擎已删除，字节码 VM 是唯一执行路径。
 - **编译器与运行 VM 构建分离**：`devil_compiler`（前端 + 构建器）与 `devil_vm`（运行时 + 格式 + native ABI）独立成库；`devilc` 命令行把 `.ds` 编译为 `.dbc`。服务器可只链接 `devil_vm` 加载运行 `.dbc`。
-- **VM 状态保存/恢复**：`SaveState`/`LoadState`（DBCS v1），支持暂停/续跑、跨进程存档。
+- **VM 状态保存/恢复**：`SaveState`/`LoadState`（DBCS v2），支持暂停/续跑、跨进程存档。
+- **struct 类型**：脚本 managed 与宿主 native 结构体统一登记，实例一律经 C++ 分配器/实例堆管理（引用计数即时回收，为 tracing GC 打地基）。
 
 > 本文档描述已落地的实现。早期目标基线见 `DevilScript_Goals_Constraints.md`（已被本设计取代）。
 
@@ -58,6 +59,7 @@ int helper(int x) { return x * 2; }              // 仅本包可用
 | 无符号整数 | `uint`(32) `uint8` `uint16` `uint64` |
 | 浮点 | `float`(32) `double`(64) |
 | 枚举 | `enum class` 定义的类型 |
+| 结构体 | `struct` 定义的类型（引用语义，见 §1.10） |
 
 > 刻意**不支持** `long`（避免与 `int`/`int64` 语义混淆）。
 
@@ -135,28 +137,85 @@ public native void log(string msg);
 - 运行到**未绑定**的 native 调用 → 受控 Devil 错误（安全，不会崩溃）。
 - 调用时校验**实参个数**与声明一致，不符 → 受控错误（不会以错误编组调用宿主）。
 
+### 1.10 struct（结构体）
+
+`struct` 定义聚合类型，**引用语义**：变量/字段/实参持有的是实例**句柄**，拷贝句柄共享同一实例。
+
+```c
+package game;
+
+public struct Vec3 { float x; float y; float z; }
+
+public float sum() {
+    Vec3 a = Vec3(1, 2, 3);   // 位置构造
+    Vec3 b = a;               // 引用拷贝：b 与 a 共享实例
+    b.x = 9;                  // 反映到 a.x
+    return a.x;               // 9
+}
+```
+
+**三种声明/构造形式**（均发射 `NewStruct` + 若干 `SetField`）：
+
+```c
+Vec3 v;            // 零初始化（字段全 0）
+Vec3 v = Vec3(1, 2, 3);   // 位置构造
+Vec3 v = Vec3{1, 2, 3};   // 聚合构造（缺省字段补零）
+```
+
+- **字段访问**：`v.x` 读 / `v.x = e` 写（`GetField` / `SetField`，按字段下标）。
+- **嵌套 struct**：字段可为另一 struct 类型（句柄）。构造期写入内层实例；
+  读取 `o.inner` 得到内层句柄，可传参 `geta(o.inner)`。
+  **嵌套成员赋值 `o.inner.a = 1` 不支持**（编译期拒绝）；请经函数传参修改内层。
+- **身份比较**：`a == b` / `a != b` 比较句柄身份（同实例 / 异实例），非逐字段值比较。
+- **全局 struct**：`Vec3 g;` 仅允许 null 句柄（**不可带初始化器**）；运行期赋值持有实例。
+- **null 句柄**：未初始化全局为 null（句柄 0）；读 null 字段 → 受控错误（不崩溃）。
+
+**编译期限制**（均受控拒绝）：
+
+- 递归 struct 字段（`struct Node{ Node next; }`）不支持。
+- 空 struct、重复 struct 名、重复字段、void 字段、未知字段、初始化器过多 → 拒绝。
+- cast 到 struct（`(Vec3)v`）拒绝；非 struct 基址成员访问（`a.x`，a 为 int）拒绝。
+- struct 类型 prescan 限**本文件**：跨文件/跨包裸用 struct 类型名在语法层拒绝。
+
+**内存管理**：所有实例经实例堆 + 引用计数管理，帧弹出/覆盖/丢弃时即时回收（见 §4.5）。
+**循环引用（A↔B）无法被引用计数回收**系固有局限；当前语言因递归字段与嵌套赋值均被拒绝而
+不可构造循环，未来 tracing mark-sweep（钩子已预留）解决。
+
 ---
 
-## 2. 字节码格式 DBCM v3
+## 2. 字节码格式 DBCM v4
 
-编译产物 `Program` 可序列化为版本化二进制制品（magic `DBCM` = `0x4D434244`，version **3**）。
+编译产物 `Program` 可序列化为版本化二进制制品（magic `DBCM` = `0x4D434244`，version **4**）。
 
 段布局：
 
 1. 包表（package）
-2. 符号表（symbol：Func / Native / Global / Enum，附包归属、可见性、类型签名、索引）
+2. 符号表（symbol：Func / Native / Global / Enum / Struct，附包归属、可见性、类型签名、索引）
 3. native 导入表（native_imports）
 4. 全局表（global：限定名 + 类型 + 常量初值）
 5. 枚举表（enum）
 6. 函数表（function：指令序列）
+7. **结构体表（struct_table，v4 新增）**：`StructDef` 注册表，`struct_id` = 本表下标
+   （限定名 / 包归属 / 可见性 / Kind(Managed·Native) / 字段表 / size / align）。
+
+**类型引用编码（v4）**：`TypeRef` = `kind(i32) + struct_id(i32)`。标量类型 `struct_id = -1`；
+结构体类型 `kind = Struct` 且 `struct_id` 指向结构体表下标。v3 仅 `kind(i32)`（`struct_id` 恒 -1）。
 
 加载校验（`Deserialize` 自动 `Verify`）：
 
-- 拒绝 version ≠ 3、尾随字节、重复符号、空程序。
-- `LoadGlobal` / `StoreGlobal` 索引越界检查。
-- 重算 fast-path 标志（`fast_int` / `fast_float`）。
+- 接受 version **3 或 4**（v3 标量制品仍可加载），拒绝其它版本、尾随字节、重复符号、空程序。
+- `LoadGlobal` / `StoreGlobal` 索引越界检查；struct 字段下标 / `struct_id` 越界检查。
+- 重算 fast-path 标志（`fast_int` / `fast_float`）；**含 struct 签名（参数/返回为 struct）的函数禁走 fast 路径**。
 
-指令为 `{OpCode op; int32_t a, b, c;}`。算术语义要点：
+指令为 `{OpCode op; int32_t a, b, c;}`。struct 操作码：
+
+|  opcode | 操作数 | 语义 |
+|------|------|------|
+| `NewStruct` | a=struct_id | 分配零初始化 managed 槽，压入句柄（refcount=1） |
+| `GetField` | a=field_idx, b=struct_id | 弹句柄、压字段值 |
+| `SetField` | a=field_idx, b=struct_id | 弹值、弹句柄、写字段（净 -2） |
+
+算术语义要点：
 
 - `%` `&` `|` `^` `<<` `>>` 对 32 位操作数恒按 `int` 处理。
 - `int / int` → `float`（非截断）；除零 → 0。
@@ -174,11 +233,11 @@ public native void log(string msg);
 
 ---
 
-## 3. VM 状态格式 DBCS v1
+## 3. VM 状态格式 DBCS v2
 
-`SaveState` 产物为独立于模块格式的状态制品（magic `DBCS` = `0x53434244`，version **1**）：
+`SaveState` 产物为独立于模块格式的状态制品（magic `DBCS` = `0x53434244`，version **2**）：
 
-头部：magic + version + **程序指纹**（u64）→ 段：
+头部：magic + version + **程序指纹**（u64）→ 段（**严格按此顺序**）：
 
 1. `value_stack`（值栈）
 2. `callstack`（每帧：函数**全限定名** + pc + base）
@@ -186,11 +245,19 @@ public native void log(string msg);
 4. `last_result`
 5. `VMState`
 6. `error`
+7. **struct heap（v2 新增）**：live managed 槽表，每槽
+   `{index, generation, type_id, refcount, field_count, 字段值×field_count}`。
 
 关键不变量：
 
 - **程序指纹**：`BytecodeModule.ComputeFingerprint()` = hgl FNV1a64 作用于确定性序列化字节。`LoadState` 校验指纹，不匹配 / 截断 / 坏 magic / 尾随字节 → 拒绝。状态只对**同一份字节码**有效。
 - **指针 → 符号间接化**：调用栈帧存全限定名而非地址，恢复时 `GetFunction` 重解析；查不到 → 受控错误。
+- **句柄无需重映射**：heap 段按**原 index/generation** 精确重建槽（`RestoreManaged`），
+  故值栈/全局/结果/嵌套字段中的 u64 句柄恢复后依然有效；各槽 refcount 以记录为准（恢复不 Retain）。
+- **native 槽不可序列化**：存在 live native（宿主指针）槽时 `SaveState` 返回 **false**；
+  native 绑定与宿主内存由宿主在恢复后另行重建（见 §7）。
+- **完整性校验**：`LoadState` 拒绝重复 index、generation==0、field_count<0、悬空句柄
+  （值栈/全局/结果/嵌套字段引用了不存在的槽）。
 - **保存点**：仅 `Pause` / `Stop`（指令边界）可保存；`arg_buffer` / `string_list` 非空时拒绝保存。
 - 失败加载先解析到临时量，**不破坏**现有状态。
 
@@ -288,6 +355,57 @@ module.MapProperty("int counter", &counter);      // "<type> <name>" 介绍串
 > `Module.AddScript` / `BuildBytecode` 为底层单模块路径（`DevilBytecodeTests` 仍用其裸名诊断）；
 > 新的多包编译请用 `Compiler` / `Program` / `VM`。
 
+### 4.5 struct 实例堆 / 分配器 / native 结构体（`DevilStruct.h`）
+
+所有 struct 实例（脚本 managed / 宿主 native）一律经 `StructHeap` 分配/管理，为将来 tracing GC 打地基。
+
+**句柄编码**：`index(低32) | generation(高32)`，存于 `AstValue.data.u64`；`0` 为 null。
+generation 恒 ≥1，槽复用时递增，使旧句柄失效（stale）而非误指新实例。
+
+**引用计数所有权模型**：push **retain** / pop **转移**（不 release）/ 消费方丢弃或覆盖持有槽时 release。
+持有槽：值栈、全局值、实参缓冲、`last_result`、managed 字段数组。refcount→0 即时回收（managed 递归释放嵌套句柄）。
+
+```cpp
+// 宿主可注入引擎分配器（不注入用内置 CRT）；可设槽位上限（沙箱地基）。
+ctx->SetStructAllocator(&my_allocator);   // IStructAllocator{ Alloc(bytes); Free(ptr); }
+ctx->SetStructCapSlots(4096);             // 超上限 NewStruct → 受控 "allocation failed" 错误
+size_t live = ctx->GetStructLiveCount();
+hgl::devil::StructHeap &heap = ctx->GetStructHeap();
+```
+
+**宿主 native 结构体绑定**：脚本先声明 managed 布局的 struct，宿主再以真实 `offsetof` 布局
+**原地改写为 Native**（`struct_id` 不变，已编译字段下标仍有效）：
+
+```cpp
+struct HostVec { int x; int y; };
+hgl::devil::NativeStructInfo info;
+info.size  = sizeof(HostVec);
+info.align = alignof(HostVec);
+info.fields.push_back(hgl::devil::FieldDef{"x", hgl::devil::TokenType::Int,
+    (int32_t)offsetof(HostVec,x), (int32_t)sizeof(int)});
+info.fields.push_back(hgl::devil::FieldDef{"y", hgl::devil::TokenType::Int,
+    (int32_t)offsetof(HostVec,y), (int32_t)sizeof(int)});
+info.deleter = &HostFreeVec;              // null 表示宿主自管内存，堆不释放
+// mod 为已加载的 BytecodeModule（脚本须先声明同名 managed struct）
+int32_t sid = mod.BindNativeStruct("game::HostVec", info);   // 未知名字 → -1
+```
+
+- **字段顺序必须与脚本 struct 声明顺序一致**（VM 以字段下标访问）。
+- native 函数返回/接收 `NativeT*` 编组为 Struct 句柄（`WrapNative`，refcount=1）；帧弹出触发 deleter。
+- **Native 类型不可 `NewStruct`**（脚本不能构造宿主布局实例）；managed 实例不可按指针传 native。
+- native 字段仅标量（宿主内存布局），不支持嵌套 struct 句柄字段。
+
+**宿主访问 managed 实例**：managed 无宿主内存布局，不能按 `NativeT*` 编组；改用 `DevilStructRef`
+按句柄读写字段数组（写 struct 值字段须自行 Retain 新值 / Release 旧值，与 VM `SetField` 一致）：
+
+```cpp
+hgl::devil::DevilStructRef ref(handle, &heap);
+if (ref.IsValid()) {
+    hgl::devil::AstValue *fields = ref.Fields();   // field_count 个 AstValue
+    fields[0] = hgl::devil::AstValue::MakeInt(7);  // 标量字段直接赋值
+}
+```
+
 ---
 
 ## 5. devilc 命令行工具
@@ -344,8 +462,9 @@ native 调用 thunk 按平台**二选一**，两套 ABI 不可混用：
 
 ## 7. 保存/恢复契约
 
-- `LoadState` 只恢复**执行状态**（值栈 / 调用栈 / 脚本全局 / 结果）。
+- `LoadState` 只恢复**执行状态**（值栈 / 调用栈 / 脚本全局 / 结果 / **managed struct heap**）。
 - **native 实现**与**宿主 `MapProperty` 全局**由宿主在恢复后另行重绑（进程地址不可移植）。
+- **struct heap**：live managed 实例随 DBCS v2 heap 段保存/恢复（句柄不变）；**live native（宿主指针）槽不可序列化**——存在时 `SaveState` 返回 false。恢复后 native 结构体布局需宿主重新 `BindNativeStruct`。
 - 脚本侧全局值随状态快照恢复；宿主全局值归宿主负责。
 - 未绑 native 调用 → 受控错误（安全）；建议 resume 前先重绑 / `VerifyBindings`。
 - 恢复流程：`LoadState`（重建栈/帧/pc）→ `Start`/续跑（从 Pause 继续）。
@@ -356,7 +475,7 @@ native 调用 thunk 按平台**二选一**，两套 ABI 不可混用：
 
 双配置（Debug + Release）门禁：
 
-- `DevilCompilerTests`：577 通过 / 0 失败。
+- `DevilCompilerTests`：766 通过 / 0 失败。
 - `DevilParserTests`：86 通过 / 0 失败。
 - 四个逐行基线一致：`DevilVM_Hello` / `DevilVM_Goto` / `DevilSyntaxTests` / `DevilBytecodeTests`。
 - 分离证明：`devilc` 编译样例 → `.dbc`；`DevilVMOnlyLoad`（仅链 `devil_vm`）加载运行返回正确结果。
