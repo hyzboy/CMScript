@@ -39,7 +39,7 @@ public int add(int a, int b) { return a + b; }   // 外部可用
 int helper(int x) { return x * 2; }              // 仅本包可用
 ```
 
-- 宿主 `Context.Call` 只能调用 `public` 函数。
+- 宿主 `Context.Call` / `Context.Start` 只能调用 `public` 函数（非 public → 受控错误，不执行）。
 - 跨包引用（函数 / 全局 / 枚举）仅当目标为 `public` 且已 `import` 时合法。
 - 顶层不接受 `private` 关键字（默认即私有）。
 
@@ -106,6 +106,10 @@ public enum class Color { Red, Green, Blue }
 int pick() { return Color.Green; }
 ```
 
+- **同包跨文件**：枚举成员可在包内其它源文件裸名引用（如 `Green`），解析期先占位、
+  `BuildProgram` 链接期统一解析；找不到 → 链接错误。
+- 跨包引用仍须 `public` + `import` + 点号限定 `Color.Green`。
+
 ### 1.8 全局变量
 
 顶层可声明包级全局变量，仅支持**常量初始化**（解析期折叠并按声明类型强转；无初始化则为类型零值）：
@@ -129,6 +133,7 @@ public native void log(string msg);
 
 - 惰性绑定：加载后可任意时刻 `BindNative`。
 - 运行到**未绑定**的 native 调用 → 受控 Devil 错误（安全，不会崩溃）。
+- 调用时校验**实参个数**与声明一致，不符 → 受控错误（不会以错误编组调用宿主）。
 
 ---
 
@@ -156,6 +161,16 @@ public native void log(string msg);
 - `%` `&` `|` `^` `<<` `>>` 对 32 位操作数恒按 `int` 处理。
 - `int / int` → `float`（非截断）；除零 → 0。
 - 64 位 / double 提升：`int64 op int64 → int64`，`int op int64 → int64`，double 主导。
+- **移位与回绕为定义行为**：移位量按位宽掩码（32 位 `&31`、64 位 `&63`），
+  有符号溢出按二进制补码回绕——不产生未定义行为。
+- **窄 cast**（`(int8)x` / `(uint16)x` 等）截断**值**，但常量标签保持 `Int`/`UInt`
+  不细分（序列化往返无损；见 `WriteValue` 不变量注释）。
+- **比较**：string ↔ 数值 → 运行时受控错误（不做隐式转换）；
+  混合符号整数比较按 C 通常算术转换（如 `(int64)5 < UINT64_MAX` 为真）。
+- **常量折叠与运行时一致**：折叠与执行共用 `DevilSemantics.h` 同一套语义。
+  有意分歧：全局初始化器中的除零在**构建期**报错（编译期折叠），运行时除零 → 0。
+- **已知限制（L5）**：fast-int 路径的 `Ret` 返回值标签折叠为 `Int`
+  （格式无 return_type 字段，细分需 DBCM v4）；数值正确，仅标签精度受限。
 
 ---
 
@@ -226,13 +241,16 @@ delete ctx;
 ```
 
 - `VM` 持有独立的 `BytecodeModule` 副本；不可拷贝。
+- **生命周期顺序**：`Context` 持有 VM 内部模块的裸指针——必须先 `delete` 所有
+  `Context`，再销毁 `VM`；VM 析构后残留 Context 调用为未定义行为。
 - 函数名一律用**限定名** `pkg::name`。
+- `Call` / `Start` 校验实参个数与函数签名一致，不符 → 受控错误。
 - **传参自动转换**：`Call` 的 `{...}` 可直接写原生字面量/变量——`AstValue` 提供 `bool`/`int`/`uint`/`int64`/`uint64`/`float`/`double`/`const char*`/`std::string` 隐式转换构造，故 `{1, 2}`、`{1, 2.5, "x"}` 均可，混合类型列表也支持；`Make*` 工厂等价可用。
 
 ### 4.3 执行控制与状态（`DevilContext.h`）
 
 ```cpp
-ctx->Start("game.ai::main");   // 同步执行至返回
+ctx->Start("game.ai::main");   // 同步执行至返回；返回真实成败
 ctx->Pause();                  // Run → Pause（提供保存点）
 ctx->Stop();                   // 任意 → Stop
 VMState s = ctx->GetState();   // dvsRun / dvsPause / dvsStop
@@ -241,6 +259,13 @@ std::vector<uint8_t> state;
 ctx->SaveState(state);         // 仅 Pause/Stop 可保存
 ctx->LoadState(state);         // 恢复执行状态 → 可续跑
 ```
+
+- **Start 续跑语义**：若存在未完成调用帧（`LoadState` 恢复点）→ 从恢复点**续跑**
+  （入口名仅用于 public 校验）；否则从入口无参执行。失败 → 返回 `false`、
+  置 `dvsStop` 并记录错误（真实结果传播，不吞错）。
+- **Pause 边界语义**：`Call`/`Start` 为同步执行，`Pause()` 是协作式边界标记
+  （执行循环不中途轮询）；保存点由调用栈推导——有帧 = Pause、无帧 = Stop。
+  `LoadState` 恢复出未完成帧时自动置 Pause，随后 `Start` 即续跑。
 
 `AstValue`（`DevilValue.h`）：`MakeVoid/Bool/Int/UInt/Int64/UInt64/Float/Double/String`，
 `IsNumeric/ToBool/ToInt/ToUInt/ToInt64/ToUInt64/ToFloat/ToDouble/ToString`。
@@ -300,7 +325,20 @@ devilc -o demo.dbc demo.ds
 - `CMSCRIPT_ENABLE_DEVIL`（默认 ON）—— DevilScript 后端。
 - `DEVIL_REGEN_PARSER`（默认 OFF）—— 从 `.y`/`.l` 重新生成前端（需 bison ≥ 3.8 / flex；Windows 用 winflexbison 子模块工具）。预生成产物已提交于 `src/DevilVM/generated/`，普通构建无需 flex/bison。
 
-MSVC x64 下 `MicrosoftCallX64.asm` 由 ml64 自动汇编（native 调用 thunk）。
+### 原生调用 ABI 平台边界（重要）
+
+native 调用 thunk 按平台**二选一**，两套 ABI 不可混用：
+
+| 平台 | 文件 | ABI | 寄存器分配 |
+|------|------|-----|-----------|
+| Windows x64（MSVC） | `MicrosoftCallX64.asm`（ml64 自动汇编） | MS x64 | **按位置**：rcx/rdx/r8/r9 + xmm0–3 按参数序号 |
+| Linux/Unix x64（GCC/Clang） | `GccCallX64.cpp`（内联汇编） | SysV | **按种类独立**：整数 rdi/rsi/rdx/rcx/r8/r9、浮点 xmm0–7 各自计数，超出走栈 |
+
+- 上层 `DevilBytecodeNative.cpp` 按平台打包实参：Windows 顺序传 `SystemFuncParam`；
+  SysV 重排为 `[6 整数槽][8 浮点槽][溢出按声明序]`（零扩展、声明序溢出）。
+- `GccCallX64.cpp` **仅** Linux/Unix x64 编译（Windows/非 x64/非 GCC·Clang → `#error`）。
+  **严禁把它改成 Windows 传参方式**——Windows 路径永远只走 `MicrosoftCallX64.asm`。
+- Linux 侧执行验证待 CI（本机仅 MSVC 门禁）。
 
 ---
 
@@ -318,7 +356,7 @@ MSVC x64 下 `MicrosoftCallX64.asm` 由 ml64 自动汇编（native 调用 thunk�
 
 双配置（Debug + Release）门禁：
 
-- `DevilCompilerTests`：180 通过 / 0 失败。
+- `DevilCompilerTests`：577 通过 / 0 失败。
 - `DevilParserTests`：86 通过 / 0 失败。
 - 四个逐行基线一致：`DevilVM_Hello` / `DevilVM_Goto` / `DevilSyntaxTests` / `DevilBytecodeTests`。
 - 分离证明：`devilc` 编译样例 → `.dbc`；`DevilVMOnlyLoad`（仅链 `devil_vm`）加载运行返回正确结果。
