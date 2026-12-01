@@ -51,6 +51,23 @@ namespace hgl::devil
             }
         }
 
+        // C5/C6：DevilKey → AstValue（keys() 快照用），保留原始 tag，与 DevilKey::FromValue 互逆。
+        AstValue KeyToValue(const DevilKey &k)
+        {
+            switch(k.tag)
+            {
+                case TokenType::Bool:   return AstValue::MakeBool(k.scalar.u64!=0);
+                case TokenType::Int:    return AstValue::MakeInt(static_cast<int32_t>(k.scalar.i64));
+                case TokenType::UInt:   return AstValue::MakeUInt(static_cast<uint32_t>(k.scalar.u64));
+                case TokenType::Int64:  return AstValue::MakeInt64(k.scalar.i64);
+                case TokenType::UInt64: return AstValue::MakeUInt64(k.scalar.u64);
+                case TokenType::Float:  return AstValue::MakeFloat(static_cast<float>(k.scalar.d));
+                case TokenType::Double: return AstValue::MakeDouble(k.scalar.d);
+                case TokenType::String: return AstValue::MakeString(k.s);
+                default:                return AstValue::MakeVoid();
+            }
+        }
+
         AstValue CastToType(const AstValue &value,TokenType type)
         {
             switch(type)
@@ -335,7 +352,22 @@ namespace hgl::devil
         global_values.assign(gs.size(),AstValue::MakeVoid());
         for(size_t i=0;i<gs.size();++i)
         {
-            AstValue nv=CastToType(gs[i].init_value,gs[i].type.kind);
+            const TypeRef &gt=gs[i].type;
+            // 容器全局裸声明 = 空容器（与局部一致）。map/set 无字面量，无法靠赋值初始化，
+            // 必须在此惰性分配实例；array 全局同样受益（裸声明即可 push）。
+            if(gt.IsContainer() && (gs[i].init_value.type==TokenType::Void || gs[i].init_value.IsNullContainer()))
+            {
+                uint64_t handle=0;
+                AstValue nv;
+                if(gt.kind==TokenType::Array){handle=struct_heap.AllocArray(gt.container_id);nv=AstValue::MakeArray(handle);}
+                else if(gt.kind==TokenType::Map){handle=struct_heap.AllocMap(gt.container_id);nv=AstValue::MakeMap(handle);}
+                else{handle=struct_heap.AllocSet(gt.container_id);nv=AstValue::MakeSet(handle);}
+                if(handle!=0)
+                    global_values[i]=std::move(nv);   // Alloc 已置 refcount=1，无需再 retain
+                // 分配失败（槽位上限）：留 Void 空槽，首次访问受控报错。
+                continue;
+            }
+            AstValue nv=CastToType(gs[i].init_value,gt.kind);
             RetainVal(nv);
             global_values[i]=std::move(nv);
         }
@@ -2413,6 +2445,167 @@ namespace hgl::devil
                 if(!ad){ReleaseVal(hv);error="bytecode array clear invalid handle";return false;}
                 ad->Clear();
                 value_stack.push_back(AstValue::MakeVoid());
+                ReleaseVal(hv);
+                return true;
+            }
+
+            case OpCode::NewMap:
+            {
+                if(!module){error="bytecode module not set";return false;}
+                const ContainerTypeDef *cd=module->GetContainerTypeById(ins.a);
+                if(!cd){error="bytecode new map unknown type id";return false;}
+                if(cd->kind!=ContainerKind::Map){error="bytecode new map on non-map type";return false;}
+                const uint64_t handle=struct_heap.AllocMap(ins.a);
+                if(handle==0){error="bytecode map allocation failed";return false;}
+                value_stack.push_back(AstValue::MakeMap(handle));   // AllocMap 已置 refcount=1
+                return true;
+            }
+
+            case OpCode::MapLen:
+            {
+                bool ok=false;
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){error="bytecode map length underflow";return false;}
+                HashData *hd=struct_heap.GetMap(hv.ToContainerHandle());
+                if(!hd){ReleaseVal(hv);error="bytecode map length invalid handle";return false;}
+                value_stack.push_back(AstValue::MakeInt(static_cast<int32_t>(hd->Length())));
+                ReleaseVal(hv);
+                return true;
+            }
+
+            case OpCode::MapGet:
+            {
+                bool ok=false;
+                AstValue kv=PopValue(value_stack,ok);
+                if(!ok){error="bytecode map get key underflow";return false;}
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){ReleaseVal(kv);error="bytecode map get handle underflow";return false;}
+                HashData *hd=struct_heap.GetMap(hv.ToContainerHandle());
+                if(!hd){ReleaseVal(kv);ReleaseVal(hv);error="bytecode map get invalid handle";return false;}
+                AstValue out;
+                if(!hd->Get(DevilKey::FromValue(kv),out)){ReleaseVal(kv);ReleaseVal(hv);error="bytecode map key not found";return false;}
+                PushVal(out);   // 借用元素入栈 retain
+                ReleaseVal(kv);
+                ReleaseVal(hv);
+                return true;
+            }
+
+            case OpCode::MapGetDefault:
+            {
+                bool ok=false;
+                AstValue dv=PopValue(value_stack,ok);
+                if(!ok){error="bytecode map get default underflow";return false;}
+                AstValue kv=PopValue(value_stack,ok);
+                if(!ok){ReleaseVal(dv);error="bytecode map get default key underflow";return false;}
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){ReleaseVal(dv);ReleaseVal(kv);error="bytecode map get default handle underflow";return false;}
+                HashData *hd=struct_heap.GetMap(hv.ToContainerHandle());
+                if(!hd){ReleaseVal(dv);ReleaseVal(kv);ReleaseVal(hv);error="bytecode map get default invalid handle";return false;}
+                AstValue out;
+                if(hd->Get(DevilKey::FromValue(kv),out))
+                {
+                    PushVal(out);        // 命中：借用元素 retain
+                    ReleaseVal(dv);      // 丢弃未用默认值引用
+                }
+                else
+                {
+                    value_stack.push_back(std::move(dv));   // 未命中：转移默认值引用入栈
+                }
+                ReleaseVal(kv);
+                ReleaseVal(hv);
+                return true;
+            }
+
+            case OpCode::MapSet:
+            {
+                bool ok=false;
+                AstValue v=PopValue(value_stack,ok);
+                if(!ok){error="bytecode map set value underflow";return false;}
+                AstValue kv=PopValue(value_stack,ok);
+                if(!ok){ReleaseVal(v);error="bytecode map set key underflow";return false;}
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){ReleaseVal(v);ReleaseVal(kv);error="bytecode map set handle underflow";return false;}
+                HashData *hd=struct_heap.GetMap(hv.ToContainerHandle());
+                if(!hd){ReleaseVal(v);ReleaseVal(kv);ReleaseVal(hv);error="bytecode map set invalid handle";return false;}
+                PushVal(v);                                       // 结果留栈（retain 借用）
+                hd->Set(DevilKey::FromValue(kv),std::move(v));    // 转移原引用（覆盖 Release 旧值；失败由 Set 释放）
+                ReleaseVal(kv);
+                ReleaseVal(hv);
+                return true;
+            }
+
+            case OpCode::MapHas:
+            {
+                bool ok=false;
+                AstValue kv=PopValue(value_stack,ok);
+                if(!ok){error="bytecode map has key underflow";return false;}
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){ReleaseVal(kv);error="bytecode map has handle underflow";return false;}
+                HashData *hd=struct_heap.GetMap(hv.ToContainerHandle());
+                if(!hd){ReleaseVal(kv);ReleaseVal(hv);error="bytecode map has invalid handle";return false;}
+                value_stack.push_back(AstValue::MakeBool(hd->Has(DevilKey::FromValue(kv))));
+                ReleaseVal(kv);
+                ReleaseVal(hv);
+                return true;
+            }
+
+            case OpCode::MapRemove:
+            {
+                bool ok=false;
+                AstValue kv=PopValue(value_stack,ok);
+                if(!ok){error="bytecode map remove key underflow";return false;}
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){ReleaseVal(kv);error="bytecode map remove handle underflow";return false;}
+                HashData *hd=struct_heap.GetMap(hv.ToContainerHandle());
+                if(!hd){ReleaseVal(kv);ReleaseVal(hv);error="bytecode map remove invalid handle";return false;}
+                value_stack.push_back(AstValue::MakeBool(hd->Remove(DevilKey::FromValue(kv))));
+                ReleaseVal(kv);
+                ReleaseVal(hv);
+                return true;
+            }
+
+            case OpCode::MapClear:
+            {
+                bool ok=false;
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){error="bytecode map clear underflow";return false;}
+                HashData *hd=struct_heap.GetMap(hv.ToContainerHandle());
+                if(!hd){ReleaseVal(hv);error="bytecode map clear invalid handle";return false;}
+                hd->Clear();
+                value_stack.push_back(AstValue::MakeVoid());
+                ReleaseVal(hv);
+                return true;
+            }
+
+            case OpCode::MapKeys:
+            {
+                bool ok=false;
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){error="bytecode map keys underflow";return false;}
+                HashData *hd=struct_heap.GetMap(hv.ToContainerHandle());
+                if(!hd){ReleaseVal(hv);error="bytecode map keys invalid handle";return false;}
+                if(!module){ReleaseVal(hv);error="bytecode module not set";return false;}
+                const ContainerTypeDef *cd=module->GetContainerTypeById(ins.a);
+                if(!cd||cd->kind!=ContainerKind::Array){ReleaseVal(hv);error="bytecode map keys unknown array type";return false;}
+                const uint64_t ah=struct_heap.AllocArray(ins.a);
+                if(ah==0){ReleaseVal(hv);error="bytecode map keys allocation failed";return false;}
+                ArrayData *ad=struct_heap.GetArray(ah);
+                const size_t cap=hd->BucketCount();
+                for(size_t i=0;i<cap;++i)
+                {
+                    const HashData::Bucket *b=hd->GetBucket(i);
+                    if(b&&b->state==1)
+                    {
+                        if(!ad->Push(KeyToValue(b->key)))   // 键为标量/string；失败仅 OOM（Push 已释放入参）
+                        {
+                            struct_heap.Release(ah);        // 释放半成品快照（refcount 1→0）
+                            ReleaseVal(hv);
+                            error="bytecode map keys push failed";
+                            return false;
+                        }
+                    }
+                }
+                value_stack.push_back(AstValue::MakeArray(ah));   // 快照数组 refcount=1，不 retain
                 ReleaseVal(hv);
                 return true;
             }

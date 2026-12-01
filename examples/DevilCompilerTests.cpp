@@ -2941,6 +2941,237 @@ int main()
         Report(loaded,"c4","VM.Load(Program) copies container registry");
     }
 
+    // ═══ C5：map<K,V> VM 执行 + 引用计数 + 宿主 DevilMapRef（运行级）═══
+    {
+        // set / get / length 端到端。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m; m.set(1,10); m.set(2,20); return m.get(1)+m.length(); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==12,"c5","map set/get/length executes",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"c5","map locals freed on frame pop");
+    }
+    {
+        // 下标读写 m[k]=v / m[k]。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m; m[5]=50; return m[5]; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==50,"c5","map index read/write executes",vm.GetError().c_str());
+    }
+    {
+        // has 命中/未命中。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m; m.set(1,1); int a=0; if(m.has(1)){a=1;} int b=0; if(m.has(2)){b=1;} return a*10+b; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==10,"c5","map has hit/miss",vm.GetError().c_str());
+    }
+    {
+        // get(k,default) 命中取元素、未命中取默认。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m; m.set(1,7); return m.get(1,99)*100+m.get(2,99); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==799,"c5","map get default hit/miss",vm.GetError().c_str());
+    }
+    {
+        // remove 命中。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m; m.set(1,1); m.set(2,2); if(m.remove(1)){ return m.length(); } return 99; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==1,"c5","map remove hit",vm.GetError().c_str());
+    }
+    {
+        // remove 未命中返回 false。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m; m.set(1,1); if(m.remove(9)){ return 1; } return 0; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==0,"c5","map remove miss returns false",vm.GetError().c_str());
+    }
+    {
+        // 覆盖更新（长度不变）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m; m.set(1,1); m.set(1,2); return m.get(1)*10+m.length(); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==21,"c5","map overwrite keeps length",vm.GetError().c_str());
+    }
+    {
+        // 缺键 get → 受控错误。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m; m.set(1,1); return m.get(9); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(!ran && vm.GetError().find("map key not found")!=std::string::npos,
+               "c5","map missing key get controlled error",vm.GetError().c_str());
+    }
+    {
+        // 缺键下标读 → 受控错误。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m; return m[9]; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(!ran && vm.GetError().find("map key not found")!=std::string::npos,
+               "c5","map missing key index controlled error",vm.GetError().c_str());
+    }
+    {
+        // string 键。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<string,int> m; m.set(\"a\",3); m.set(\"b\",4); return m.get(\"a\")+m.get(\"b\"); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==7,"c5","map string keys execute",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"c5","string-key map freed");
+    }
+    {
+        // keys() 快照长度。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m; m.set(1,1); m.set(2,2); m.set(3,3); array<int> k=m.keys(); return k.length(); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==3,"c5","map keys snapshot length",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"c5","keys snapshot freed");
+    }
+    {
+        // keys() 快照求和（顺序无关）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m; m.set(10,1); m.set(20,2); array<int> k=m.keys(); int s=0; for(int i=0;i<k.length();i=i+1){ s=s+k[i]; } return s; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==30,"c5","map keys snapshot sum",vm.GetError().c_str());
+    }
+    {
+        // 空 map keys() → 长度 0。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m; array<int> k=m.keys(); return k.length(); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==0,"c5","empty map keys snapshot",vm.GetError().c_str());
+    }
+    {
+        // struct 值往返。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct V{ int x; int y; }"
+            "public int main(){ map<int,V> m; m.set(1,V(3,4)); V v=m.get(1); return v.x+v.y; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==7,"c5","map struct value round-trip",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"c5","struct values freed on frame pop");
+    }
+    {
+        // struct 值覆盖释放旧值（引用计数）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct V{ int x; }"
+            "public int main(){ map<int,V> m; m.set(1,V(1)); m.set(1,V(2)); V v=m.get(1); return v.x; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==2,"c5","map struct value overwrite",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"c5","overwritten struct value freed");
+    }
+    {
+        // 引用传参。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; int total(map<int,int> m){ return m.get(1)+m.get(2); }"
+            "public int main(){ map<int,int> m; m.set(1,5); m.set(2,6); return total(m); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==11,"c5","map by-ref arg executes",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"c5","by-ref map freed");
+    }
+    {
+        // clear。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m; m.set(1,1); m.clear(); return m.length(); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==0,"c5","map clear empties",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"c5","cleared map freed");
+    }
+    {
+        // 容器签名禁 fast 路径。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m; return 0; }") && c.BuildProgram(p);
+        const BytecodeFunction *f=built?p.bytecode.GetFunction("p::main"):nullptr;
+        Report(f && f->struct_signature && !f->fast_int && !f->fast_float,"c5","map local disables fast path");
+    }
+    {
+        // 全局 map 槽：持有 live=1；重复 Execute 仍 live=1。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; map<int,int> g; public int main(){ g.set(1,9); return g.get(1); }") && c.BuildProgram(p);
+        if(built)
+        {
+            BytecodeVM vm(&p.bytecode);
+            const bool r1=vm.Execute("p::main",{});
+            Report(r1 && vm.GetLastResult().ToInt()==9 && vm.GetStructHeap().GetLiveCount()==1,
+                   "c5","global map store retains",vm.GetError().c_str());
+            const bool r2=vm.Execute("p::main",{});
+            Report(r2 && vm.GetStructHeap().GetLiveCount()==1,"c5","global map re-execute stable");
+        }
+        else
+            Report(false,"c5","global map decl builds");
+    }
+    {
+        // 槽位上限：cap=1 第二个 NewMap 失败 → 受控错误。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> a; map<int,int> b; return 0; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        vm.GetStructHeap().SetCapSlots(1);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(!ran && vm.GetError().find("map allocation failed")!=std::string::npos,
+               "c5","map cap-slots exhaustion controlled error",vm.GetError().c_str());
+    }
+    {
+        // 宿主返回 map + DevilMapRef 按句柄读取。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public map<int,int> make(){ map<int,int> m; m.set(7,70); return m; }") && c.BuildProgram(p);
+        if(built)
+        {
+            BytecodeVM vm(&p.bytecode);
+            const bool ran=vm.Execute("p::make",{});
+            const AstValue r=vm.GetLastResult();
+            DevilMapRef ref(r.ToContainerHandle(),&vm.GetStructHeap());
+            AstValue out;
+            const bool found=ref.IsValid() && ref.Data()->Get(DevilKey::FromValue(AstValue::MakeInt(7)),out);
+            Report(ran && r.type==TokenType::Map && ref.Length()==1 && found && out.ToInt()==70,
+                   "c5","host DevilMapRef reads returned map",vm.GetError().c_str());
+        }
+        else
+            Report(false,"c5","map return func builds");
+    }
+    {
+        // VM.Load(Program) 复制 map 容器注册表。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m; m.set(1,1); return m.length(); }") && c.BuildProgram(p);
+        VM vm;
+        const bool loaded=built && vm.Load(p);
+        Report(loaded,"c5","VM.Load(Program) copies map registry");
+    }
+
     // ═══ S2：StructHeap 句柄槽表 + 引用计数 + 宿主分配器 ═══
     {
         StructHeap heap;

@@ -470,8 +470,8 @@ namespace hgl::devil
 
     bool HashData::Set(const DevilKey &k,AstValue v)
     {
-        if(capacity==0){if(!Rehash(8))return false;}
-        if((used+1)*10>=capacity*7){if(!Rehash(capacity*2))return false;}
+        if(capacity==0){if(!Rehash(8)){ReleaseValue(v);return false;}}          // 失败释放入参值引用
+        if((used+1)*10>=capacity*7){if(!Rehash(capacity*2)){ReleaseValue(v);return false;}}
         const size_t mask=capacity-1;
         size_t i=k.Hash()&mask;
         size_t tomb=SIZE_MAX;
@@ -505,6 +505,7 @@ namespace hgl::devil
             pb.key=k;pb.value=std::move(v);pb.state=1;++count;
             return true;
         }
+        ReleaseValue(v);   // 探测满且无墓碑（防御）：释放入参值引用
         return false;
     }
 
