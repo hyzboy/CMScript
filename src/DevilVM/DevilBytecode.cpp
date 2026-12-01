@@ -236,11 +236,13 @@ namespace hgl::devil
         if(!module)
             return;
         const auto &gs=module->GetGlobals();
-        if(global_values.size()==gs.size())
+        //L1：仅“同一模块且槽位数一致”才复用；换模块后即使全局数相同也按新表重初始化。
+        if(module==globals_source && global_values.size()==gs.size())
             return;   // 已初始化：保留既有值（含宿主写入后的脚本写入），跨 Execute 持久
         global_values.resize(gs.size());
         for(size_t i=0;i<gs.size();++i)
             global_values[i]=CastToType(gs[i].init_value,gs[i].type);
+        globals_source=module;
     }
 
     bool BytecodeVM::RunGenericFrames()
@@ -310,6 +312,13 @@ namespace hgl::devil
         if(static_cast<int32_t>(args.size())!=func.param_count)
         {
             error="bytecode param count mismatch";
+            return false;
+        }
+
+        //X6：畸形模块防御（与 Deserialize/Verify 双保险）：负计数会在 reserve 处 cast 成巨量 size_t。
+        if(func.local_count<0 || func.param_count<0 || func.local_count<func.param_count)
+        {
+            error="bytecode invalid local/param count";
             return false;
         }
 
@@ -2336,6 +2345,12 @@ namespace hgl::devil
                     error="bytecode call func param count mismatch: "+name;
                     return false;
                 }
+                //X6：畸形被调函数防御（负计数会在局部槽 reserve 处 cast 成巨量 size_t）。
+                if(callee->local_count<0 || callee->param_count<0 || callee->local_count<callee->param_count)
+                {
+                    error="bytecode callee invalid local/param count: "+name;
+                    return false;
+                }
 
                 const size_t base=value_stack.size()-static_cast<size_t>(argc);
                 if(callee->local_count>callee->param_count)
@@ -2559,6 +2574,9 @@ namespace hgl::devil
         value_stack=std::move(new_stack);
         callstack=std::move(new_callstack);
         global_values=std::move(new_globals);
+        //L1：恢复的非空全局快照即权威值，标记来源防止 EnsureGlobals 用初值覆盖；
+        //count=0 表示保存时尚未惰性初始化，置空来源以便下次按需初始化。
+        globals_source=(gl_count!=0)?module:nullptr;
         last_result=std::move(new_result);
         error=std::move(saved_error);
         arg_buffer.clear();

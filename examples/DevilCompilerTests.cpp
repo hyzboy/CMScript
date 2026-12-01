@@ -10,6 +10,7 @@
 #include <string>
 #include <cstring>
 #include <initializer_list>
+#include <type_traits>
 
 using namespace hgl::devil;
 
@@ -1827,6 +1828,120 @@ int main()
                         if(ins.op==OpCode::CallNative) ins.b=2;
                     std::string err;
                     Report(!p3.bytecode.Verify(err),"p5","Verify rejects CallNative arity");
+                }
+            }
+        }
+    }
+
+    // ═══ P6：反序列化/不可信输入加固（X6/X7/X8/L1/L3）═══
+    {
+        // X7：BytecodeModule 持 native 绑定裸指针所有权，禁止拷贝
+        static_assert(!std::is_copy_constructible<BytecodeModule>::value,"BytecodeModule must not be copyable");
+        static_assert(!std::is_copy_assignable<BytecodeModule>::value,"BytecodeModule must not be copy-assignable");
+
+        // 手工最小 DBCM v3 blob：单函数 f，单条指令 {op,a,0,0}，无段表。
+        auto make_blob=[&](int32_t lc,int32_t pc,OpCode op,int32_t a)->std::vector<uint8_t>
+        {
+            std::vector<uint8_t> b;
+            auto p32=[&](uint32_t v){const uint8_t *p=reinterpret_cast<const uint8_t *>(&v);b.insert(b.end(),p,p+4);};
+            auto ps=[&](const std::string &s){p32(static_cast<uint32_t>(s.size()));b.insert(b.end(),s.begin(),s.end());};
+            p32(0x4D434244); p32(3); p32(0);         // magic/version/flags
+            p32(0); p32(0); p32(0); p32(0); p32(0);  // pkg/sym/ni/gl/en 计数
+            p32(1);                                  // func_count
+            ps("f");
+            p32(static_cast<uint32_t>(lc)); p32(static_cast<uint32_t>(pc));
+            p32(0);                                  // const_count
+            p32(1);                                  // code_count
+            b.push_back(static_cast<uint8_t>(op));
+            p32(static_cast<uint32_t>(a)); p32(0); p32(0);
+            return b;
+        };
+
+        // X6：合法最小 blob 可加载；截断/伪造一律 false 且不抛异常
+        {
+            BytecodeModule m;
+            Report(m.Deserialize(make_blob(0,0,OpCode::Ret,0)),"p6","minimal valid blob loads");
+
+            std::vector<uint8_t> trunc=make_blob(0,0,OpCode::Ret,0);
+            trunc.resize(16);
+            Report(!m.Deserialize(trunc),"p6","truncated blob rejected");
+
+            std::vector<uint8_t> junk(16,0xAB);
+            Report(!m.Deserialize(junk),"p6","junk 16-byte blob rejected");
+
+            Report(!m.Deserialize(make_blob(-1,0,OpCode::Ret,0)),"p6","forged local_count=0xFFFFFFFF rejected");
+            Report(!m.Deserialize(make_blob(0,1,OpCode::Ret,0)),"p6","param_count>local_count rejected");
+            Report(!m.Deserialize(make_blob(0,0,OpCode::Cast,9999)),"p6","forged cast type rejected");
+
+            std::vector<uint8_t> huge;
+            auto p32=[&](uint32_t v){const uint8_t *p=reinterpret_cast<const uint8_t *>(&v);huge.insert(huge.end(),p,p+4);};
+            p32(0x4D434244); p32(3); p32(0);
+            p32(0xFFFFFFFF);   // 伪造巨量 pkg_count（剩余字节为 0）
+            Report(!m.Deserialize(huge),"p6","forged huge segment count rejected");
+        }
+
+        // X6：失败不破坏原模块（含 native 绑定）；成功则整体替换
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package app; public native int twice(int x); public int main(){ return twice(21); }") && c.BuildProgram(p);
+            Report(built,"p6","build preservation program");
+            if(built)
+            {
+                BytecodeModule &mod=p.bytecode;
+                Report(BindNative(mod,"app::twice",&HostTwice),"p6","bind twice");
+                std::vector<uint8_t> good;
+                Report(mod.Serialize(good),"p6","serialize good");
+                {
+                    BytecodeVM vm(&mod);
+                    Report(vm.Execute("app::main",{}) && vm.GetLastResult().ToInt()==42,"p6","pre-run ok");
+                }
+                std::vector<uint8_t> bad=good; bad.resize(16);
+                Report(!mod.Deserialize(bad),"p6","bad deserialize returns false");
+                Report(mod.GetNativeBinding("app::twice")!=nullptr,"p6","native binding preserved on failure");
+                BytecodeVM vm2(&mod);
+                Report(vm2.Execute("app::main",{}) && vm2.GetLastResult().ToInt()==42,"p6","original still executable after failure");
+                Report(mod.Deserialize(good),"p6","good deserialize succeeds");
+                Report(mod.GetNativeBinding("app::twice")==nullptr,"p6","bindings reset on successful replace");
+            }
+        }
+
+        // L1：全局数相同但初值不同的两个模块，换模块后必须按新表重初始化
+        {
+            Compiler ca,cb; Program pa,pb;
+            const bool ba=ca.AddSource("package app; int g=11; public int main(){ return g; }") && ca.BuildProgram(pa);
+            const bool bb=cb.AddSource("package app; int g=22; public int main(){ return g; }") && cb.BuildProgram(pb);
+            Report(ba&&bb,"p6","build two same-count global programs");
+            if(ba&&bb)
+            {
+                BytecodeVM vm(&pa.bytecode);
+                Report(vm.Execute("app::main",{}) && vm.GetLastResult().ToInt()==11,"p6","first module init 11");
+                vm.SetModule(&pb.bytecode);
+                Report(vm.Execute("app::main",{}) && vm.GetLastResult().ToInt()==22,"p6","module swap re-inits globals",vm.GetError().c_str());
+
+                Context ctx(&pa.bytecode);
+                const AstValue r1=ctx.Call("app::main");
+                ctx.SetBytecodeModule(&pb.bytecode);
+                const AstValue r2=ctx.Call("app::main");
+                Report(r1.ToInt()==11 && r2.ToInt()==22,"p6","Context SetBytecodeModule re-inits globals");
+            }
+        }
+
+        // X6：Execute 对畸形计数双保险（直接 API 构造绕过 Deserialize/Verify）
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource("package app; public int main(){ return 7; }") && c.BuildProgram(p);
+            Report(built,"p6","build negative-count victim");
+            if(built)
+            {
+                BytecodeFunction *fn=p.bytecode.GetFunction("app::main");
+                Report(fn!=nullptr,"p6","locate victim");
+                if(fn)
+                {
+                    fn->local_count=-1;
+                    BytecodeVM vm(&p.bytecode);
+                    Report(!vm.Execute("app::main",{}),"p6","Execute rejects negative local_count");
+                    Report(vm.GetError().find("invalid local/param count")!=std::string::npos,"p6","defense error message",vm.GetError().c_str());
                 }
             }
         }

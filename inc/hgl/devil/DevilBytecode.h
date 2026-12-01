@@ -172,6 +172,10 @@ namespace hgl::devil
         bool AddFunction(BytecodeFunction func);
         BytecodeFunction *GetFunction(const std::string &name);
         void Clear();
+        BytecodeModule()=default;
+        //X7：native_bindings 持裸指针所有权，拷贝会双重释放；移动同样禁用（Deserialize 以容器 swap 提交）。
+        BytecodeModule(const BytecodeModule &)=delete;
+        BytecodeModule &operator=(const BytecodeModule &)=delete;
         ~BytecodeModule();
         const ankerl::unordered_dense::map<std::string,BytecodeFunction> &GetFunctions() const{return functions;}
 
@@ -198,7 +202,7 @@ namespace hgl::devil
         // opt-in 严格校验：每个 native 导入都已绑定（本表或宿主 FuncMap）。
         bool VerifyBindings(std::string &error) const;
 
-        // 加载期校验（常量下标/跳转目标/局部下标/调用目标声明/参数计数）。
+        // 加载期校验（常量下标/跳转目标/局部下标/调用目标声明/参数计数/计数符号/Cast 类型）。
         bool Verify(std::string &error) const;
 
         bool Serialize(std::vector<uint8_t> &out_data) const;
@@ -238,6 +242,7 @@ namespace hgl::devil
 
         // 阶段9：全局槽位存储（惰性初始化自 module.globals 的 init_value；跨 Execute 持久）。
         std::vector<AstValue> global_values;
+        const BytecodeModule *globals_source=nullptr;   //L1：已初始化全局对应的模块身份
         void EnsureGlobals();
 
         // 通用帧循环（Execute 通用路径与 Resume 共用）：逐条 Step 至帧清空或出错。
@@ -246,7 +251,7 @@ namespace hgl::devil
     public:
         explicit BytecodeVM(BytecodeModule *m=nullptr):module(m){}
 
-        void SetModule(BytecodeModule *m){module=m;}
+        void SetModule(BytecodeModule *m){module=m;globals_source=nullptr;}   //L1：换模块强制重建全局
         const std::string &GetError() const{return error;}
         const AstValue &GetLastResult() const{return last_result;}
 

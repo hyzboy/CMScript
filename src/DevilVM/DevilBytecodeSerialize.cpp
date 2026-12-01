@@ -210,7 +210,8 @@ namespace hgl::devil
 
         bool ReadBytes(const std::vector<uint8_t> &data,size_t &offset,void *out,size_t size)
         {
-            if(offset+size>data.size())
+            //L3：减法形式防 offset+size 在 32 位 size_t 上回绕（先保证 offset 不越界）。
+            if(offset>data.size() || size>data.size()-offset)
                 return false;
             std::memcpy(out,data.data()+offset,size);
             offset+=size;
@@ -231,7 +232,7 @@ namespace hgl::devil
             uint32_t len=0;
             if(!ReadBytes(data,offset,&len,sizeof(len)))
                 return false;
-            if(offset+len>data.size())
+            if(len>data.size()-offset)   //L3：同上，减法形式防回绕
                 return false;
             out_value.assign(reinterpret_cast<const char *>(data.data()+offset),len);
             offset+=len;
@@ -394,16 +395,19 @@ namespace hgl::devil
     namespace
     {
         // 函数体编码（v2 沿用）：name/local_count/param_count/constants/code。
-        void WriteFunctionBody(std::vector<uint8_t> &out,const BytecodeFunction &func)
+        //X8：返回 bool，传播 WriteString/WriteValue 失败，杜绝“返回 true 但制品损坏”。
+        bool WriteFunctionBody(std::vector<uint8_t> &out,const BytecodeFunction &func)
         {
-            WriteString(out,func.name);
+            if(!WriteString(out,func.name))
+                return false;
             WriteBytes(out,&func.local_count,sizeof(func.local_count));
             WriteBytes(out,&func.param_count,sizeof(func.param_count));
 
             const uint32_t const_count=static_cast<uint32_t>(func.constants.size());
             WriteBytes(out,&const_count,sizeof(const_count));
             for(const AstValue &v:func.constants)
-                WriteValue(out,v);
+                if(!WriteValue(out,v))
+                    return false;
 
             const uint32_t code_count=static_cast<uint32_t>(func.code.size());
             WriteBytes(out,&code_count,sizeof(code_count));
@@ -415,6 +419,7 @@ namespace hgl::devil
                 WriteBytes(out,&ins.b,sizeof(ins.b));
                 WriteBytes(out,&ins.c,sizeof(ins.c));
             }
+            return true;
         }
 
         bool ReadFunctionBody(const std::vector<uint8_t> &data,size_t &offset,BytecodeFunction &func)
@@ -429,6 +434,8 @@ namespace hgl::devil
             uint32_t const_count=0;
             if(!ReadBytes(data,offset,&const_count,sizeof(const_count)))
                 return false;
+            if(const_count>(data.size()-offset)/4)   //X6：ReadValue 编码至少 4 字节
+                return false;
             func.constants.reserve(const_count);
             for(uint32_t c=0;c<const_count;++c)
             {
@@ -440,6 +447,8 @@ namespace hgl::devil
 
             uint32_t code_count=0;
             if(!ReadBytes(data,offset,&code_count,sizeof(code_count)))
+                return false;
+            if(code_count>(data.size()-offset)/13)   //X6：指令编码固定 13 字节（op1+a4+b4+c4）
                 return false;
             func.code.reserve(code_count);
             for(uint32_t c=0;c<code_count;++c)
@@ -577,181 +586,224 @@ namespace hgl::devil
         const uint32_t func_count=static_cast<uint32_t>(ordered.size());
         WriteBytes(out_data,&func_count,sizeof(func_count));
         for(const BytecodeFunction *func:ordered)
-            WriteFunctionBody(out_data,*func);
+            if(!WriteFunctionBody(out_data,*func))   //X8：传播函数体写入失败
+                return false;
 
         return true;
     }
 
     bool BytecodeModule::Deserialize(const std::vector<uint8_t> &data)
     {
-        size_t offset=0;
-        uint32_t magic=0;
-        uint32_t version=0;
-        uint32_t flags=0;
-
-        if(!ReadBytes(data,offset,&magic,sizeof(magic)))
-            return false;
-        if(!ReadBytes(data,offset,&version,sizeof(version)))
-            return false;
-        if(magic!=0x4D434244 || version!=3)   // 拒绝旧 v1/v2（不兼容）
-            return false;
-        if(!ReadBytes(data,offset,&flags,sizeof(flags)))
-            return false;
-
-        Clear();
-
-        // [1] package_table
-        uint32_t pkg_count=0;
-        if(!ReadBytes(data,offset,&pkg_count,sizeof(pkg_count)))
-            return false;
-        packages.reserve(pkg_count);
-        for(uint32_t i=0;i<pkg_count;++i)
+        //X6：解析到临时模块，全部成功且 Verify 通过后才提交；
+        //任何失败原模块（含宿主 native/全局绑定）原样保留。
+        BytecodeModule tmp;
+        try
         {
-            PackageEntry p;
-            if(!ReadString(data,offset,p.name))
-                return false;
-            if(!ReadBytes(data,offset,&p.symbol_begin,sizeof(p.symbol_begin)))
-                return false;
-            if(!ReadBytes(data,offset,&p.symbol_end,sizeof(p.symbol_end)))
-                return false;
-            packages.push_back(std::move(p));
-        }
+            size_t offset=0;
+            uint32_t magic=0;
+            uint32_t version=0;
+            uint32_t flags=0;
 
-        // [2] symbol_table
-        uint32_t sym_count=0;
-        if(!ReadBytes(data,offset,&sym_count,sizeof(sym_count)))
-            return false;
-        symbols.reserve(sym_count);
-        for(uint32_t i=0;i<sym_count;++i)
-        {
-            SymbolEntry s;
-            if(!ReadString(data,offset,s.qualified_name))
+            if(!ReadBytes(data,offset,&magic,sizeof(magic)))
                 return false;
-            uint8_t kind=0;
-            if(!ReadBytes(data,offset,&kind,sizeof(kind)))
+            if(!ReadBytes(data,offset,&version,sizeof(version)))
                 return false;
-            if(kind>static_cast<uint8_t>(SymbolKind::Enum))
+            if(magic!=0x4D434244 || version!=3)   // 拒绝旧 v1/v2（不兼容）
                 return false;
-            s.kind=static_cast<SymbolKind>(kind);
-            uint8_t pub=0;
-            if(!ReadBytes(data,offset,&pub,sizeof(pub)))
+            if(!ReadBytes(data,offset,&flags,sizeof(flags)))
                 return false;
-            s.is_public=pub!=0;
-            if(!ReadBytes(data,offset,&s.package_idx,sizeof(s.package_idx)))
-                return false;
-            if(!ReadType(data,offset,s.result_type))
-                return false;
-            uint32_t pc=0;
-            if(!ReadBytes(data,offset,&pc,sizeof(pc)))
-                return false;
-            s.param_types.reserve(pc);
-            for(uint32_t k=0;k<pc;++k)
+
+            //X6：段计数上界 = 剩余字节 / 最小元素编码尺寸，防伪造巨量计数触发巨额 reserve。
+            auto count_ok=[&](uint32_t count,size_t min_elem)->bool
             {
-                TokenType t;
-                if(!ReadType(data,offset,t))
-                    return false;
-                s.param_types.push_back(t);
-            }
-            if(!ReadBytes(data,offset,&s.index,sizeof(s.index)))
-                return false;
-            symbols.push_back(std::move(s));
-        }
+                return count<=(data.size()-offset)/min_elem;
+            };
 
-        // [3] native_imports
-        uint32_t ni_count=0;
-        if(!ReadBytes(data,offset,&ni_count,sizeof(ni_count)))
-            return false;
-        native_imports.reserve(ni_count);
-        for(uint32_t i=0;i<ni_count;++i)
-        {
-            NativeImport n;
-            if(!ReadString(data,offset,n.qualified_name))
+            // [1] package_table
+            uint32_t pkg_count=0;
+            if(!ReadBytes(data,offset,&pkg_count,sizeof(pkg_count)))
                 return false;
-            if(!ReadType(data,offset,n.result_type))
+            if(!count_ok(pkg_count,12))   // name(≥4)+begin(4)+end(4)
                 return false;
-            uint32_t pc=0;
-            if(!ReadBytes(data,offset,&pc,sizeof(pc)))
-                return false;
-            n.param_types.reserve(pc);
-            for(uint32_t k=0;k<pc;++k)
+            tmp.packages.reserve(pkg_count);
+            for(uint32_t i=0;i<pkg_count;++i)
             {
-                TokenType t;
-                if(!ReadType(data,offset,t))
+                PackageEntry p;
+                if(!ReadString(data,offset,p.name))
                     return false;
-                n.param_types.push_back(t);
+                if(!ReadBytes(data,offset,&p.symbol_begin,sizeof(p.symbol_begin)))
+                    return false;
+                if(!ReadBytes(data,offset,&p.symbol_end,sizeof(p.symbol_end)))
+                    return false;
+                tmp.packages.push_back(std::move(p));
             }
-            native_imports.push_back(std::move(n));
-        }
 
-        // [4] global_table
-        uint32_t gl_count=0;
-        if(!ReadBytes(data,offset,&gl_count,sizeof(gl_count)))
-            return false;
-        globals.reserve(gl_count);
-        for(uint32_t i=0;i<gl_count;++i)
-        {
-            GlobalDef g;
-            if(!ReadString(data,offset,g.qualified_name))
+            // [2] symbol_table
+            uint32_t sym_count=0;
+            if(!ReadBytes(data,offset,&sym_count,sizeof(sym_count)))
                 return false;
-            if(!ReadType(data,offset,g.type))
+            if(!count_ok(sym_count,22))   // name(≥4)+kind(1)+pub(1)+pkg_idx(4)+type(4)+pc(4)+index(4)
                 return false;
-            if(!ReadValue(data,offset,g.init_value))
-                return false;
-            globals.push_back(std::move(g));
-        }
-
-        // [5] enum_table
-        uint32_t en_count=0;
-        if(!ReadBytes(data,offset,&en_count,sizeof(en_count)))
-            return false;
-        enums.reserve(en_count);
-        for(uint32_t i=0;i<en_count;++i)
-        {
-            EnumDef e;
-            if(!ReadString(data,offset,e.qualified_name))
-                return false;
-            if(!ReadType(data,offset,e.underlying))
-                return false;
-            uint32_t mc=0;
-            if(!ReadBytes(data,offset,&mc,sizeof(mc)))
-                return false;
-            e.members.reserve(mc);
-            for(uint32_t k=0;k<mc;++k)
+            tmp.symbols.reserve(sym_count);
+            for(uint32_t i=0;i<sym_count;++i)
             {
-                std::string name;
-                if(!ReadString(data,offset,name))
+                SymbolEntry s;
+                if(!ReadString(data,offset,s.qualified_name))
                     return false;
-                AstValue v;
-                if(!ReadValue(data,offset,v))
+                uint8_t kind=0;
+                if(!ReadBytes(data,offset,&kind,sizeof(kind)))
                     return false;
-                e.members.emplace_back(std::move(name),std::move(v));
+                if(kind>static_cast<uint8_t>(SymbolKind::Enum))
+                    return false;
+                s.kind=static_cast<SymbolKind>(kind);
+                uint8_t pub=0;
+                if(!ReadBytes(data,offset,&pub,sizeof(pub)))
+                    return false;
+                s.is_public=pub!=0;
+                if(!ReadBytes(data,offset,&s.package_idx,sizeof(s.package_idx)))
+                    return false;
+                if(!ReadType(data,offset,s.result_type))
+                    return false;
+                uint32_t pc=0;
+                if(!ReadBytes(data,offset,&pc,sizeof(pc)))
+                    return false;
+                if(!count_ok(pc,4))
+                    return false;
+                s.param_types.reserve(pc);
+                for(uint32_t k=0;k<pc;++k)
+                {
+                    TokenType t;
+                    if(!ReadType(data,offset,t))
+                        return false;
+                    s.param_types.push_back(t);
+                }
+                if(!ReadBytes(data,offset,&s.index,sizeof(s.index)))
+                    return false;
+                tmp.symbols.push_back(std::move(s));
             }
-            enums.push_back(std::move(e));
-        }
 
-        // [6] function_table
-        uint32_t func_count=0;
-        if(!ReadBytes(data,offset,&func_count,sizeof(func_count)))
-            return false;
-        for(uint32_t i=0;i<func_count;++i)
+            // [3] native_imports
+            uint32_t ni_count=0;
+            if(!ReadBytes(data,offset,&ni_count,sizeof(ni_count)))
+                return false;
+            if(!count_ok(ni_count,12))   // name(≥4)+type(4)+pc(4)
+                return false;
+            tmp.native_imports.reserve(ni_count);
+            for(uint32_t i=0;i<ni_count;++i)
+            {
+                NativeImport n;
+                if(!ReadString(data,offset,n.qualified_name))
+                    return false;
+                if(!ReadType(data,offset,n.result_type))
+                    return false;
+                uint32_t pc=0;
+                if(!ReadBytes(data,offset,&pc,sizeof(pc)))
+                    return false;
+                if(!count_ok(pc,4))
+                    return false;
+                n.param_types.reserve(pc);
+                for(uint32_t k=0;k<pc;++k)
+                {
+                    TokenType t;
+                    if(!ReadType(data,offset,t))
+                        return false;
+                    n.param_types.push_back(t);
+                }
+                tmp.native_imports.push_back(std::move(n));
+            }
+
+            // [4] global_table
+            uint32_t gl_count=0;
+            if(!ReadBytes(data,offset,&gl_count,sizeof(gl_count)))
+                return false;
+            if(!count_ok(gl_count,12))   // name(≥4)+type(4)+init(≥4)
+                return false;
+            tmp.globals.reserve(gl_count);
+            for(uint32_t i=0;i<gl_count;++i)
+            {
+                GlobalDef g;
+                if(!ReadString(data,offset,g.qualified_name))
+                    return false;
+                if(!ReadType(data,offset,g.type))
+                    return false;
+                if(!ReadValue(data,offset,g.init_value))
+                    return false;
+                tmp.globals.push_back(std::move(g));
+            }
+
+            // [5] enum_table
+            uint32_t en_count=0;
+            if(!ReadBytes(data,offset,&en_count,sizeof(en_count)))
+                return false;
+            if(!count_ok(en_count,12))   // name(≥4)+underlying(4)+mc(4)
+                return false;
+            tmp.enums.reserve(en_count);
+            for(uint32_t i=0;i<en_count;++i)
+            {
+                EnumDef e;
+                if(!ReadString(data,offset,e.qualified_name))
+                    return false;
+                if(!ReadType(data,offset,e.underlying))
+                    return false;
+                uint32_t mc=0;
+                if(!ReadBytes(data,offset,&mc,sizeof(mc)))
+                    return false;
+                if(!count_ok(mc,8))   // 成员名(≥4)+值(≥4)
+                    return false;
+                e.members.reserve(mc);
+                for(uint32_t k=0;k<mc;++k)
+                {
+                    std::string name;
+                    if(!ReadString(data,offset,name))
+                        return false;
+                    AstValue v;
+                    if(!ReadValue(data,offset,v))
+                        return false;
+                    e.members.emplace_back(std::move(name),std::move(v));
+                }
+                tmp.enums.push_back(std::move(e));
+            }
+
+            // [6] function_table
+            uint32_t func_count=0;
+            if(!ReadBytes(data,offset,&func_count,sizeof(func_count)))
+                return false;
+            if(!count_ok(func_count,20))   // name(≥4)+local(4)+param(4)+const_count(4)+code_count(4)
+                return false;
+            for(uint32_t i=0;i<func_count;++i)
+            {
+                BytecodeFunction func;
+                if(!ReadFunctionBody(data,offset,func))
+                    return false;
+                func.fast_int=ComputeFastInt(func);
+                func.fast_float=ComputeFastFloat(func);
+                if(func.name.empty() || tmp.functions.find(func.name)!=tmp.functions.end())
+                    return false;
+                tmp.functions.emplace(func.name,std::move(func));
+            }
+
+            if(offset!=data.size())   // 尾部多余字节视为损坏
+                return false;
+
+            std::string verr;
+            if(!tmp.Verify(verr))
+                return false;
+        }
+        catch(...)
         {
-            BytecodeFunction func;
-            if(!ReadFunctionBody(data,offset,func))
-                return false;
-            func.fast_int=ComputeFastInt(func);
-            func.fast_float=ComputeFastFloat(func);
-            if(func.name.empty() || functions.find(func.name)!=functions.end())
-                return false;
-            functions.emplace(func.name,std::move(func));
+            return false;   //X6：bad_alloc/length_error 等兜底，保证 bool 契约（原模块不变）
         }
 
-        if(offset!=data.size())   // 尾部多余字节视为损坏
-            return false;
-
-        std::string verr;
-        if(!Verify(verr))
-            return false;
-
+        //X6：提交——逐成员 swap 容器（拷贝/移动已禁用）；host_module 留在原模块。
+        //tmp 析构时释放被替换的旧 native 绑定（FuncMap 所有权）。
+        functions.swap(tmp.functions);
+        packages.swap(tmp.packages);
+        symbols.swap(tmp.symbols);
+        native_imports.swap(tmp.native_imports);
+        globals.swap(tmp.globals);
+        enums.swap(tmp.enums);
+        native_bindings.swap(tmp.native_bindings);
+        global_bindings.swap(tmp.global_bindings);
         return true;
     }
 
@@ -774,6 +826,9 @@ namespace hgl::devil
         // 调用目标声明集合：函数表 ∪ native 导入 ∪ 符号表。
         auto call_target_known=[&](const std::string &name)->bool
         {
+            //保留包 "$builtin::" 由 VM 运行期直接分派（无需绑定/导入），恒为已知目标。
+            if(name.compare(0,10,"$builtin::")==0)
+                return true;
             if(functions.find(name)!=functions.end())
                 return true;
             if(FindNativeImport(name))
@@ -789,6 +844,9 @@ namespace hgl::devil
             const int32_t nc=static_cast<int32_t>(f.constants.size());
             const int32_t cc=static_cast<int32_t>(f.code.size());
             const int32_t lc=f.local_count;
+            //X6：计数非负且局部覆盖参数（防 Execute reserve 把负数 cast 成巨量 size_t）。
+            if(f.param_count<0 || lc<0 || lc<f.param_count)
+                return fail(f.name,"invalid local/param count");
 
             auto const_ok=[&](int32_t idx)->bool{return idx>=0 && idx<nc;};
             auto local_ok=[&](int32_t idx)->bool{return idx>=0 && idx<lc;};
@@ -891,8 +949,26 @@ namespace hgl::devil
                             return fail(f.name,"global index out of range");
                         break;
                     case OpCode::Cast:
-                        if(ins.a<0)
-                            return fail(f.name,"invalid cast type");
+                        //X6：cast 目标必须属于 CastToType 支持的类型集合（防伪造指令）。
+                        switch(static_cast<TokenType>(ins.a))
+                        {
+                            case TokenType::Bool:
+                            case TokenType::Int:
+                            case TokenType::Int8:
+                            case TokenType::Int16:
+                            case TokenType::UInt:
+                            case TokenType::UInt8:
+                            case TokenType::UInt16:
+                            case TokenType::Int64:
+                            case TokenType::UInt64:
+                            case TokenType::Float:
+                            case TokenType::Double:
+                            case TokenType::String:
+                            case TokenType::Void:
+                                break;
+                            default:
+                                return fail(f.name,"invalid cast type");
+                        }
                         break;
                     default:
                         break;  // 其余栈算术/比较/逻辑/Nop/Pop/Ret 无下标操作数
