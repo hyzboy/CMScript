@@ -595,6 +595,16 @@ namespace hgl::devil
                                     case OpCode::BitXorLocalConst: return &&op_bitxor_local_const;
                                     case OpCode::ShlLocalConst: return &&op_shl_local_const;
                                     case OpCode::ShrLocalConst: return &&op_shr_local_const;
+                                    case OpCode::AddLocalLocal: return &&op_add_local_local;
+                                    case OpCode::SubLocalLocal: return &&op_sub_local_local;
+                                    case OpCode::MulLocalLocal: return &&op_mul_local_local;
+                                    case OpCode::DivLocalLocal: return &&op_div_local_local;
+                                    case OpCode::ModLocalLocal: return &&op_mod_local_local;
+                                    case OpCode::BitAndLocalLocal: return &&op_bitand_local_local;
+                                    case OpCode::BitOrLocalLocal: return &&op_bitor_local_local;
+                                    case OpCode::BitXorLocalLocal: return &&op_bitxor_local_local;
+                                    case OpCode::ShlLocalLocal: return &&op_shl_local_local;
+                                    case OpCode::ShrLocalLocal: return &&op_shr_local_local;
                                     case OpCode::Add: return &&op_add;
                                     case OpCode::Sub: return &&op_sub;
                                     case OpCode::Mul: return &&op_mul;
@@ -624,6 +634,12 @@ namespace hgl::devil
                                     case OpCode::JumpIfLocalLtConst: return &&op_jump_if_local_lt;
                                     case OpCode::JumpIfLocalEqConst: return &&op_jump_if_local_eq;
                                     case OpCode::JumpIfLocalNeConst: return &&op_jump_if_local_ne;
+                                    case OpCode::JumpIfLocalGeLocal: return &&op_jump_if_local_ge_local;
+                                    case OpCode::JumpIfLocalGtLocal: return &&op_jump_if_local_gt_local;
+                                    case OpCode::JumpIfLocalLeLocal: return &&op_jump_if_local_le_local;
+                                    case OpCode::JumpIfLocalLtLocal: return &&op_jump_if_local_lt_local;
+                                    case OpCode::JumpIfLocalEqLocal: return &&op_jump_if_local_eq_local;
+                                    case OpCode::JumpIfLocalNeLocal: return &&op_jump_if_local_ne_local;
                                     case OpCode::Cast: return &&op_cast;
                                     case OpCode::Ret: return &&op_ret;
                                     default: return &&op_default;
@@ -702,6 +718,16 @@ namespace hgl::devil
                             op_bitxor_local_const:
                             op_shl_local_const:
                             op_shr_local_const:
+                            op_add_local_local:
+                            op_sub_local_local:
+                            op_mul_local_local:
+                            op_div_local_local:
+                            op_mod_local_local:
+                            op_bitand_local_local:
+                            op_bitor_local_local:
+                            op_bitxor_local_local:
+                            op_shl_local_local:
+                            op_shr_local_local:
                             {
                                 const size_t index=frame->base+static_cast<size_t>(ins.a);
                                 if(index>=istack.size())
@@ -709,12 +735,31 @@ namespace hgl::devil
                                     error="bytecode fastint add/sub local out of range";
                                     return false;
                                 }
-                                if(ins.b<0 || static_cast<size_t>(ins.b)>=frame->func->const_ints.size())
+                                //与 MSVC switch 分支同构：*LocalLocal 的 ins.b 是局部下标，其余为 const_ints 下标
+                                int32_t rhs=0;
+                                if(ins.op==OpCode::AddLocalLocal || ins.op==OpCode::SubLocalLocal
+                                    || ins.op==OpCode::MulLocalLocal || ins.op==OpCode::DivLocalLocal
+                                    || ins.op==OpCode::ModLocalLocal || ins.op==OpCode::BitAndLocalLocal
+                                    || ins.op==OpCode::BitOrLocalLocal || ins.op==OpCode::BitXorLocalLocal
+                                    || ins.op==OpCode::ShlLocalLocal || ins.op==OpCode::ShrLocalLocal)
                                 {
-                                    error="bytecode fastint const out of range";
-                                    return false;
+                                    const size_t other=frame->base+static_cast<size_t>(ins.b);
+                                    if(other>=istack.size())
+                                    {
+                                        error="bytecode fastint local out of range";
+                                        return false;
+                                    }
+                                    rhs=istack[other];
                                 }
-                                const int32_t rhs=frame->func->const_ints[static_cast<size_t>(ins.b)];
+                                else
+                                {
+                                    if(ins.b<0 || static_cast<size_t>(ins.b)>=frame->func->const_ints.size())
+                                    {
+                                        error="bytecode fastint const out of range";
+                                        return false;
+                                    }
+                                    rhs=frame->func->const_ints[static_cast<size_t>(ins.b)];
+                                }
                                 switch(ins.op)
                                 {
                                     case OpCode::AddLocalConst: istack[index]+=rhs; break;
@@ -727,6 +772,16 @@ namespace hgl::devil
                                     case OpCode::BitXorLocalConst: istack[index]^=rhs; break;
                                     case OpCode::ShlLocalConst: istack[index]=istack[index]<<rhs; break;
                                     case OpCode::ShrLocalConst: istack[index]=istack[index]>>rhs; break;
+                                    case OpCode::AddLocalLocal: istack[index]+=rhs; break;
+                                    case OpCode::SubLocalLocal: istack[index]-=rhs; break;
+                                    case OpCode::MulLocalLocal: istack[index]*=rhs; break;
+                                    case OpCode::DivLocalLocal: istack[index]=(rhs?istack[index]/rhs:0); break;
+                                    case OpCode::ModLocalLocal: istack[index]=(rhs?istack[index]%rhs:0); break;
+                                    case OpCode::BitAndLocalLocal: istack[index]&=rhs; break;
+                                    case OpCode::BitOrLocalLocal: istack[index]|=rhs; break;
+                                    case OpCode::BitXorLocalLocal: istack[index]^=rhs; break;
+                                    case OpCode::ShlLocalLocal: istack[index]=istack[index]<<rhs; break;
+                                    case OpCode::ShrLocalLocal: istack[index]=istack[index]>>rhs; break;
                                     default: break;
                                 }
                                 NEXT();
@@ -891,16 +946,17 @@ namespace hgl::devil
                             op_jump_if_local_lt:
                             op_jump_if_local_eq:
                             op_jump_if_local_ne:
+                            op_jump_if_local_ge_local:
+                            op_jump_if_local_gt_local:
+                            op_jump_if_local_le_local:
+                            op_jump_if_local_lt_local:
+                            op_jump_if_local_eq_local:
+                            op_jump_if_local_ne_local:
                             {
                                 const size_t index=frame->base+static_cast<size_t>(ins.a);
                                 if(index>=istack.size())
                                 {
                                     error="bytecode fastint jump local out of range";
-                                    return false;
-                                }
-                                if(ins.b<0 || static_cast<size_t>(ins.b)>=frame->func->const_ints.size())
-                                {
-                                    error="bytecode fastint const out of range";
                                     return false;
                                 }
                                 if(ins.c<0 || static_cast<size_t>(ins.c)>=frame->func->code.size())
@@ -909,7 +965,29 @@ namespace hgl::devil
                                     return false;
                                 }
                                 const int32_t lhs=istack[index];
-                                const int32_t rhs=frame->func->const_ints[static_cast<size_t>(ins.b)];
+                                //与 MSVC switch 分支同构：*Local 变体的 ins.b 是局部下标
+                                int32_t rhs=0;
+                                if(ins.op==OpCode::JumpIfLocalGeLocal || ins.op==OpCode::JumpIfLocalGtLocal
+                                    || ins.op==OpCode::JumpIfLocalLeLocal || ins.op==OpCode::JumpIfLocalLtLocal
+                                    || ins.op==OpCode::JumpIfLocalEqLocal || ins.op==OpCode::JumpIfLocalNeLocal)
+                                {
+                                    const size_t other=frame->base+static_cast<size_t>(ins.b);
+                                    if(other>=istack.size())
+                                    {
+                                        error="bytecode fastint jump local out of range";
+                                        return false;
+                                    }
+                                    rhs=istack[other];
+                                }
+                                else
+                                {
+                                    if(ins.b<0 || static_cast<size_t>(ins.b)>=frame->func->const_ints.size())
+                                    {
+                                        error="bytecode fastint const out of range";
+                                        return false;
+                                    }
+                                    rhs=frame->func->const_ints[static_cast<size_t>(ins.b)];
+                                }
                                 bool cond=false;
                                 switch(ins.op)
                                 {
@@ -919,6 +997,12 @@ namespace hgl::devil
                                     case OpCode::JumpIfLocalLtConst: cond=lhs<rhs; break;
                                     case OpCode::JumpIfLocalEqConst: cond=lhs==rhs; break;
                                     case OpCode::JumpIfLocalNeConst: cond=lhs!=rhs; break;
+                                    case OpCode::JumpIfLocalGeLocal: cond=lhs>=rhs; break;
+                                    case OpCode::JumpIfLocalGtLocal: cond=lhs>rhs; break;
+                                    case OpCode::JumpIfLocalLeLocal: cond=lhs<=rhs; break;
+                                    case OpCode::JumpIfLocalLtLocal: cond=lhs<rhs; break;
+                                    case OpCode::JumpIfLocalEqLocal: cond=lhs==rhs; break;
+                                    case OpCode::JumpIfLocalNeLocal: cond=lhs!=rhs; break;
                                     default: break;
                                 }
                                 if(cond)
@@ -2002,11 +2086,8 @@ namespace hgl::devil
                     error="bytecode add/sub local out of range";
                     return false;
                 }
-                if(ins.b<0 || static_cast<size_t>(ins.b)>=frame.func->constants.size())
-                {
-                    error="bytecode const out of range";
-                    return false;
-                }
+                //注意：*LocalLocal 的 ins.b 是局部下标，不能按常量下标校验；
+                //else 分支（*LocalConst）内已有正确的常量范围检查
                 AstValue lhs=value_stack[index];
                 AstValue rhs;
                 if(ins.op==OpCode::AddLocalLocal || ins.op==OpCode::SubLocalLocal

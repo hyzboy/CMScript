@@ -1089,6 +1089,81 @@ int main()
         }
     }
 
+    // ── P1 回归：*LocalLocal 融合算术（H1 常量误校验 + H2 computed-goto 分派）──
+    // 常量池刻意少于局部数量：旧代码把 ins.b（局部下标）按常量下标校验会误报越界。
+    // 三种执行形态：直跑（fast_int）、序列化往返（重算 fast_int）、掺入字符串常量迫使走通用 Step。
+    {
+        struct ArithCase { const char *op; int a; int b; int expect; };
+        const ArithCase cases[]={
+            {"+",3,4,7},{"-",3,4,-1},{"*",3,4,12},{"/",8,2,4},{"%",7,2,1},
+            {"&",12,10,8},{"|",12,10,14},{"^",12,10,6},{"<<",12,2,48},{">>",12,2,3},
+        };
+        for(const ArithCase &tc:cases)
+        {
+            Compiler c; Program p;
+            const std::string src=std::string("package app; public int f(int a,int b){ int x=a; int y=b; x=x")+tc.op+"y; return x; }";
+            const bool built=c.AddSource(src.c_str()) && c.BuildProgram(p);
+            Report(built,"p1",(std::string("build x")+tc.op+"y").c_str());
+            if(!built) continue;
+            {
+                BytecodeVM vm(&p.bytecode);
+                const bool ran=vm.Execute("app::f",{tc.a,tc.b});
+                Report(ran && vm.GetLastResult().ToInt()==tc.expect,"p1",(std::string("direct x")+tc.op+"y").c_str(),ran?nullptr:vm.GetError().c_str());
+            }
+            {
+                std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+                BytecodeModule mod; mod.Deserialize(bytes);
+                BytecodeVM vm(&mod);
+                const bool ran=vm.Execute("app::f",{tc.a,tc.b});
+                Report(ran && vm.GetLastResult().ToInt()==tc.expect,"p1",(std::string("roundtrip x")+tc.op+"y").c_str(),ran?nullptr:vm.GetError().c_str());
+            }
+            {
+                //字符串常量使 fast_int 白名单不通过 → 走通用 Step 的融合算术分支（H1 现场）
+                Compiler c2; Program p2;
+                const std::string src2=std::string("package app; public int f(int a,int b){ string s=\"u\"; int x=a; int y=b; x=x")+tc.op+"y; return x; }";
+                const bool built2=c2.AddSource(src2.c_str()) && c2.BuildProgram(p2);
+                Report(built2,"p1",(std::string("build generic x")+tc.op+"y").c_str());
+                if(built2)
+                {
+                    BytecodeVM vm(&p2.bytecode);
+                    const bool ran=vm.Execute("app::f",{tc.a,tc.b});
+                    Report(ran && vm.GetLastResult().ToInt()==tc.expect,"p1",(std::string("generic x")+tc.op+"y").c_str(),ran?nullptr:vm.GetError().c_str());
+                }
+            }
+        }
+    }
+
+    // ── P1 回归：JumpIfLocal*Local 融合比较（H2 computed-goto 分派）──
+    // 常量池仅 return 的 0/1（2 个）< 局部下标 3：旧代码按常量下标校验 ins.b 会误报越界。
+    {
+        struct JumpCase { const char *cmp; int a; int b; int expect; };
+        const JumpCase jcases[]={
+            {"<",1,2,1},{"<",2,1,0},{">",2,1,1},{">",1,2,0},
+            {"<=",2,2,1},{"<=",3,2,0},{">=",2,2,1},{">=",1,2,0},
+            {"==",2,2,1},{"==",1,2,0},{"!=",1,2,1},{"!=",2,2,0},
+        };
+        for(const JumpCase &tc:jcases)
+        {
+            Compiler c; Program p;
+            const std::string src=std::string("package app; public int f(int a,int b){ int x=a; int y=b; if(x")+tc.cmp+"y){ return 1; } return 0; }";
+            const bool built=c.AddSource(src.c_str()) && c.BuildProgram(p);
+            Report(built,"p1",(std::string("build jump x")+tc.cmp+"y").c_str());
+            if(!built) continue;
+            {
+                BytecodeVM vm(&p.bytecode);
+                const bool ran=vm.Execute("app::f",{tc.a,tc.b});
+                Report(ran && vm.GetLastResult().ToInt()==tc.expect,"p1",(std::string("direct jump x")+tc.cmp+"y").c_str(),ran?nullptr:vm.GetError().c_str());
+            }
+            {
+                std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+                BytecodeModule mod; mod.Deserialize(bytes);
+                BytecodeVM vm(&mod);
+                const bool ran=vm.Execute("app::f",{tc.a,tc.b});
+                Report(ran && vm.GetLastResult().ToInt()==tc.expect,"p1",(std::string("roundtrip jump x")+tc.cmp+"y").c_str(),ran?nullptr:vm.GetError().c_str());
+            }
+        }
+    }
+
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;
     return g_fail==0?0:1;
 }
