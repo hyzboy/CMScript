@@ -2243,6 +2243,112 @@ int main()
         }
     }
 
+    // ═══ S2：StructHeap 句柄槽表 + 引用计数 + 宿主分配器 ═══
+    {
+        StructHeap heap;
+        const uint64_t h=heap.AllocManaged(0,3);
+        Report(h!=0,"s2","alloc managed returns handle");
+        StructHeap::Slot *s=heap.Resolve(h);
+        Report(s && s->refcount==1 && s->kind==StructHeap::SlotKind::Managed,"s2","fresh slot refcount=1 managed");
+        AstValue *f=heap.GetFields(h);
+        Report(f && f[0].type==TokenType::Void && f[1].type==TokenType::Void && f[2].type==TokenType::Void,"s2","managed fields zero-init");
+        Report(heap.GetLiveCount()==1,"s2","live count 1");
+    }
+    {
+        StructHeap heap;
+        const uint64_t h=heap.AllocManaged(0,1);
+        heap.Retain(h);
+        Report(heap.Resolve(h)->refcount==2,"s2","retain increments");
+        heap.Release(h);
+        Report(heap.Resolve(h) && heap.Resolve(h)->refcount==1,"s2","release to 1 still live");
+        heap.Release(h);
+        Report(heap.Resolve(h)==nullptr && heap.GetLiveCount()==0,"s2","release to 0 frees slot");
+    }
+    {
+        StructHeap heap;
+        const uint64_t h1=heap.AllocManaged(0,0);
+        heap.Release(h1);
+        const uint64_t h2=heap.AllocManaged(0,0);
+        Report((h1&0xFFFFFFFFu)==(h2&0xFFFFFFFFu),"s2","slot index reused");
+        Report(h1!=h2,"s2","generation bumped on reuse");
+        Report(heap.Resolve(h1)==nullptr,"s2","stale handle rejected");
+        Report(heap.Resolve(h2)!=nullptr,"s2","new generation resolves");
+    }
+    {
+        StructHeap heap;
+        const uint64_t a=heap.AllocManaged(0,1);
+        const uint64_t b=heap.AllocManaged(1,0);
+        heap.GetFields(a)[0]=AstValue::MakeStruct(b);
+        heap.Retain(b);
+        Report(heap.Resolve(b)->refcount==2,"s2","nested field retain");
+        heap.Release(a);
+        Report(heap.Resolve(a)==nullptr,"s2","outer freed");
+        Report(heap.Resolve(b) && heap.Resolve(b)->refcount==1,"s2","nested release decrements inner");
+        heap.Release(b);
+        Report(heap.Resolve(b)==nullptr,"s2","inner freed after last release");
+    }
+    {
+        static bool deleted=false;
+        deleted=false;
+        int host=42;
+        StructHeap heap;
+        const uint64_t h=heap.WrapNative(2,&host,[](void *){deleted=true;});
+        Report(h!=0,"s2","wrap native returns handle");
+        StructHeap::Slot *s=heap.Resolve(h);
+        Report(s && s->kind==StructHeap::SlotKind::Native && s->native_ptr==&host,"s2","native slot wraps host ptr");
+        Report(heap.GetFields(h)==nullptr,"s2","native has no managed fields");
+        heap.Release(h);
+        Report(deleted,"s2","native deleter invoked on free");
+        Report(heap.Resolve(h)==nullptr,"s2","native slot freed");
+    }
+    {
+        StructHeap heap;
+        heap.SetCapSlots(1);
+        const uint64_t a=heap.AllocManaged(0,0);
+        Report(a!=0,"s2","alloc within cap");
+        const uint64_t b=heap.AllocManaged(0,0);
+        Report(b==0,"s2","alloc over cap returns 0");
+        Report(heap.GetLiveCount()==1,"s2","cap limits live count");
+        heap.Release(a);
+        Report(heap.AllocManaged(0,0)!=0,"s2","alloc after free within cap");
+    }
+    {
+        StructHeap heap;
+        Report(heap.Resolve(0)==nullptr,"s2","null handle resolves nullptr");
+        heap.Retain(0);
+        heap.Release(0);
+        Report(heap.GetLiveCount()==0,"s2","null retain/release no-op");
+        Report(heap.AllocManaged(0,-1)==0,"s2","negative field count rejected");
+        Report(heap.WrapNative(0,nullptr)==0,"s2","null host ptr rejected");
+    }
+    {
+        struct CountingAlloc : IStructAllocator
+        {
+            CrtStructAllocator crt;
+            int allocs=0,frees=0;
+            void *Alloc(size_t b) override{++allocs;return crt.Alloc(b);}
+            void Free(void *p) override{++frees;crt.Free(p);}
+        } ca;
+        StructHeap heap;
+        heap.SetAllocator(&ca);
+        const uint64_t h=heap.AllocManaged(0,2);
+        Report(ca.allocs==1,"s2","injected allocator used");
+        heap.Release(h);
+        Report(ca.frees==1,"s2","injected allocator frees");
+    }
+    {
+        BytecodeVM vm;
+        const uint64_t h=vm.GetStructHeap().AllocManaged(0,1);
+        Report(h!=0 && vm.GetStructHeap().GetLiveCount()==1,"s2","BytecodeVM owns struct heap");
+    }
+    {
+        Context ctx;
+        ctx.SetStructCapSlots(1);
+        const uint64_t a=ctx.GetStructHeap().AllocManaged(0,0);
+        const uint64_t b=ctx.GetStructHeap().AllocManaged(0,0);
+        Report(a!=0 && b==0 && ctx.GetStructLiveCount()==1,"s2","Context cap enforced on owned heap");
+    }
+
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;
     return g_fail==0?0:1;
 }

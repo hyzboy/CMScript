@@ -44,6 +44,12 @@ namespace hgl::devil
 
         BytecodeModule *GetBytecodeModule() const{return module;}
 
+        // S2：struct 堆配置（宿主可注入 C++ 分配器/槽上限；实例由本 Context 的 BytecodeVM 独立持有）。
+        void SetStructAllocator(IStructAllocator *a){bytecode_vm.GetStructHeap().SetAllocator(a);}
+        void SetStructCapSlots(size_t cap){bytecode_vm.GetStructHeap().SetCapSlots(cap);}
+        size_t GetStructLiveCount() const{return bytecode_vm.GetStructHeap().GetLiveCount();}
+        StructHeap &GetStructHeap(){return bytecode_vm.GetStructHeap();}
+
         AstValue Call(const char *qualified_name,const std::vector<AstValue> &args={});
 
         virtual bool Start(const char *qualified_entry);                     ///<开始运行虚拟机（同步执行至返回）

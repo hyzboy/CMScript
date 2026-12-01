@@ -7,6 +7,7 @@
 #include <ankerl/unordered_dense.h>
 #include <hgl/devil/DevilValue.h>
 #include <hgl/devil/DevilType.h>
+#include <hgl/devil/DevilStruct.h>
 
 namespace hgl::devil
 {
@@ -286,6 +287,10 @@ namespace hgl::devil
         const BytecodeModule *globals_source=nullptr;   //L1：已初始化全局对应的模块身份
         void EnsureGlobals();
 
+        // S2：struct 实例堆（运行时状态，与 global_values 同级；模块为共享字节码不持有实例）。
+        // 每个 BytecodeVM 独立堆；引用计数显式管理点见 S4 执行集成。
+        StructHeap struct_heap;
+
         // 通用帧循环（Execute 通用路径与 Resume 共用）：逐条 Step 至帧清空或出错。
         bool RunGenericFrames();
 
@@ -295,6 +300,9 @@ namespace hgl::devil
         void SetModule(BytecodeModule *m){module=m;globals_source=nullptr;}   //L1：换模块强制重建全局
         const std::string &GetError() const{return error;}
         const AstValue &GetLastResult() const{return last_result;}
+
+        StructHeap &GetStructHeap(){return struct_heap;}
+        const StructHeap &GetStructHeap() const{return struct_heap;}
 
         bool Execute(const std::string &func_name,const std::vector<AstValue> &args);
         bool Execute(const BytecodeFunction &func,const std::vector<AstValue> &args);

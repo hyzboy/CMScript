@@ -3,6 +3,7 @@
 	${CMSCRIPT_ROOT_INCLUDE_PATH}/hgl/devil/DevilModule.h
 	${CMSCRIPT_ROOT_INCLUDE_PATH}/hgl/devil/DevilContext.h
 	${CMSCRIPT_ROOT_INCLUDE_PATH}/hgl/devil/DevilBytecode.h
+	${CMSCRIPT_ROOT_INCLUDE_PATH}/hgl/devil/DevilStruct.h
 	${CMSCRIPT_ROOT_INCLUDE_PATH}/hgl/devil/DevilSourceLocation.h
 	${CMSCRIPT_ROOT_INCLUDE_PATH}/hgl/devil/DevilCompiler.h
 	${CMSCRIPT_ROOT_INCLUDE_PATH}/hgl/devil/DevilRuntime.h
@@ -120,6 +121,7 @@ endif()
 set(DEVIL_VM_BYTECODE_VM_FILES
 	${CMAKE_CURRENT_SOURCE_DIR}/DevilSemantics.h
 	${CMAKE_CURRENT_SOURCE_DIR}/DevilFastPath.h
+	${CMAKE_CURRENT_SOURCE_DIR}/DevilStruct.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/DevilBytecode.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/DevilBytecodeSerialize.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/DevilBytecodeNative.cpp
