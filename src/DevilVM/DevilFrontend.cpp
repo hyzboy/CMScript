@@ -832,18 +832,19 @@ namespace hgl::devil
     std::unique_ptr<Expr> DevilParseDriver::MakeEnumRefExpr(const location_type &loc,const std::string &enum_name,const std::string &value_name)
     {
         const ScriptEnum *e=module->GetScriptEnum(enum_name);
-        if(!e)
+        if(e)
         {
-            Error(loc,"unknown enum: "+enum_name);
-            return nullptr;
+            auto it=e->values.find(value_name);
+            if(it==e->values.end())
+            {
+                Error(loc,"unknown enum value: "+enum_name+"."+value_name);
+                return nullptr;
+            }
+            return std::make_unique<EnumValueExpr>(enum_name,value_name,it->second);   // 本地命中：解析期定值
         }
-        auto it=e->values.find(value_name);
-        if(it==e->values.end())
-        {
-            Error(loc,"unknown enum value: "+enum_name+"."+value_name);
-            return nullptr;
-        }
-        return std::make_unique<EnumValueExpr>(enum_name,value_name,it->second);
+        //X5：本文件未见该枚举 → 待解析占位（包前缀留空=本包），链接期对合并后的包枚举表定值。
+        //由此支持同包跨文件裸 E.A；真未知枚举/成员在链接期受控诊断（unresolved enum / unknown enum member）。
+        return std::make_unique<EnumValueExpr>(enum_name,value_name,AstValue::MakeVoid());
     }
 
     std::unique_ptr<Expr> DevilParseDriver::MakePathExpr(const location_type &loc,const std::string &path)

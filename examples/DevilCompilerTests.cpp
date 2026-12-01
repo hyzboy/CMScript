@@ -1947,6 +1947,85 @@ int main()
         }
     }
 
+    // ═══ P7（X5）：同包跨文件裸枚举引用 E.A（解析期占位，链接期定值）═══
+
+    // 正例：public 枚举定义在文件1，文件2裸引用 → 链接期定值 + 运行期正确
+    {
+        Compiler c; Program p;
+        c.AddSource("package p; public enum E:int{ A=1, B=2 };");
+        c.AddSource("package p; public int f(){ return E.A; }");
+        const bool built=c.BuildProgram(p);
+        Report(built,"p7","same-package cross-file bare enum build");
+        if(built)
+        {
+            Report(HasIntConst(p.bytecode.GetFunction("p::f"),1),"p7","cross-file enum member folded to 1");
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("p::f",{});
+            Report(ran && vm.GetLastResult().ToInt()==1,"p7","cross-file enum execute==1",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // 正例：顺序无关（引用文件在前，定义文件在后）
+    {
+        Compiler c; Program p;
+        c.AddSource("package p; public int f(){ return E.B; }");
+        c.AddSource("package p; public enum E:int{ A=1, B=2 };");
+        const bool built=c.BuildProgram(p);
+        Report(built && HasIntConst(p.bytecode.GetFunction("p::f"),2),"p7","enum forward file order");
+    }
+
+    // 正例：包私有枚举同包跨文件裸引用可用（无 public 门禁）
+    {
+        Compiler c; Program p;
+        c.AddSource("package p; enum E:int{ A=5 };");
+        c.AddSource("package p; public int f(){ return E.A; }");
+        const bool built=c.BuildProgram(p);
+        Report(built,"p7","package-private enum cross-file build");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            const bool ran=vm.Execute("p::f",{});
+            Report(ran && vm.GetLastResult().ToInt()==5,"p7","private enum execute==5",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // 正例：枚举成员算术 + switch case 标签同样链接期定值
+    {
+        Compiler c; Program p;
+        c.AddSource("package p; public enum E:int{ A=1, B=2 };");
+        c.AddSource("package p; public int sum(){ return E.A+E.B; } public int pick(int x){ switch(x){ case E.A: return 10; case E.B: return 20; default: return 0; } }");
+        const bool built=c.BuildProgram(p);
+        Report(built,"p7","enum arithmetic+switch build");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            BytecodeVM vm(&mod);
+            const bool r1=vm.Execute("p::sum",{});
+            Report(r1 && vm.GetLastResult().ToInt()==3,"p7","enum arithmetic==3",r1?nullptr:vm.GetError().c_str());
+            BytecodeVM vm2(&mod);
+            const bool r2=vm2.Execute("p::pick",{AstValue::MakeInt(2)});
+            Report(r2 && vm2.GetLastResult().ToInt()==20,"p7","enum switch case==20",r2?nullptr:vm2.GetError().c_str());
+        }
+    }
+
+    // 反例：同包跨文件未知成员 → 链接期受控诊断
+    ExpectBuild("p7 cross-file unknown enum member",
+        {"package p; public enum E:int{ A=1 };",
+         "package p; public int f(){ return E.Z; }"},false,"unknown enum member");
+
+    // 反例：真未知枚举裸引用 → 链接期 unresolved enum
+    ExpectBuild("p7 bare unknown enum",
+        {"package p; public int f(){ return Nope.A; }"},false,"unresolved enum");
+
+    // 反例：本地枚举未知成员仍解析期报错（保持单文件行为）
+    ExpectBuild("p7 local enum unknown member still parse error",
+        {"package p; enum E:int{ A=1 }; public int f(){ return E.Z; }"},false,"unknown enum value");
+
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;
     return g_fail==0?0:1;
 }
