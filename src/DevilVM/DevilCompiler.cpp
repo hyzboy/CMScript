@@ -222,10 +222,13 @@ namespace hgl::devil
                 return a.name<b.name;
             });
             bstructs.resize(scs.size());
+            // 先完整建立「局部→全局」重映射表，再重映射字段类型：
+            // 否则按名排序后靠前的结构体引用靠后的结构体时，后者映射尚未写入会得到 -1（悬空 struct_id）。
+            for(size_t i=0;i<scs.size();++i)
+                struct_remaps[scs[i].mi][scs[i].lid]=static_cast<int32_t>(i);
             for(size_t i=0;i<scs.size();++i)
             {
                 const SC &sc=scs[i];
-                struct_remaps[sc.mi][sc.lid]=static_cast<int32_t>(i);
                 Module *m=sources_[sc.mi].get();
                 const ScriptStruct *ss=m->GetScriptStruct(sc.name);
                 StructDef &sd=bstructs[i];

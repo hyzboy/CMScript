@@ -31,6 +31,7 @@ namespace hgl::devil
         module_.GetNativeImports()=prog.bytecode.GetNativeImports();
         module_.GetGlobals()=prog.bytecode.GetGlobals();
         module_.GetEnums()=prog.bytecode.GetEnums();
+        module_.GetStructs()=prog.bytecode.GetStructs();   // S1：结构体注册表（struct_id=下标），缺失会使 Verify 因悬空 struct_id 失败
 
         std::string error;
         if(!module_.Verify(error))

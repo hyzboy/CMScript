@@ -475,7 +475,8 @@ native 调用 thunk 按平台**二选一**，两套 ABI 不可混用：
 
 双配置（Debug + Release）门禁：
 
-- `DevilCompilerTests`：766 通过 / 0 失败。
+- `DevilCompilerTests`：770 通过 / 0 失败。
 - `DevilParserTests`：86 通过 / 0 失败。
 - 四个逐行基线一致：`DevilVM_Hello` / `DevilVM_Goto` / `DevilSyntaxTests` / `DevilBytecodeTests`。
 - 分离证明：`devilc` 编译样例 → `.dbc`；`DevilVMOnlyLoad`（仅链 `devil_vm`）加载运行返回正确结果。
+- 结构体可运行范例：`DevilVM_Struct`（`examples/struct_devilvm.cpp`）——演示构造/引用语义/身份比较/嵌套句柄/引用传参，以及宿主自动转换 `Call` 与 `DevilStructRef` 字段读取。

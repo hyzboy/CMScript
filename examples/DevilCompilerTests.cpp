@@ -3051,6 +3051,41 @@ int main()
         const bool ran=built && vm.Execute("p::main",{});
         Report(built && !ran && !vm.GetError().empty(),"s7","null struct field read controlled error",vm.GetError().c_str());
     }
+    {
+        // 嵌套 struct 前向引用：声明序与按名排序序相反时，字段 struct_id 重映射须先建全表（否则悬空 -1）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct Z{ int a; } struct A{ Z z; int b; }"
+            "int getz(Z z){ return z.a; }"
+            "public int main(){ A a=A(Z(5),7); return getz(a.z); }") && c.BuildProgram(p);
+        std::string verr;
+        const bool verified=built && p.bytecode.Verify(verr);
+        Report(verified,"s7","nested struct forward-ref remap verifies",verr.c_str());
+        if(verified)
+        {
+            BytecodeVM vm(&p.bytecode);
+            const bool ran=vm.Execute("p::main",{});
+            Report(ran && vm.GetLastResult().ToInt()==5,"s7","nested struct forward-ref executes",vm.GetError().c_str());
+        }
+    }
+    {
+        // 高层 VM::Load(Program) 路径须传播结构体注册表（遗漏会使 Verify 因悬空 struct_id 失败）。
+        // 此前 struct 测试均直连 BytecodeVM(&p.bytecode)，未覆盖 VM::Load 的段拷贝路径。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct V{ int x; int y; int z; }"
+            "public int main(){ V a=V(1,2,3); V b=a; b.x=7; return a.x; }") && c.BuildProgram(p);
+        VM vm;
+        const bool loaded=built && vm.Load(p);
+        Report(loaded,"s7","VM.Load(Program) propagates struct registry");
+        if(loaded)
+        {
+            Context *ctx=vm.CreateContext();
+            const AstValue r=ctx->Call("p::main",{});
+            Report(r.ToInt()==7 && ctx->GetStructLiveCount()==0,"s7","struct executes via VM/Context path");
+            delete ctx;
+        }
+    }
 
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;
     return g_fail==0?0:1;
