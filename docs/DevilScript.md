@@ -7,8 +7,9 @@ VM 分离的现代化改造后，当前形态如下：
 - **两段式编译**：`Compiler.AddSource`（逐源解析）→ `Compiler.BuildProgram`（整程序链接 + 发射）。
 - **纯字节码执行**：AST 解释引擎已删除，字节码 VM 是唯一执行路径。
 - **编译器与运行 VM 构建分离**：`devil_compiler`（前端 + 构建器）与 `devil_vm`（运行时 + 格式 + native ABI）独立成库；`devilc` 命令行把 `.ds` 编译为 `.dbc`。服务器可只链接 `devil_vm` 加载运行 `.dbc`。
-- **VM 状态保存/恢复**：`SaveState`/`LoadState`（DBCS v2），支持暂停/续跑、跨进程存档。
+- **VM 状态保存/恢复**：`SaveState`/`LoadState`（DBCS v3），支持暂停/续跑、跨进程存档。
 - **struct 类型**：脚本 managed 与宿主 native 结构体统一登记，实例一律经 C++ 分配器/实例堆管理（引用计数即时回收，为 tracing GC 打地基）。
+- **原生容器**：`array<T>` / `map<K,V>` / `set<T>` 由 VM 原生实现（类型擦除的单套存储），与 struct 共用同一实例堆 + 引用计数 + 分配器契约（见 §1.11、§4.6）。
 
 > 本文档描述已落地的实现。早期目标基线见 `DevilScript_Goals_Constraints.md`（已被本设计取代）。
 
@@ -60,6 +61,7 @@ int helper(int x) { return x * 2; }              // 仅本包可用
 | 浮点 | `float`(32) `double`(64) |
 | 枚举 | `enum class` 定义的类型 |
 | 结构体 | `struct` 定义的类型（引用语义，见 §1.10） |
+| 容器 | `array<T>` / `map<K,V>` / `set<T>`（引用语义，见 §1.11） |
 
 > 刻意**不支持** `long`（避免与 `int`/`int64` 语义混淆）。
 
@@ -181,11 +183,81 @@ Vec3 v = Vec3{1, 2, 3};   // 聚合构造（缺省字段补零）
 **循环引用（A↔B）无法被引用计数回收**系固有局限；当前语言因递归字段与嵌套赋值均被拒绝而
 不可构造循环，未来 tracing mark-sweep（钩子已预留）解决。
 
+### 1.11 容器（array / map / set）
+
+三种原生容器，**引用语义**（与 struct 一致）：变量/字段/实参持有实例**句柄**，拷贝句柄共享同一实例。
+容器由 VM 原生实现（类型擦除的单套存储），元素/键/值类型在编译期登记并校验。
+
+```c
+package game;
+
+public int demo() {
+    array<int> a;                 // 默认空构造
+    a.push(10); a.push(20);       // 尾部追加
+    int x = a[0];                 // 索引读
+    a[1] = 99;                    // 索引写
+    int n = a.length();           // 长度
+
+    map<string,int> m;            // map 仅空构造 + 方法（无字面量）
+    m.set("alice", 90);           // 插入/覆盖
+    int s = m.get("alice");       // 取值（缺键 → 受控错误）
+    int d = m.get("nobody", -1);  // 取值带默认（缺键返回默认）
+    bool h = m.has("alice");      // 存在性
+    m.remove("alice");            // 删除
+
+    set<int> st;                  // set 仅空构造 + 方法（无字面量）
+    st.add(7);                    // 插入（重复 → 拒绝，返回 false）
+    bool p = st.has(7);           // 存在性
+    st.remove(7);                 // 删除
+    return n;
+}
+```
+
+**array<T> 三种构造形式**：
+
+```c
+array<int> a;                     // 空
+array<int> b = array<int>{1,2,3}; // 类型化花括号字面量
+array<int> c = array<int>(5);     // 定长零初始化（length=5）
+```
+
+> 注意：字面量是 `array<T>{...}`（**带类型名**），不是裸 `[...]`。map/set **无字面量**，只能空构造后经方法填充。
+
+**方法一览**（JS 风格，经构建器脱糖为容器操作码）：
+
+| 容器 | 方法 |
+|------|------|
+| `array<T>` | `push(v)` `pop()` `insert(i,v)` `remove(i)` `resize(n)` `clear()` `length()`；索引 `a[i]` 读/写 |
+| `map<K,V>` | `set(k,v)` `get(k)` `get(k,default)` `has(k)` `remove(k)` `clear()` `length()` `keys()` |
+| `set<T>` | `add(v)` `has(v)` `remove(v)` `clear()` `length()` `keys()` |
+
+**语义要点**：
+
+- **引用共享**：`array<int> b = a;` 后 `b.push(...)` 反映到 `a`；身份比较 `a == b` 比句柄。
+- **map 缺键**：`m[k]` / `m.get(k)` 缺键 → 受控运行时错误（不崩溃）；用 `has(k)` 预判或 `get(k,default)` 兜底。
+- **set 去重**：`add` 已存在元素返回 `false`（不重复插入）。
+- **键类型**：map/set 键为标量或 string（按值哈希/相等）；**不支持 struct/容器句柄作键**。
+- **`keys()` 快照**：返回 `array<K>`（map）或 `array<T>`（set）的新数组快照，配合既有 for-index 循环遍历。
+  **顺序为哈希桶序，非插入序**——遍历请保持顺序无关（求和/计数等），不要依赖特定次序。
+- **嵌套容器**：`array<array<int>>`、`map<int,V>`（V 为 struct）等合法；元素/值持句柄，引用图随实例堆管理。
+- **全局容器**：`array<int> g;` 运行期首次访问惰性分配空实例（map/set 无字面量，必须如此）；
+  与 struct 全局（null-until-assigned）不同，容器全局自动就绪。
+
+**编译期/运行期限制**：
+
+- 索引/长度/resize 参数须为整数；键/元素/值类型须与登记类型一致（否则受控拒绝）。
+- **对索引结果再取成员不支持**：`vs[0].x`（元素为 struct）请经函数传参 `vx(vs[0])`；
+  **struct 字段持有的容器再索引** `p.arr[i]` 暂不支持（后续扩展）。
+- 容器↔struct 循环引用无法被引用计数回收（与 struct 现状一致），tracing GC 后续统一解决。
+
+**内存管理**：容器实例与 struct 共用实例堆 + 引用计数 + 宿主分配器（见 §4.5/§4.6）；
+插入转移入参引用、失败释放，删除/清空释放元素句柄，帧弹出即时回收。
+
 ---
 
-## 2. 字节码格式 DBCM v4
+## 2. 字节码格式 DBCM v5
 
-编译产物 `Program` 可序列化为版本化二进制制品（magic `DBCM` = `0x4D434244`，version **4**）。
+编译产物 `Program` 可序列化为版本化二进制制品（magic `DBCM` = `0x4D434244`，version **5**）。
 
 段布局：
 
@@ -197,15 +269,19 @@ Vec3 v = Vec3{1, 2, 3};   // 聚合构造（缺省字段补零）
 6. 函数表（function：指令序列）
 7. **结构体表（struct_table，v4 新增）**：`StructDef` 注册表，`struct_id` = 本表下标
    （限定名 / 包归属 / 可见性 / Kind(Managed·Native) / 字段表 / size / align）。
+8. **容器类型表（container_table，v5 新增）**：`ContainerTypeDef` 注册表，`container_id` = 本表下标
+   （Kind(Array·Map·Set) / 元素类型 elem / 键类型 key / 值类型 value）。
 
-**类型引用编码（v4）**：`TypeRef` = `kind(i32) + struct_id(i32)`。标量类型 `struct_id = -1`；
-结构体类型 `kind = Struct` 且 `struct_id` 指向结构体表下标。v3 仅 `kind(i32)`（`struct_id` 恒 -1）。
+**类型引用编码（v5）**：`TypeRef` = `kind(i32) + struct_id(i32) + container_id(i32)`。
+标量两者皆 -1；`Struct` 用 `struct_id`（`container_id=-1`）；`Array/Map/Set` 用 `container_id`（`struct_id=-1`）。
+v4 为 `kind+struct_id`（无 container_id）；v3 仅 `kind`。
 
 加载校验（`Deserialize` 自动 `Verify`）：
 
-- 接受 version **3 或 4**（v3 标量制品仍可加载），拒绝其它版本、尾随字节、重复符号、空程序。
-- `LoadGlobal` / `StoreGlobal` 索引越界检查；struct 字段下标 / `struct_id` 越界检查。
-- 重算 fast-path 标志（`fast_int` / `fast_float`）；**含 struct 签名（参数/返回为 struct）的函数禁走 fast 路径**。
+- 接受 version **3 / 4 / 5**（v3 标量、v4 结构体制品仍可加载），拒绝其它版本、尾随字节、重复符号、空程序。
+- `LoadGlobal` / `StoreGlobal` 索引越界检查；struct 字段下标 / `struct_id` / `container_id` 越界检查。
+- 类型引用互斥校验：Struct 不带 container_id，容器不带 struct_id，标量两者皆 -1。
+- 重算 fast-path 标志（`fast_int` / `fast_float`）；**含 struct/容器签名（参数/返回）的函数禁走 fast 路径**。
 
 指令为 `{OpCode op; int32_t a, b, c;}`。struct 操作码：
 
@@ -214,6 +290,15 @@ Vec3 v = Vec3{1, 2, 3};   // 聚合构造（缺省字段补零）
 | `NewStruct` | a=struct_id | 分配零初始化 managed 槽，压入句柄（refcount=1） |
 | `GetField` | a=field_idx, b=struct_id | 弹句柄、压字段值 |
 | `SetField` | a=field_idx, b=struct_id | 弹值、弹句柄、写字段（净 -2） |
+
+容器操作码（v5，a 多为 `container_id`）：
+
+|  opcode | 语义 |
+|------|------|
+| `NewArray` / `NewMap` / `NewSet` | 分配空容器槽，压入句柄（refcount=1） |
+| `ArrayLen` / `ArrayPush` / `ArrayPop` / `ArrayGet` / `ArraySet` / `ArrayInsert` / `ArrayRemove` / `ArrayResize` / `ArrayClear` | array 长度/增删/索引读写/定长/清空 |
+| `MapLen` / `MapGet` / `MapGetDefault` / `MapSet` / `MapHas` / `MapRemove` / `MapClear` / `MapKeys` | map 长度/取值(带默认)/插入/存在/删除/清空/键快照 |
+| `SetLen` / `SetAdd` / `SetHas` / `SetRemove` / `SetClear` / `SetKeys` | set 长度/去重插入/存在/删除/清空/键快照 |
 
 算术语义要点：
 
@@ -229,13 +314,13 @@ Vec3 v = Vec3{1, 2, 3};   // 聚合构造（缺省字段补零）
 - **常量折叠与运行时一致**：折叠与执行共用 `DevilSemantics.h` 同一套语义。
   有意分歧：全局初始化器中的除零在**构建期**报错（编译期折叠），运行时除零 → 0。
 - **已知限制（L5）**：fast-int 路径的 `Ret` 返回值标签折叠为 `Int`
-  （格式无 return_type 字段，细分需 DBCM v4）；数值正确，仅标签精度受限。
+  （格式无 return_type 字段，细分需后续 DBCM 扩展）；数值正确，仅标签精度受限。
 
 ---
 
-## 3. VM 状态格式 DBCS v2
+## 3. VM 状态格式 DBCS v3
 
-`SaveState` 产物为独立于模块格式的状态制品（magic `DBCS` = `0x53434244`，version **2**）：
+`SaveState` 产物为独立于模块格式的状态制品（magic `DBCS` = `0x53434244`，version **3**）：
 
 头部：magic + version + **程序指纹**（u64）→ 段（**严格按此顺序**）：
 
@@ -245,19 +330,27 @@ Vec3 v = Vec3{1, 2, 3};   // 聚合构造（缺省字段补零）
 4. `last_result`
 5. `VMState`
 6. `error`
-7. **struct heap（v2 新增）**：live managed 槽表，每槽
-   `{index, generation, type_id, refcount, field_count, 字段值×field_count}`。
+7. **instance heap（v2 引入 managed，v3 扩展容器）**：live 槽表，每槽公共头
+   `{index, generation, type_id, refcount, kind}`（kind ∈ Managed·Array·Map·Set；native 不入档），
+   再按 kind 分支载荷：
+   - **Managed**：`field_count(i32) + 字段值×field_count`；
+   - **Array**：`count(u32) + 元素值×count`；
+   - **Map**：`count(u32) + {键, 值}×count`；
+   - **Set**：`count(u32) + 键×count`。
+   键编码：`tag(u32)` + 字符串 / 标量原始 8 字节（非浮点按 u64 原始位，与哈希/相等一致，往返位精确）。
+   map/set 按占用桶写出，**顺序无关**（恢复按哈希重建）。
 
 关键不变量：
 
 - **程序指纹**：`BytecodeModule.ComputeFingerprint()` = hgl FNV1a64 作用于确定性序列化字节。`LoadState` 校验指纹，不匹配 / 截断 / 坏 magic / 尾随字节 → 拒绝。状态只对**同一份字节码**有效。
 - **指针 → 符号间接化**：调用栈帧存全限定名而非地址，恢复时 `GetFunction` 重解析；查不到 → 受控错误。
-- **句柄无需重映射**：heap 段按**原 index/generation** 精确重建槽（`RestoreManaged`），
-  故值栈/全局/结果/嵌套字段中的 u64 句柄恢复后依然有效；各槽 refcount 以记录为准（恢复不 Retain）。
+- **句柄无需重映射**：heap 段按**原 index/generation** 精确重建槽（`RestoreManaged` / `RestoreArray` / `RestoreMap` / `RestoreSet`），
+  故值栈/全局/结果/嵌套字段/容器元素与值中的 u64 句柄恢复后依然有效；各槽 refcount 以记录为准（恢复不 Retain）。
+- **版本兼容**：`LoadState` 接受 version **2 或 3**（v2 堆段恒按 Managed 解析，无 kind 字段）；v3 读 kind 分支。
 - **native 槽不可序列化**：存在 live native（宿主指针）槽时 `SaveState` 返回 **false**；
   native 绑定与宿主内存由宿主在恢复后另行重建（见 §7）。
-- **完整性校验**：`LoadState` 拒绝重复 index、generation==0、field_count<0、悬空句柄
-  （值栈/全局/结果/嵌套字段引用了不存在的槽）。
+- **完整性校验**：`LoadState` 拒绝重复 index、generation==0、非法/native kind、field_count<0、悬空句柄
+  （值栈/全局/结果/嵌套字段/容器元素/map 值引用了不存在的槽）。
 - **保存点**：仅 `Pause` / `Stop`（指令边界）可保存；`arg_buffer` / `string_list` 非空时拒绝保存。
 - 失败加载先解析到临时量，**不破坏**现有状态。
 
@@ -282,7 +375,7 @@ if (!compiler.BuildProgram(program)) {           // 阶段二：链接 + 发射
 }
 
 std::vector<uint8_t> bytes;
-program.Serialize(bytes);                        // DBCM v3
+program.Serialize(bytes);                        // DBCM v5
 // program.Deserialize(bytes);                   // 反向加载
 ```
 
@@ -406,6 +499,30 @@ if (ref.IsValid()) {
 }
 ```
 
+### 4.6 容器实例 / 宿主访问（`DevilStruct.h`）
+
+容器与 struct **共用同一 `StructHeap`**：句柄编码、generation、引用计数所有权模型、宿主分配器
+（`SetStructAllocator`）与槽位上限（`SetStructCapSlots`）完全一致（见 §4.5）。槽 `kind` 区分
+Managed / Native / Array / Map / Set；容器存储为类型擦除的 `ArrayData`（连续元素）与 `HashData`
+（开放寻址哈希桶，map/set 共用，`has_value` 区分）。
+
+**宿主按句柄访问容器**（与 `DevilStructRef` 并列）：
+
+```cpp
+hgl::devil::DevilArrayRef ar(handle, &heap);   // array
+if (ar.IsValid()) {
+    size_t n = ar.Length();
+    hgl::devil::AstValue *elems = ar.Data();   // n 个元素（借用，写句柄须自行 Retain/Release）
+}
+hgl::devil::DevilMapRef mr(handle, &heap);     // map（HashData，has_value=true）
+hgl::devil::DevilSetRef sr(handle, &heap);     // set（HashData，has_value=false）
+```
+
+- 容器元素/值若为 struct/容器句柄，插入**转移**引用、删除/清空**释放**；宿主直接改写须遵循同一所有权契约。
+- 键为标量/string（`DevilKey::FromValue`），按值哈希/相等；不支持句柄键。
+- `keys()` 快照顺序为哈希桶序（非插入序）。
+- 容器实例随 DBCS v3 heap 段保存/恢复（见 §3、§7）；native 槽不入档。
+
 ---
 
 ## 5. devilc 命令行工具
@@ -462,9 +579,9 @@ native 调用 thunk 按平台**二选一**，两套 ABI 不可混用：
 
 ## 7. 保存/恢复契约
 
-- `LoadState` 只恢复**执行状态**（值栈 / 调用栈 / 脚本全局 / 结果 / **managed struct heap**）。
+- `LoadState` 只恢复**执行状态**（值栈 / 调用栈 / 脚本全局 / 结果 / **instance heap：managed struct + 容器**）。
 - **native 实现**与**宿主 `MapProperty` 全局**由宿主在恢复后另行重绑（进程地址不可移植）。
-- **struct heap**：live managed 实例随 DBCS v2 heap 段保存/恢复（句柄不变）；**live native（宿主指针）槽不可序列化**——存在时 `SaveState` 返回 false。恢复后 native 结构体布局需宿主重新 `BindNativeStruct`。
+- **instance heap**：live managed struct 与 array/map/set 容器随 DBCS v3 heap 段保存/恢复（句柄不变，refcount 精确还原）；**live native（宿主指针）槽不可序列化**——存在时 `SaveState` 返回 false。恢复后 native 结构体布局需宿主重新 `BindNativeStruct`。
 - 脚本侧全局值随状态快照恢复；宿主全局值归宿主负责。
 - 未绑 native 调用 → 受控错误（安全）；建议 resume 前先重绑 / `VerifyBindings`。
 - 恢复流程：`LoadState`（重建栈/帧/pc）→ `Start`/续跑（从 Pause 继续）。
@@ -475,8 +592,12 @@ native 调用 thunk 按平台**二选一**，两套 ABI 不可混用：
 
 双配置（Debug + Release）门禁：
 
-- `DevilCompilerTests`：770 通过 / 0 失败。
+- `DevilCompilerTests`：1007 通过 / 0 失败。
 - `DevilParserTests`：86 通过 / 0 失败。
 - 四个逐行基线一致：`DevilVM_Hello` / `DevilVM_Goto` / `DevilSyntaxTests` / `DevilBytecodeTests`。
 - 分离证明：`devilc` 编译样例 → `.dbc`；`DevilVMOnlyLoad`（仅链 `devil_vm`）加载运行返回正确结果。
 - 结构体可运行范例：`DevilVM_Struct`（`examples/struct_devilvm.cpp`）——演示构造/引用语义/身份比较/嵌套句柄/引用传参，以及宿主自动转换 `Call` 与 `DevilStructRef` 字段读取。
+- 容器可运行范例：
+  - `DevilVM_Array`（`examples/array_devilvm.cpp`）——空/字面量/定长构造、push/pop/insert/remove/resize、索引读写、引用共享、嵌套 `array<array<int>>`、宿主 `Call` 与 `DevilArrayRef`。
+  - `DevilVM_Map`（`examples/map_devilvm.cpp`）——set/get/get(默认)/has/remove/clear/length、缺键受控错误、`keys()` 快照遍历、struct 值、宿主 `DevilMapRef`。
+  - `DevilVM_Set`（`examples/set_devilvm.cpp`）——add 去重、has/remove/clear/length、`keys()` 快照遍历、宿主 `DevilSetRef`。
