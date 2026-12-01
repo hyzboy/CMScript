@@ -107,6 +107,9 @@ namespace hgl::devil
         bool fast_int=false;
         bool fast_float=false;
         bool fast_double=false;
+        // S4：签名含 struct（参数/返回）即禁用 fast 路径——fast 执行器以 int/double 槽
+        // reinterpret 值，无法维护 struct 句柄引用计数。builder 与加载期据符号表设置（不序列化）。
+        bool struct_signature=false;
     };
 
     // ── DBCM v4 运行时表（VM 侧；与编译器 Package/Symbol 解耦，阶段11 拆库后仍属 devil_vm）──
@@ -289,6 +292,13 @@ namespace hgl::devil
         std::vector<AstValue> global_values;
         const BytecodeModule *globals_source=nullptr;   //L1：已初始化全局对应的模块身份
         void EnsureGlobals();
+
+        // S4：struct 句柄引用计数显式管理点。PushVal=retain+压栈；RetainVal/ReleaseVal 仅对
+        // 非 null Struct 标签生效。PopValue 转移所有权（不 release），消费方丢弃旧值时 release。
+        void RetainVal(const AstValue &v);
+        void ReleaseVal(const AstValue &v);
+        void PushVal(const AstValue &v);
+        void ReleaseValueState();   // 释放 value_stack/arg_buffer/last_result 的 struct 引用并清空
 
         // S2：struct 实例堆（运行时状态，与 global_values 同级；模块为共享字节码不持有实例）。
         // 每个 BytecodeVM 独立堆；引用计数显式管理点见 S4 执行集成。

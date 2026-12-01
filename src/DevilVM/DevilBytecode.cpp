@@ -55,6 +55,8 @@ namespace hgl::devil
                 case TokenType::Float:  return AstValue::MakeFloat(value.ToFloat());
                 case TokenType::Double: return AstValue::MakeDouble(value.ToDouble());
                 case TokenType::String: return AstValue::MakeString(value.ToString());
+                // S4：struct 为引用语义，按声明类型存取时原样保留句柄（不做值转换）。
+                case TokenType::Struct: return value;
                 case TokenType::Void:   return AstValue::MakeVoid();
                 default:                return AstValue::MakeVoid();
             }
@@ -232,6 +234,37 @@ namespace hgl::devil
         return nullptr;
     }
 
+    // ── S4：struct 句柄引用计数显式管理点 ──────────────────────────────────
+    void BytecodeVM::RetainVal(const AstValue &v)
+    {
+        if(v.type==TokenType::Struct && !v.IsNullStruct())
+            struct_heap.Retain(v.ToStructHandle());
+    }
+
+    void BytecodeVM::ReleaseVal(const AstValue &v)
+    {
+        if(v.type==TokenType::Struct && !v.IsNullStruct())
+            struct_heap.Release(v.ToStructHandle());
+    }
+
+    void BytecodeVM::PushVal(const AstValue &v)
+    {
+        RetainVal(v);
+        value_stack.push_back(v);
+    }
+
+    void BytecodeVM::ReleaseValueState()
+    {
+        for(const AstValue &v:value_stack)
+            ReleaseVal(v);
+        for(const AstValue &v:arg_buffer)
+            ReleaseVal(v);
+        ReleaseVal(last_result);
+        value_stack.clear();
+        arg_buffer.clear();
+        last_result=AstValue::MakeVoid();
+    }
+
     void BytecodeVM::EnsureGlobals()
     {
         if(!module)
@@ -240,9 +273,16 @@ namespace hgl::devil
         //L1：仅“同一模块且槽位数一致”才复用；换模块后即使全局数相同也按新表重初始化。
         if(module==globals_source && global_values.size()==gs.size())
             return;   // 已初始化：保留既有值（含宿主写入后的脚本写入），跨 Execute 持久
-        global_values.resize(gs.size());
+        // S4：重初始化前释放旧全局槽的 struct 引用（含缩容时被丢弃的槽），再 retain 新值。
+        for(AstValue &old:global_values)
+            ReleaseVal(old);
+        global_values.assign(gs.size(),AstValue::MakeVoid());
         for(size_t i=0;i<gs.size();++i)
-            global_values[i]=CastToType(gs[i].init_value,gs[i].type.kind);
+        {
+            AstValue nv=CastToType(gs[i].init_value,gs[i].type.kind);
+            RetainVal(nv);
+            global_values[i]=std::move(nv);
+        }
         globals_source=module;
     }
 
@@ -259,6 +299,7 @@ namespace hgl::devil
     bool BytecodeVM::Resume()
     {
         error.clear();
+        ReleaseVal(last_result);   // S4：释放上次结果可能持有的 struct 引用
         last_result=AstValue::MakeVoid();
 
         if(!module)
@@ -279,8 +320,7 @@ namespace hgl::devil
     bool BytecodeVM::Execute(const std::string &func_name,const std::vector<AstValue> &args)
     {
         error.clear();
-        last_result=AstValue::MakeVoid();
-        value_stack.clear();
+        ReleaseValueState();   // S4：释放上次执行残留的 struct 引用（栈/实参缓冲/结果）
         callstack.clear();
 
         if(!module)
@@ -302,10 +342,8 @@ namespace hgl::devil
     bool BytecodeVM::Execute(const BytecodeFunction &func,const std::vector<AstValue> &args)
     {
         error.clear();
-        last_result=AstValue::MakeVoid();
-        value_stack.clear();
+        ReleaseValueState();   // S4：释放上次执行残留的 struct 引用（栈/实参缓冲/结果）
         callstack.clear();
-        arg_buffer.clear();
         string_list.clear();
 
         EnsureGlobals();   // 阶段9：惰性初始化全局槽位（跨 Execute 持久，不在此重置）
@@ -1825,7 +1863,7 @@ namespace hgl::devil
 
         const size_t base=value_stack.size();
         for(const AstValue &v:args)
-            value_stack.push_back(v);
+            PushVal(v);   // S4：外部实参入栈即 retain（成为被调函数局部槽的所有者）
 
         if(func.local_count>func.param_count)
         {
@@ -1871,19 +1909,20 @@ namespace hgl::devil
                     error="bytecode constant out of range";
                     return false;
                 }
-                value_stack.push_back(frame.func->constants[static_cast<size_t>(ins.a)]);
+                PushVal(frame.func->constants[static_cast<size_t>(ins.a)]);   // S4：常量入栈 retain
                 return true;
             }
 
             case OpCode::Pop:
             {
                 bool ok=false;
-                PopValue(value_stack,ok);
+                AstValue v=PopValue(value_stack,ok);
                 if(!ok)
                 {
                     error="bytecode pop underflow";
                     return false;
                 }
+                ReleaseVal(v);   // S4：丢弃栈顶值，释放其 struct 引用
                 return true;
             }
 
@@ -1895,7 +1934,7 @@ namespace hgl::devil
                     error="bytecode load local out of range";
                     return false;
                 }
-                value_stack.push_back(value_stack[index]);
+                PushVal(value_stack[index]);   // S4：读局部入栈 retain（与局部槽共享实例）
                 return true;
             }
 
@@ -1914,7 +1953,8 @@ namespace hgl::devil
                     error="bytecode store local underflow";
                     return false;
                 }
-                value_stack[index]=std::move(v);
+                ReleaseVal(value_stack[index]);   // S4：释放被覆盖的旧局部值
+                value_stack[index]=std::move(v);  // 转移弹出值的所有权（不 retain）
                 return true;
             }
 
@@ -1936,10 +1976,10 @@ namespace hgl::devil
                         error="bytecode host-bound global type unsupported: "+gd.qualified_name;
                         return false;
                     }
-                    value_stack.push_back(std::move(v));
+                    PushVal(v);   // S4：宿主全局读出入栈 retain
                 }
                 else
-                    value_stack.push_back(global_values[static_cast<size_t>(ins.a)]);
+                    PushVal(global_values[static_cast<size_t>(ins.a)]);   // S4：脚本全局读出入栈 retain
                 return true;
             }
 
@@ -1964,14 +2004,144 @@ namespace hgl::devil
                 {
                     if(!WriteHostGlobal(gd.type.kind,addr,v))
                     {
+                        ReleaseVal(v);   // S4：错误路径亦释放弹出值
                         error="bytecode host-bound global type unsupported: "+gd.qualified_name;
                         return false;
                     }
+                    ReleaseVal(v);   // S4：宿主写入后丢弃弹出值（宿主内存自管生命周期）
                 }
                 else
-                    global_values[static_cast<size_t>(ins.a)]=CastToType(v,gd.type.kind);
+                {
+                    // S4：脚本全局槽——释放旧值、retain 新值、释放弹出的转移引用。
+                    AstValue cv=CastToType(v,gd.type.kind);
+                    ReleaseVal(global_values[static_cast<size_t>(ins.a)]);
+                    RetainVal(cv);
+                    global_values[static_cast<size_t>(ins.a)]=std::move(cv);
+                    ReleaseVal(v);
+                }
                 return true;
             }
+
+            // ── S4：struct 实例操作码（通用路径；fast 路径已由 struct_signature/白名单排除）──
+            case OpCode::NewStruct:
+            {
+                if(!module)
+                {
+                    error="bytecode module not set";
+                    return false;
+                }
+                const StructDef *sd=module->GetStructById(ins.a);
+                if(!sd)
+                {
+                    error="bytecode new struct unknown type id";
+                    return false;
+                }
+                if(sd->kind!=StructDef::Kind::Managed)
+                {
+                    error="bytecode new struct on native type: "+sd->qualified_name;
+                    return false;
+                }
+                const uint64_t handle=struct_heap.AllocManaged(ins.a,static_cast<int32_t>(sd->fields.size()));
+                if(handle==0)
+                {
+                    error="bytecode struct allocation failed: "+sd->qualified_name;
+                    return false;
+                }
+                // AllocManaged 已置 refcount=1，直接压栈（不再 retain）。
+                value_stack.push_back(AstValue::MakeStruct(handle));
+                return true;
+            }
+
+            case OpCode::GetField:
+            {
+                bool ok=false;
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok)
+                {
+                    error="bytecode get field underflow";
+                    return false;
+                }
+                if(hv.type!=TokenType::Struct)
+                {
+                    error="bytecode get field on non-struct";
+                    return false;
+                }
+                StructHeap::Slot *slot=struct_heap.Resolve(hv.ToStructHandle());
+                if(!slot || slot->kind!=StructHeap::SlotKind::Managed)
+                {
+                    ReleaseVal(hv);
+                    error="bytecode get field invalid handle";
+                    return false;
+                }
+                if(static_cast<int32_t>(slot->type_id)!=ins.b)
+                {
+                    ReleaseVal(hv);
+                    error="bytecode get field type mismatch";
+                    return false;
+                }
+                if(ins.a<0 || ins.a>=slot->field_count)
+                {
+                    ReleaseVal(hv);
+                    error="bytecode get field index out of range";
+                    return false;
+                }
+                AstValue *fields=struct_heap.GetFields(hv.ToStructHandle());
+                PushVal(fields[ins.a]);   // S4：字段值入栈 retain（嵌套 struct 句柄共享实例）
+                ReleaseVal(hv);           // 释放弹出的对象句柄引用
+                return true;
+            }
+
+            case OpCode::SetField:
+            {
+                bool ok=false;
+                AstValue value=PopValue(value_stack,ok);   // 栈顶=待写字段值
+                if(!ok)
+                {
+                    error="bytecode set field value underflow";
+                    return false;
+                }
+                AstValue hv=PopValue(value_stack,ok);      // 次顶=对象句柄
+                if(!ok)
+                {
+                    ReleaseVal(value);
+                    error="bytecode set field handle underflow";
+                    return false;
+                }
+                if(hv.type!=TokenType::Struct)
+                {
+                    ReleaseVal(value);
+                    error="bytecode set field on non-struct";
+                    return false;
+                }
+                StructHeap::Slot *slot=struct_heap.Resolve(hv.ToStructHandle());
+                if(!slot || slot->kind!=StructHeap::SlotKind::Managed)
+                {
+                    ReleaseVal(value);
+                    ReleaseVal(hv);
+                    error="bytecode set field invalid handle";
+                    return false;
+                }
+                if(static_cast<int32_t>(slot->type_id)!=ins.b)
+                {
+                    ReleaseVal(value);
+                    ReleaseVal(hv);
+                    error="bytecode set field type mismatch";
+                    return false;
+                }
+                if(ins.a<0 || ins.a>=slot->field_count)
+                {
+                    ReleaseVal(value);
+                    ReleaseVal(hv);
+                    error="bytecode set field index out of range";
+                    return false;
+                }
+                AstValue *fields=struct_heap.GetFields(hv.ToStructHandle());
+                ReleaseVal(fields[ins.a]);          // S4：释放旧字段值
+                fields[ins.a]=std::move(value);     // 转移新值所有权（不 retain）
+                ReleaseVal(hv);                     // 释放弹出的对象句柄引用
+                return true;
+            }
+
             case OpCode::AddLocalConst:
             case OpCode::SubLocalConst:
             case OpCode::MulLocalConst:
@@ -2114,10 +2284,13 @@ namespace hgl::devil
                 bool cond=false;
                 if(lhs.type==TokenType::Int64 || lhs.type==TokenType::UInt64
                     || rhs.type==TokenType::Int64 || rhs.type==TokenType::UInt64
-                    || lhs.type==TokenType::String || rhs.type==TokenType::String)
+                    || lhs.type==TokenType::String || rhs.type==TokenType::String
+                    || lhs.type==TokenType::Struct || rhs.type==TokenType::Struct)
                 {
                     //64 位操作数按原生宽度比较，避免 double 舍入（>2^53 失真）；
-                    //string 操作数走 CompareValues（字典序/混合类型受控错误，M2/M3）
+                    //string 操作数走 CompareValues（字典序/混合类型受控错误，M2/M3）；
+                    //S4：struct 操作数走 CompareValues 句柄身份比较（仅 Eq/Ne）。
+                    //此处按引用读局部、rhs 为瞬态拷贝，不产生所有权，无需 retain/release。
                     OpCode cmp=OpCode::Eq;
                     switch(ins.op)
                     {
@@ -2169,7 +2342,9 @@ namespace hgl::devil
                     error="bytecode cast underflow";
                     return false;
                 }
-                value_stack.push_back(CastToType(v,static_cast<TokenType>(ins.a)));
+                AstValue cv=CastToType(v,static_cast<TokenType>(ins.a));
+                PushVal(cv);       // S4：结果入栈 retain（struct 保留句柄时与下方 release 抵消）
+                ReleaseVal(v);     // 释放弹出的源操作数
                 return true;
             }
 
@@ -2197,12 +2372,23 @@ namespace hgl::devil
                 {
                     AstValue out;
                     if(!StrictAdd(lhs,rhs,out,error))
+                    {
+                        ReleaseVal(lhs);   // S4：错误路径释放弹出操作数
+                        ReleaseVal(rhs);
                         return false;
+                    }
+                    ReleaseVal(lhs);
+                    ReleaseVal(rhs);
                     value_stack.push_back(std::move(out));
                     return true;
                 }
 
-                value_stack.push_back(BinaryNumeric(lhs,rhs,ins.op));
+                {
+                    AstValue out=BinaryNumeric(lhs,rhs,ins.op);
+                    ReleaseVal(lhs);
+                    ReleaseVal(rhs);
+                    value_stack.push_back(std::move(out));
+                }
                 return true;
             }
 
@@ -2215,6 +2401,7 @@ namespace hgl::devil
                     error="bytecode neg underflow";
                     return false;
                 }
+                ReleaseVal(v);   // S4：一元运算消费操作数
                 value_stack.push_back(NegValue(v));
                 return true;
             }
@@ -2228,6 +2415,7 @@ namespace hgl::devil
                     error="bytecode not underflow";
                     return false;
                 }
+                ReleaseVal(v);   // S4：一元运算消费操作数
                 value_stack.push_back(AstValue::MakeBool(!v.ToBool()));
                 return true;
             }
@@ -2241,6 +2429,7 @@ namespace hgl::devil
                     error="bytecode bitnot underflow";
                     return false;
                 }
+                ReleaseVal(v);   // S4：一元运算消费操作数
                 value_stack.push_back(BitNotValue(v));
                 return true;
             }
@@ -2264,7 +2453,12 @@ namespace hgl::devil
                     error="bytecode bit op underflow";
                     return false;
                 }
-                value_stack.push_back(BinaryNumeric(lhs,rhs,ins.op));
+                {
+                    AstValue out=BinaryNumeric(lhs,rhs,ins.op);
+                    ReleaseVal(lhs);   // S4：位运算消费操作数
+                    ReleaseVal(rhs);
+                    value_stack.push_back(std::move(out));
+                }
                 return true;
             }
 
@@ -2289,6 +2483,8 @@ namespace hgl::devil
                     return false;
                 }
                 AstValue cv=CompareValues(lhs,rhs,ins.op,error);
+                ReleaseVal(lhs);   // S4：比较消费操作数（struct 按句柄身份）
+                ReleaseVal(rhs);
                 if(!error.empty())
                     return false;
                 value_stack.push_back(std::move(cv));
@@ -2313,6 +2509,8 @@ namespace hgl::devil
                 }
                 const bool a=lhs.ToBool();
                 const bool b=rhs.ToBool();
+                ReleaseVal(lhs);   // S4：逻辑运算消费操作数
+                ReleaseVal(rhs);
                 value_stack.push_back(AstValue::MakeBool(ins.op==OpCode::And ? (a && b) : (a || b)));
                 return true;
             }
@@ -2337,6 +2535,7 @@ namespace hgl::devil
                     error="bytecode jump if false underflow";
                     return false;
                 }
+                ReleaseVal(cond);   // S4：条件值消费后即释放
                 if(!cond.ToBool())
                 {
                     if(ins.a<0 || static_cast<size_t>(ins.a)>=frame.func->code.size())
@@ -2381,7 +2580,11 @@ namespace hgl::devil
                     }
                     AstValue out;
                     if(!CallBuiltinConversion(name.substr(10),arg,out,error))
+                    {
+                        ReleaseVal(arg);   // S4：错误路径释放实参
                         return false;
+                    }
+                    ReleaseVal(arg);
                     value_stack.push_back(std::move(out));
                     return true;
                 }
@@ -2418,15 +2621,21 @@ namespace hgl::devil
                 AstValue out;
                 if(!CallNativeFunc(map,arg_buffer,string_list,out))
                 {
+                    for(const AstValue &av:arg_buffer)
+                        ReleaseVal(av);   // S4：错误路径释放转移入缓冲的实参
+                    arg_buffer.clear();
+                    string_list.clear();
                     error="bytecode call native failed: "+name;
                     return false;
                 }
 
                 // 瞬态实参缓冲在调用完成后即清空：保证指令边界保存点不变量（阶段10）。
+                for(const AstValue &av:arg_buffer)
+                    ReleaseVal(av);   // S4：释放转移入缓冲的实参引用
                 arg_buffer.clear();
                 string_list.clear();
 
-                value_stack.push_back(std::move(out));
+                PushVal(out);   // S4：native 返回值入栈 retain（S5 可能为 struct 句柄）
                 return true;
             }
 
@@ -2495,16 +2704,20 @@ namespace hgl::devil
 
                 const size_t base=frame.base;
                 callstack.pop_back();
+                // S4：帧弹出前释放本帧局部槽（含实参/临时）持有的 struct 引用。
+                for(size_t i=base;i<value_stack.size();++i)
+                    ReleaseVal(value_stack[i]);
                 if(value_stack.size()>base)
                     value_stack.resize(base);
 
                 if(callstack.empty())
                 {
-                    last_result=std::move(ret);
+                    ReleaseVal(last_result);      // S4：释放上次结果
+                    last_result=std::move(ret);   // 转移返回值所有权（不 retain）
                     return false;
                 }
 
-                value_stack.push_back(std::move(ret));
+                value_stack.push_back(std::move(ret));   // 转移返回值到 caller 栈（不 retain）
                 return true;
             }
         }

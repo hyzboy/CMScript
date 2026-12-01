@@ -11,6 +11,9 @@ namespace hgl::devil
     //注意：Div 系不在 fastint 白名单内——'/' 与 AST 对齐产生 float，须走通用路径。
     inline bool ComputeFastInt(BytecodeFunction &func)
     {
+        // S4：struct 签名函数禁走 fast 路径（句柄需通用路径引用计数维护）。
+        if(func.struct_signature)
+            return false;
         func.const_ints.clear();
 
         for(const AstValue &value:func.constants)
@@ -105,6 +108,9 @@ namespace hgl::devil
     //注意：Mod 系不在 fastfloat 白名单内——'%' 与 AST 对齐一律按 int 计算，须走通用路径。
     inline bool ComputeFastFloat(BytecodeFunction &func)
     {
+        // S4：struct 签名函数禁走 fast 路径（句柄需通用路径引用计数维护）。
+        if(func.struct_signature)
+            return false;
         func.const_floats.clear();
         bool has_double=false;
 

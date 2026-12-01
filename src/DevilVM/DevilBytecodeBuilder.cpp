@@ -939,6 +939,16 @@ namespace hgl::devil
 
         out_func.local_count=static_cast<int32_t>(locals.size());
         out_func.param_count=static_cast<int32_t>(params.size());
+
+        // S4：签名/局部含 struct 即禁 fast 路径——fast 执行器无法维护句柄引用计数。
+        if(func->GetReturnType().IsStruct())
+            out_func.struct_signature=true;
+        for(const auto &param:params)
+            if(param.type.IsStruct()){out_func.struct_signature=true;break;}
+        if(!out_func.struct_signature)
+            for(const auto &kv:local_types)
+                if(kv.second.IsStruct()){out_func.struct_signature=true;break;}
+
         out_func.fast_int=ComputeFastInt(out_func);
         out_func.fast_float=ComputeFastFloat(out_func);
         return true;

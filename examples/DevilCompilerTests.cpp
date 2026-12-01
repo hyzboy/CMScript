@@ -2531,6 +2531,123 @@ int main()
             false,"unresolved enum");
     }
 
+    // ═══ S4：struct VM 执行 + 引用计数集成（运行级）═══
+    // 所有权模型：push retain / pop 转移 / 消费方释放；帧弹出释放局部槽；
+    // last_result/全局槽/托管字段数组均为持有槽。循环引用（A↔B）无法被引用计数回收（已知限制）。
+    {
+        // 字段读写往返 + 帧弹出后实例归零（局部 v 在 Ret 时释放）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct V{ int x; int y; int z; }"
+            "public int main(){ V v=V(1,2,3); v.y=9; return v.y; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==9,"s4","field write/read round-trip",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"s4","local struct freed on frame pop");
+    }
+    {
+        // 引用语义：拷贝句柄共享实例——b.x=7 反映到 a.x。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct V{ int x; int y; int z; }"
+            "public int main(){ V a=V(1,2,3); V b=a; b.x=7; return a.x; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==7,"s4","reference semantics share instance",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"s4","shared instance freed once");
+    }
+    {
+        // 句柄身份比较：a==b（同实例）真，a!=c（异实例同值）真。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct V{ int x; int y; int z; }"
+            "public int main(){ V a=V(1,2,3); V b=a; V c=V(1,2,3);"
+            " if(a==b && a!=c) return 1; return 0; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==1,"s4","struct identity Eq/Ne",vm.GetError().c_str());
+    }
+    {
+        // 嵌套 struct：Out 持有 In 句柄（构造期写入字段）；o.inner 为简单成员读取，
+        // 传入 geta(In) 读其字段（嵌套成员赋值 o.inner.a 在 S3 已拒绝，故走函数传参）。
+        // 帧弹出须递归释放内层 In 与外层 Out。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct In{ int a; } struct Out{ In inner; }"
+            "int geta(In i){ return i.a; }"
+            "public int main(){ Out o=Out(In(5)); return geta(o.inner); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==5,"s4","nested struct field via handle",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"s4","nested struct recursively freed");
+    }
+    {
+        // 返回 struct：last_result 持有句柄（live=1）；重复 Execute 释放旧结果再分配（仍 live=1）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct V{ int x; int y; int z; }"
+            "public V main(){ return V(1,2,3); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool r1=built && vm.Execute("p::main",{});
+        Report(r1 && !vm.GetLastResult().IsNullStruct() && vm.GetStructHeap().GetLiveCount()==1,
+               "s4","last_result retains returned struct",vm.GetError().c_str());
+        const bool r2=vm.Execute("p::main",{});
+        Report(r2 && vm.GetStructHeap().GetLiveCount()==1,"s4","re-execute releases old last_result");
+    }
+    {
+        // struct 签名函数禁走 fast 路径：纯透传 id(V v){return v;} 仅含 LoadLocal/Ret，
+        // 若无 struct_signature 会被 fast 白名单误判合格。验证标记 + 序列化往返保留 + 执行正确。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct V{ int x; int y; int z; }"
+            "public V id(V v){ return v; }"
+            "public int main(){ V a=V(1,2,3); V b=id(a); return b.x; }") && c.BuildProgram(p);
+        const BytecodeFunction *id=built?p.bytecode.GetFunction("p::id"):nullptr;
+        Report(id && id->struct_signature && !id->fast_int && !id->fast_float,
+               "s4","struct signature disables fast path");
+        std::vector<uint8_t> bytes;
+        const bool ser=built && p.Serialize(bytes);
+        Program p2;
+        const bool de=ser && p2.Deserialize(bytes);
+        const BytecodeFunction *id2=de?p2.bytecode.GetFunction("p::id"):nullptr;
+        Report(id2 && id2->struct_signature && !id2->fast_int && !id2->fast_float,
+               "s4","struct signature restored on load");
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==1,"s4","struct pass-through call executes",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"s4","pass-through args freed");
+    }
+    {
+        // 槽位上限：cap=1 时第二个同时存活的 NewStruct 失败 → 受控错误。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct V{ int x; int y; int z; }"
+            "public int main(){ V a=V(1,2,3); V b=V(4,5,6); return 0; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        vm.GetStructHeap().SetCapSlots(1);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(!ran && vm.GetError().find("allocation failed")!=std::string::npos,
+               "s4","cap-slots exhaustion controlled error",vm.GetError().c_str());
+    }
+    {
+        // 全局 struct 槽：赋值持有（live=1）；重复 Execute 覆盖释放旧值（仍 live=1）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct V{ int x; int y; int z; } V g;"
+            "public int main(){ g=V(4,5,6); return g.x; }") && c.BuildProgram(p);
+        if(built)
+        {
+            BytecodeVM vm(&p.bytecode);
+            const bool r1=vm.Execute("p::main",{});
+            Report(r1 && vm.GetLastResult().ToInt()==4 && vm.GetStructHeap().GetLiveCount()==1,
+                   "s4","global struct store retains",vm.GetError().c_str());
+            const bool r2=vm.Execute("p::main",{});
+            Report(r2 && vm.GetStructHeap().GetLiveCount()==1,"s4","global overwrite releases old");
+        }
+        else
+            Report(false,"s4","global struct decl builds");
+    }
+
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;
     return g_fail==0?0:1;
 }

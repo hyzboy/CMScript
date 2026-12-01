@@ -212,6 +212,25 @@ namespace hgl::devil
 
     inline AstValue CompareValues(const AstValue &lhs,const AstValue &rhs,OpCode op,std::string &error)
     {
+        // S4：struct 按句柄身份比较（引用语义）——仅 Eq/Ne 有意义，关系比较为受控错误。
+        if(lhs.type==TokenType::Struct || rhs.type==TokenType::Struct)
+        {
+            if(lhs.type!=TokenType::Struct || rhs.type!=TokenType::Struct)
+            {
+                error="struct/numeric comparison not allowed";
+                return AstValue::MakeVoid();
+            }
+            const bool same=(lhs.ToStructHandle()==rhs.ToStructHandle());
+            switch(op)
+            {
+                case OpCode::Eq: return AstValue::MakeBool(same);
+                case OpCode::Ne: return AstValue::MakeBool(!same);
+                default:
+                    error="struct relational comparison not allowed";
+                    return AstValue::MakeVoid();
+            }
+        }
+
         if(lhs.type==TokenType::String || rhs.type==TokenType::String)
         {
             //M2：string↔数值混合比较与严格 '+' 对齐——受控错误，不做隐式转换

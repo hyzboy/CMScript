@@ -646,6 +646,18 @@ namespace hgl::devil
                 BytecodeFunction func;
                 if(!ReadFunctionBody(data,offset,func))
                     return false;
+                // S4：据符号表恢复 struct 签名标记（不序列化），再算 fast 白名单。
+                // 含 struct 局部而无 struct 签名的函数必带 NewStruct/GetField 等 struct 操作码，
+                // 已被白名单 default 拒绝，故仅查参数/返回即可正确排除所有 fast  eligible 的 struct 函数。
+                for(const SymbolEntry &se:tmp.symbols)
+                    if(se.kind==SymbolKind::Func && se.qualified_name==func.name)
+                    {
+                        if(se.result_type.IsStruct())
+                            func.struct_signature=true;
+                        for(const TypeRef &pt:se.param_types)
+                            if(pt.IsStruct()){func.struct_signature=true;break;}
+                        break;
+                    }
                 func.fast_int=ComputeFastInt(func);
                 func.fast_float=ComputeFastFloat(func);
                 if(func.name.empty() || tmp.functions.find(func.name)!=tmp.functions.end())
