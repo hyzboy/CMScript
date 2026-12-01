@@ -6,6 +6,7 @@
 #include <utility>
 #include <ankerl/unordered_dense.h>
 #include <hgl/devil/DevilValue.h>
+#include <hgl/devil/DevilType.h>
 
 namespace hgl::devil
 {
@@ -104,8 +105,8 @@ namespace hgl::devil
         bool fast_double=false;
     };
 
-    // ── DBCM v3 运行时表（VM 侧；与编译器 Package/Symbol 解耦，阶段11 拆库后仍属 devil_vm）──
-    enum class SymbolKind : uint8_t { Func=0, Native=1, Global=2, Enum=3 };
+    // ── DBCM v4 运行时表（VM 侧；与编译器 Package/Symbol 解耦，阶段11 拆库后仍属 devil_vm）──
+    enum class SymbolKind : uint8_t { Func=0, Native=1, Global=2, Enum=3, Struct=4 };
 
     struct PackageEntry
     {
@@ -120,23 +121,23 @@ namespace hgl::devil
         SymbolKind kind=SymbolKind::Func;
         bool is_public=false;
         uint32_t package_idx=0;
-        TokenType result_type=TokenType::Void;
-        std::vector<TokenType> param_types;
-        int32_t index=-1;             // Func=函数表序号；Native=native 槽；Global=全局槽
+        TypeRef result_type=TokenType::Void;
+        std::vector<TypeRef> param_types;
+        int32_t index=-1;             // Func=函数表序号；Native=native 槽；Global=全局槽；Struct=结构体槽
     };
 
     struct NativeImport
     {
         std::string qualified_name;
-        TokenType result_type=TokenType::Void;
-        std::vector<TokenType> param_types;
+        TypeRef result_type=TokenType::Void;
+        std::vector<TypeRef> param_types;
         // 实现槽由宿主 BindNative 填充（阶段5）；加载时为 null。
     };
 
     struct GlobalDef
     {
         std::string qualified_name;
-        TokenType type=TokenType::Void;
+        TypeRef type=TokenType::Void;
         AstValue init_value=AstValue::MakeVoid();
     };
 
@@ -145,6 +146,30 @@ namespace hgl::devil
         std::string qualified_name;
         TokenType underlying=TokenType::Int;
         std::vector<std::pair<std::string,AstValue>> members;
+    };
+
+    // 结构体字段定义（S1）。managed 实例以 AstValue 数组按 field_index 存取，
+    // offset/size 仅供 native 布局（宿主 offsetof）使用，managed 忽略。
+    struct FieldDef
+    {
+        std::string name;
+        TypeRef type;
+        int32_t offset=0;
+        int32_t size=0;
+    };
+
+    // 结构体类型定义（S1）：脚本 managed 与宿主 native 统一登记于模块结构体表，
+    // struct_id 即本表下标（TypeRef.struct_id 引用）。实例由 C++ 分配器/堆管理（S2）。
+    struct StructDef
+    {
+        enum class Kind : uint8_t { Managed=0, Native=1 };
+        std::string qualified_name;
+        uint32_t package_idx=0;
+        bool is_public=false;
+        Kind kind=Kind::Managed;
+        std::vector<FieldDef> fields;
+        int32_t size=0;       // native 实例字节大小；managed 仅作统计
+        int32_t align=0;      // native 对齐
     };
 
     class BytecodeModule
@@ -158,6 +183,7 @@ namespace hgl::devil
         std::vector<NativeImport> native_imports;
         std::vector<GlobalDef> globals;
         std::vector<EnumDef> enums;
+        std::vector<StructDef> structs;   // S1：结构体类型注册表（struct_id=下标）
 
         // 惰性 native 绑定表：qualified_name → 宿主实现（接管所有权；加载时为空）。
         ankerl::unordered_dense::map<std::string,FuncMap *> native_bindings;
@@ -189,6 +215,21 @@ namespace hgl::devil
         const std::vector<GlobalDef> &GetGlobals() const{return globals;}
         std::vector<EnumDef> &GetEnums(){return enums;}
         const std::vector<EnumDef> &GetEnums() const{return enums;}
+        std::vector<StructDef> &GetStructs(){return structs;}
+        const std::vector<StructDef> &GetStructs() const{return structs;}
+        const StructDef *FindStruct(const std::string &qualified_name) const
+        {
+            for(const StructDef &s:structs)
+                if(s.qualified_name==qualified_name)
+                    return &s;
+            return nullptr;
+        }
+        const StructDef *GetStructById(int32_t id) const
+        {
+            if(id<0 || static_cast<size_t>(id)>=structs.size())
+                return nullptr;
+            return &structs[static_cast<size_t>(id)];
+        }
 
         const SymbolEntry *FindSymbol(const std::string &qualified_name) const;
         const NativeImport *FindNativeImport(const std::string &qualified_name) const;
@@ -265,7 +306,7 @@ namespace hgl::devil
         // 无待执行帧返回 false + error；fast 路径自包含不产生持久帧，续跑一律走通用路径。
         bool Resume();
 
-        // 阶段10：执行状态保存/恢复（DBCS v1，独立于模块格式 DBCM v3）。
+        // 阶段10：执行状态保存/恢复（DBCS v1，独立于模块格式 DBCM v4）。
         // SaveState 要求瞬态实参缓冲为空（指令边界保存点）；帧函数按限定名保存。
         // LoadState 校验程序指纹并按限定名重解析帧函数；native 绑定与宿主全局由宿主另行重建。
         bool SaveState(std::vector<uint8_t> &) const;

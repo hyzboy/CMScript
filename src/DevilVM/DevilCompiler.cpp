@@ -97,6 +97,12 @@ namespace hgl::devil
         return it==enums.end()?nullptr:&it->second;
     }
 
+    const Symbol *Package::FindStruct(const std::string &name) const
+    {
+        auto it=structs.find(name);
+        return it==structs.end()?nullptr:&it->second;
+    }
+
     const Package *Program::FindPackage(const std::string &name) const
     {
         for(const auto &p:packages)
@@ -120,7 +126,7 @@ namespace hgl::devil
         bytecode.Clear();
     }
 
-    // 制品序列化即 v3 字节码（段表已在 BuildProgram 组装）。
+    // 制品序列化即 v4 字节码（段表已在 BuildProgram 组装；含 TypeRef 与结构体类型段）。
     bool Program::Serialize(std::vector<uint8_t> &out) const
     {
         return bytecode.Serialize(out);
@@ -530,7 +536,7 @@ namespace hgl::devil
                 const Symbol &s=P.enums.at(nm);
                 EnumDef ed;
                 ed.qualified_name=s.qualified_name;
-                ed.underlying=s.result_type;
+                ed.underlying=s.result_type.kind;
                 for(const auto &mv:s.enum_members)
                     ed.members.emplace_back(mv.first,mv.second);
                 benums.push_back(std::move(ed));

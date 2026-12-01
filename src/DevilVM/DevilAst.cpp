@@ -14,6 +14,7 @@ namespace hgl::devil
     AstValue AstValue::MakeFloat(float v){AstValue r; r.type=TokenType::Float; r.data.f=v; return r;}
     AstValue AstValue::MakeDouble(double v){AstValue r; r.type=TokenType::Double; r.data.d=v; return r;}
     AstValue AstValue::MakeString(std::string v){AstValue r; r.type=TokenType::String; r.s=std::move(v); return r;}
+    AstValue AstValue::MakeStruct(uint64_t handle){AstValue r; r.type=TokenType::Struct; r.data.u64=handle; return r;}
 
     bool AstValue::IsNumeric() const
     {
@@ -175,5 +176,15 @@ namespace hgl::devil
         if(type==TokenType::Double)
             return NumberToString(data.d);
         return std::string();
+    }
+
+    uint64_t AstValue::ToStructHandle() const
+    {
+        return data.u64;
+    }
+
+    bool AstValue::IsNullStruct() const
+    {
+        return type==TokenType::Struct && data.u64==0;
     }
 }

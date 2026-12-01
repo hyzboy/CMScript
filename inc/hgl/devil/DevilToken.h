@@ -129,7 +129,8 @@ namespace hgl::devil
         InOut,               // inout
         Null,                // null
         Class,               // class
-        Cast                 // cast
+        Cast,                // cast
+        Struct               // struct（结构体类型；追加于枚举末尾以保持既有序号与 DBCM 序列化兼容）
     };
 
     /**

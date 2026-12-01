@@ -45,6 +45,9 @@ namespace hgl::devil
         static AstValue MakeFloat(float v);
         static AstValue MakeDouble(double v);
         static AstValue MakeString(std::string v);
+        // S2：结构体实例句柄（slot index|generation 编码于 data.u64）；0 表示 null 结构体。
+        // 句柄为普通值拷贝，不自动 retain；引用计数由 VM 在明确站点维护（见 DevilStruct.h）。
+        static AstValue MakeStruct(uint64_t handle);
 
         bool IsNumeric() const;
         bool ToBool() const;
@@ -55,6 +58,8 @@ namespace hgl::devil
         float ToFloat() const;
         double ToDouble() const;
         std::string ToString() const;
+        uint64_t ToStructHandle() const;   // 仅 Struct 标签有意义
+        bool IsNullStruct() const;         // Struct 标签且句柄为 0
     };
 }
 

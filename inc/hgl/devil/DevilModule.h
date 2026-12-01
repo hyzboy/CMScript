@@ -111,17 +111,17 @@ namespace hgl::devil
         struct NativeDecl
         {
             std::string name;
-            TokenType return_type=TokenType::Void;
+            TypeRef return_type=TokenType::Void;
             bool is_public=false;
             SourceLocation loc;
-            std::vector<std::pair<TokenType,std::string>> params;
+            std::vector<std::pair<TypeRef,std::string>> params;
         };
 
         // 顶层全局变量声明：类型/可见性 + 常量初始化值（解析期求值；无初始化则为 Void）。
         struct GlobalDecl
         {
             std::string name;
-            TokenType type=TokenType::Void;
+            TypeRef type=TokenType::Void;
             bool is_public=false;
             SourceLocation loc;
             AstValue init_value=AstValue::MakeVoid();

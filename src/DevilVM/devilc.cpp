@@ -1,4 +1,4 @@
-// devilc —— DevilScript 命令行编译器（阶段11）：.ds 源文件 → .dbc（DBCM v3）字节码。
+// devilc —— DevilScript 命令行编译器（阶段11）：.ds 源文件 → .dbc（DBCM v4）字节码。
 // 仅链接 devil_compiler（PUBLIC 依赖 devil_vm），不依赖示例框架。
 // 用法: devilc [-o output.dbc] input.ds [input2.ds ...]
 // 多个输入文件链接为同一程序（跨包 import）；缺省输出为首个输入改扩展名 .dbc。

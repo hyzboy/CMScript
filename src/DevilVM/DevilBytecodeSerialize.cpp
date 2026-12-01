@@ -108,6 +108,14 @@ namespace hgl::devil
                 {
                     return WriteString(out,value.ToString());
                 }
+                case TokenType::Struct:
+                {
+                    // 结构体句柄（u64）。DBCM 常量/全局仅允许 null 结构体（句柄 0）；
+                    // 运行期实例句柄由 DBCS 状态序列化（S6）单独处理并重映射。
+                    const uint64_t h=value.ToStructHandle();
+                    WriteBytes(out,&h,sizeof(h));
+                    return true;
+                }
                 case TokenType::Void:
                     return true;
                 default:
@@ -190,6 +198,14 @@ namespace hgl::devil
                     if(!ReadString(data,offset,s))
                         return false;
                     out_value=AstValue::MakeString(std::move(s));
+                    return true;
+                }
+                case TokenType::Struct:
+                {
+                    uint64_t h=0;
+                    if(!ReadBytes(data,offset,&h,sizeof(h)))
+                        return false;
+                    out_value=AstValue::MakeStruct(h);
                     return true;
                 }
                 case TokenType::Void:
@@ -281,18 +297,31 @@ namespace hgl::devil
             return true;
         }
 
-        void WriteType(std::vector<uint8_t> &out,TokenType t)
+        // v4：类型引用编码为 kind(i32)+struct_id(i32)；v3 仅 kind(i32)，struct_id 恒 -1。
+        // 标量类型 struct_id=-1；结构体类型 kind=Struct 且 struct_id 指向模块结构体表下标。
+        void WriteType(std::vector<uint8_t> &out,const TypeRef &t)
         {
-            const int32_t v=static_cast<int32_t>(t);
-            WriteBytes(out,&v,sizeof(v));
+            const int32_t kind=static_cast<int32_t>(t.kind);
+            WriteBytes(out,&kind,sizeof(kind));
+            const int32_t sid=t.struct_id;
+            WriteBytes(out,&sid,sizeof(sid));
         }
 
-        bool ReadType(const std::vector<uint8_t> &data,size_t &offset,TokenType &t)
+        bool ReadType(const std::vector<uint8_t> &data,size_t &offset,TypeRef &t,uint32_t version)
         {
-            int32_t v=0;
-            if(!ReadBytes(data,offset,&v,sizeof(v)))
+            int32_t kind=0;
+            if(!ReadBytes(data,offset,&kind,sizeof(kind)))
                 return false;
-            t=static_cast<TokenType>(v);
+            t.kind=static_cast<TokenType>(kind);
+            if(version>=4)
+            {
+                int32_t sid=-1;
+                if(!ReadBytes(data,offset,&sid,sizeof(sid)))
+                    return false;
+                t.struct_id=sid;
+            }
+            else
+                t.struct_id=-1;   // v3 无结构体
             return true;
         }
     }
@@ -311,7 +340,7 @@ namespace hgl::devil
     {
         out_data.clear();
         const uint32_t magic=0x4D434244; // DBCM
-        const uint32_t version=3;
+        const uint32_t version=4;        // S1：TypeRef(kind+struct_id) 编码 + 结构体类型段
         const uint32_t flags=native_imports.empty()?0u:1u; // bit0=含 native 导入
         WriteBytes(out_data,&magic,sizeof(magic));
         WriteBytes(out_data,&version,sizeof(version));
@@ -341,7 +370,7 @@ namespace hgl::devil
             WriteType(out_data,s.result_type);
             const uint32_t pc=static_cast<uint32_t>(s.param_types.size());
             WriteBytes(out_data,&pc,sizeof(pc));
-            for(TokenType t:s.param_types)
+            for(const TypeRef &t:s.param_types)
                 WriteType(out_data,t);
             WriteBytes(out_data,&s.index,sizeof(s.index));
         }
@@ -355,7 +384,7 @@ namespace hgl::devil
             WriteType(out_data,n.result_type);
             const uint32_t pc=static_cast<uint32_t>(n.param_types.size());
             WriteBytes(out_data,&pc,sizeof(pc));
-            for(TokenType t:n.param_types)
+            for(const TypeRef &t:n.param_types)
                 WriteType(out_data,t);
         }
 
@@ -401,6 +430,30 @@ namespace hgl::devil
             if(!WriteFunctionBody(out_data,*func))   //X8：传播函数体写入失败
                 return false;
 
+        // [7] struct_table（S1/v4 新增）：结构体类型注册表，struct_id=下标。
+        const uint32_t st_count=static_cast<uint32_t>(structs.size());
+        WriteBytes(out_data,&st_count,sizeof(st_count));
+        for(const StructDef &sd:structs)
+        {
+            WriteString(out_data,sd.qualified_name);
+            WriteBytes(out_data,&sd.package_idx,sizeof(sd.package_idx));
+            const uint8_t pub=sd.is_public?1u:0u;
+            WriteBytes(out_data,&pub,sizeof(pub));
+            const uint8_t sk=static_cast<uint8_t>(sd.kind);
+            WriteBytes(out_data,&sk,sizeof(sk));
+            WriteBytes(out_data,&sd.size,sizeof(sd.size));
+            WriteBytes(out_data,&sd.align,sizeof(sd.align));
+            const uint32_t fc=static_cast<uint32_t>(sd.fields.size());
+            WriteBytes(out_data,&fc,sizeof(fc));
+            for(const FieldDef &fd:sd.fields)
+            {
+                WriteString(out_data,fd.name);
+                WriteType(out_data,fd.type);
+                WriteBytes(out_data,&fd.offset,sizeof(fd.offset));
+                WriteBytes(out_data,&fd.size,sizeof(fd.size));
+            }
+        }
+
         return true;
     }
 
@@ -420,10 +473,14 @@ namespace hgl::devil
                 return false;
             if(!ReadBytes(data,offset,&version,sizeof(version)))
                 return false;
-            if(magic!=0x4D434244 || version!=3)   // 拒绝旧 v1/v2（不兼容）
+            if(magic!=0x4D434244 || (version!=3 && version!=4))   // v3（标量）/v4（TypeRef+结构体）；拒绝旧 v1/v2
                 return false;
             if(!ReadBytes(data,offset,&flags,sizeof(flags)))
                 return false;
+
+            // 类型引用编码宽度：v3=4(kind)，v4=8(kind+struct_id)。count_ok 下界须随版本调整，
+            // 否则用 v4 的较大下界校验 v3 数据会误拒恰好填满缓冲的合法计数。
+            const size_t tsz=(version>=4)?8u:4u;
 
             //X6：段计数上界 = 剩余字节 / 最小元素编码尺寸，防伪造巨量计数触发巨额 reserve。
             auto count_ok=[&](uint32_t count,size_t min_elem)->bool
@@ -454,7 +511,7 @@ namespace hgl::devil
             uint32_t sym_count=0;
             if(!ReadBytes(data,offset,&sym_count,sizeof(sym_count)))
                 return false;
-            if(!count_ok(sym_count,22))   // name(≥4)+kind(1)+pub(1)+pkg_idx(4)+type(4)+pc(4)+index(4)
+            if(!count_ok(sym_count,18+tsz))   // name(≥4)+kind(1)+pub(1)+pkg_idx(4)+type(tsz)+pc(4)+index(4)
                 return false;
             tmp.symbols.reserve(sym_count);
             for(uint32_t i=0;i<sym_count;++i)
@@ -465,7 +522,7 @@ namespace hgl::devil
                 uint8_t kind=0;
                 if(!ReadBytes(data,offset,&kind,sizeof(kind)))
                     return false;
-                if(kind>static_cast<uint8_t>(SymbolKind::Enum))
+                if(kind>static_cast<uint8_t>(SymbolKind::Struct))
                     return false;
                 s.kind=static_cast<SymbolKind>(kind);
                 uint8_t pub=0;
@@ -474,18 +531,18 @@ namespace hgl::devil
                 s.is_public=pub!=0;
                 if(!ReadBytes(data,offset,&s.package_idx,sizeof(s.package_idx)))
                     return false;
-                if(!ReadType(data,offset,s.result_type))
+                if(!ReadType(data,offset,s.result_type,version))
                     return false;
                 uint32_t pc=0;
                 if(!ReadBytes(data,offset,&pc,sizeof(pc)))
                     return false;
-                if(!count_ok(pc,4))
+                if(!count_ok(pc,tsz))
                     return false;
                 s.param_types.reserve(pc);
                 for(uint32_t k=0;k<pc;++k)
                 {
-                    TokenType t;
-                    if(!ReadType(data,offset,t))
+                    TypeRef t;
+                    if(!ReadType(data,offset,t,version))
                         return false;
                     s.param_types.push_back(t);
                 }
@@ -498,7 +555,7 @@ namespace hgl::devil
             uint32_t ni_count=0;
             if(!ReadBytes(data,offset,&ni_count,sizeof(ni_count)))
                 return false;
-            if(!count_ok(ni_count,12))   // name(≥4)+type(4)+pc(4)
+            if(!count_ok(ni_count,8+tsz))   // name(≥4)+type(tsz)+pc(4)
                 return false;
             tmp.native_imports.reserve(ni_count);
             for(uint32_t i=0;i<ni_count;++i)
@@ -506,18 +563,18 @@ namespace hgl::devil
                 NativeImport n;
                 if(!ReadString(data,offset,n.qualified_name))
                     return false;
-                if(!ReadType(data,offset,n.result_type))
+                if(!ReadType(data,offset,n.result_type,version))
                     return false;
                 uint32_t pc=0;
                 if(!ReadBytes(data,offset,&pc,sizeof(pc)))
                     return false;
-                if(!count_ok(pc,4))
+                if(!count_ok(pc,tsz))
                     return false;
                 n.param_types.reserve(pc);
                 for(uint32_t k=0;k<pc;++k)
                 {
-                    TokenType t;
-                    if(!ReadType(data,offset,t))
+                    TypeRef t;
+                    if(!ReadType(data,offset,t,version))
                         return false;
                     n.param_types.push_back(t);
                 }
@@ -528,7 +585,7 @@ namespace hgl::devil
             uint32_t gl_count=0;
             if(!ReadBytes(data,offset,&gl_count,sizeof(gl_count)))
                 return false;
-            if(!count_ok(gl_count,12))   // name(≥4)+type(4)+init(≥4)
+            if(!count_ok(gl_count,8+tsz))   // name(≥4)+type(tsz)+init(≥4)
                 return false;
             tmp.globals.reserve(gl_count);
             for(uint32_t i=0;i<gl_count;++i)
@@ -536,7 +593,7 @@ namespace hgl::devil
                 GlobalDef g;
                 if(!ReadString(data,offset,g.qualified_name))
                     return false;
-                if(!ReadType(data,offset,g.type))
+                if(!ReadType(data,offset,g.type,version))
                     return false;
                 if(!ReadValue(data,offset,g.init_value))
                     return false;
@@ -547,7 +604,7 @@ namespace hgl::devil
             uint32_t en_count=0;
             if(!ReadBytes(data,offset,&en_count,sizeof(en_count)))
                 return false;
-            if(!count_ok(en_count,12))   // name(≥4)+underlying(4)+mc(4)
+            if(!count_ok(en_count,8+tsz))   // name(≥4)+underlying(tsz)+mc(4)
                 return false;
             tmp.enums.reserve(en_count);
             for(uint32_t i=0;i<en_count;++i)
@@ -555,8 +612,10 @@ namespace hgl::devil
                 EnumDef e;
                 if(!ReadString(data,offset,e.qualified_name))
                     return false;
-                if(!ReadType(data,offset,e.underlying))
+                TypeRef ut;   // underlying 仍为 TokenType（整型），经 TypeRef 读取后取 .kind
+                if(!ReadType(data,offset,ut,version))
                     return false;
+                e.underlying=ut.kind;
                 uint32_t mc=0;
                 if(!ReadBytes(data,offset,&mc,sizeof(mc)))
                     return false;
@@ -594,6 +653,61 @@ namespace hgl::devil
                 tmp.functions.emplace(func.name,std::move(func));
             }
 
+            // [7] struct_table（v4 新增；v3 无此段，structs 保持空）
+            if(version>=4)
+            {
+                uint32_t st_count=0;
+                if(!ReadBytes(data,offset,&st_count,sizeof(st_count)))
+                    return false;
+                if(!count_ok(st_count,22))   // name(≥4)+pkg_idx(4)+pub(1)+kind(1)+size(4)+align(4)+fc(4)
+                    return false;
+                tmp.structs.reserve(st_count);
+                for(uint32_t i=0;i<st_count;++i)
+                {
+                    StructDef sd;
+                    if(!ReadString(data,offset,sd.qualified_name))
+                        return false;
+                    if(!ReadBytes(data,offset,&sd.package_idx,sizeof(sd.package_idx)))
+                        return false;
+                    uint8_t pub=0;
+                    if(!ReadBytes(data,offset,&pub,sizeof(pub)))
+                        return false;
+                    sd.is_public=pub!=0;
+                    uint8_t sk=0;
+                    if(!ReadBytes(data,offset,&sk,sizeof(sk)))
+                        return false;
+                    if(sk>static_cast<uint8_t>(StructDef::Kind::Native))
+                        return false;
+                    sd.kind=static_cast<StructDef::Kind>(sk);
+                    if(!ReadBytes(data,offset,&sd.size,sizeof(sd.size)))
+                        return false;
+                    if(!ReadBytes(data,offset,&sd.align,sizeof(sd.align)))
+                        return false;
+                    uint32_t fc=0;
+                    if(!ReadBytes(data,offset,&fc,sizeof(fc)))
+                        return false;
+                    if(!count_ok(fc,20))   // name(≥4)+type(8)+offset(4)+size(4)
+                        return false;
+                    sd.fields.reserve(fc);
+                    for(uint32_t k=0;k<fc;++k)
+                    {
+                        FieldDef fd;
+                        if(!ReadString(data,offset,fd.name))
+                            return false;
+                        if(!ReadType(data,offset,fd.type,version))
+                            return false;
+                        if(!ReadBytes(data,offset,&fd.offset,sizeof(fd.offset)))
+                            return false;
+                        if(!ReadBytes(data,offset,&fd.size,sizeof(fd.size)))
+                            return false;
+                        sd.fields.push_back(std::move(fd));
+                    }
+                    if(sd.qualified_name.empty())
+                        return false;
+                    tmp.structs.push_back(std::move(sd));
+                }
+            }
+
             if(offset!=data.size())   // 尾部多余字节视为损坏
                 return false;
 
@@ -614,6 +728,7 @@ namespace hgl::devil
         native_imports.swap(tmp.native_imports);
         globals.swap(tmp.globals);
         enums.swap(tmp.enums);
+        structs.swap(tmp.structs);
         native_bindings.swap(tmp.native_bindings);
         global_bindings.swap(tmp.global_bindings);
         return true;
@@ -634,6 +749,41 @@ namespace hgl::devil
         for(const SymbolEntry &s:symbols)
             if(s.package_idx>=packages.size() && !packages.empty())
                 return fail(s.qualified_name,"package_idx out of range");
+
+        // S1：类型引用合法性——Struct 类型的 struct_id 必须落在结构体表内；非结构体不得携带 struct_id。
+        auto type_ok=[&](const TypeRef &t)->bool
+        {
+            if(t.kind==TokenType::Struct)
+                return t.struct_id>=0 && static_cast<size_t>(t.struct_id)<structs.size();
+            return t.struct_id<0;
+        };
+        for(const StructDef &sd:structs)
+        {
+            if(sd.qualified_name.empty())
+                return fail("<struct>","empty struct name");
+            for(const FieldDef &fd:sd.fields)
+                if(!type_ok(fd.type))
+                    return fail(sd.qualified_name,"field '"+fd.name+"' invalid type ref");
+        }
+        for(const SymbolEntry &s:symbols)
+        {
+            if(!type_ok(s.result_type))
+                return fail(s.qualified_name,"invalid result type ref");
+            for(const TypeRef &t:s.param_types)
+                if(!type_ok(t))
+                    return fail(s.qualified_name,"invalid param type ref");
+        }
+        for(const NativeImport &n:native_imports)
+        {
+            if(!type_ok(n.result_type))
+                return fail(n.qualified_name,"invalid native result type ref");
+            for(const TypeRef &t:n.param_types)
+                if(!type_ok(t))
+                    return fail(n.qualified_name,"invalid native param type ref");
+        }
+        for(const GlobalDef &g:globals)
+            if(!type_ok(g.type))
+                return fail(g.qualified_name,"invalid global type ref");
 
         // 调用目标声明集合：函数表 ∪ native 导入 ∪ 符号表。
         auto call_target_known=[&](const std::string &name)->bool

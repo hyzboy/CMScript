@@ -2161,6 +2161,88 @@ int main()
             [](const AstValue &v){ return v.type==TokenType::Double && v.ToDouble()==3.75; });
     }
 
+    // ═══ S1：TypeRef + StructDef 注册表 + DBCM v4 结构体段 ═══
+    {
+        // 正例：手工注入 managed 结构体注册表 + struct 类型全局（null 句柄），v4 往返保真。
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public int main(){ return 1; }") && c.BuildProgram(p);
+        Report(built,"s1","build host program for struct registry");
+        if(built)
+        {
+            StructDef sd;
+            sd.qualified_name="app::Vec3";
+            sd.package_idx=0;
+            sd.is_public=true;
+            sd.kind=StructDef::Kind::Managed;
+            sd.size=12; sd.align=4;
+            FieldDef fx; fx.name="x"; fx.type=TypeRef(TokenType::Float); fx.offset=0; fx.size=4;
+            FieldDef fy; fy.name="y"; fy.type=TypeRef(TokenType::Float); fy.offset=4; fy.size=4;
+            FieldDef fz; fz.name="z"; fz.type=TypeRef(TokenType::Float); fz.offset=8; fz.size=4;
+            sd.fields.push_back(fx); sd.fields.push_back(fy); sd.fields.push_back(fz);
+            p.bytecode.GetStructs().push_back(sd);
+
+            GlobalDef gd;
+            gd.qualified_name="app::origin";
+            gd.type=TypeRef(TokenType::Struct,0);
+            gd.init_value=AstValue::MakeStruct(0);   // null 句柄（DBCM 常量/全局仅允许 null struct）
+            p.bytecode.GetGlobals().push_back(gd);
+
+            std::vector<uint8_t> bytes;
+            Report(p.Serialize(bytes),"s1","serialize v4 with struct registry");
+            Program p2;
+            Report(p2.Deserialize(bytes),"s1","deserialize v4 with struct registry");
+            const auto &sts=p2.bytecode.GetStructs();
+            const bool ok=sts.size()==1 && sts[0].qualified_name=="app::Vec3"
+                 && sts[0].kind==StructDef::Kind::Managed && sts[0].size==12 && sts[0].align==4
+                 && sts[0].fields.size()==3
+                 && sts[0].fields[0].name=="x" && sts[0].fields[0].type==TypeRef(TokenType::Float)
+                 && sts[0].fields[2].name=="z" && sts[0].fields[2].offset==8;
+            Report(ok,"s1","struct registry roundtrip");
+            const auto &gls=p2.bytecode.GetGlobals();
+            const bool gok=gls.size()==1 && gls[0].type.IsStruct() && gls[0].type.struct_id==0
+                  && gls[0].init_value.IsNullStruct();
+            Report(gok,"s1","struct-typed global null handle roundtrip");
+            std::vector<uint8_t> bytes2;
+            Report(p2.Serialize(bytes2) && bytes2==bytes,"s1","v4 struct roundtrip byte-identical");
+        }
+
+        // 反例：全局类型引用越界 struct_id（注册表为空）→ Verify type_ok 拒绝。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource("package app; public int main(){ return 1; }") && c.BuildProgram(p);
+            if(built)
+            {
+                GlobalDef gd;
+                gd.qualified_name="app::bad";
+                gd.type=TypeRef(TokenType::Struct,5);   // structs 为空，5 越界
+                gd.init_value=AstValue::MakeStruct(0);
+                p.bytecode.GetGlobals().push_back(gd);
+                std::vector<uint8_t> bytes;
+                Report(p.Serialize(bytes),"s1","serialize forged out-of-range struct_id");
+                Program p2;
+                Report(!p2.Deserialize(bytes),"s1","out-of-range struct_id rejected");
+            }
+        }
+
+        // 反例：StructDef 字段类型引用越界 struct_id → type_ok 拒绝。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource("package app; public int main(){ return 1; }") && c.BuildProgram(p);
+            if(built)
+            {
+                StructDef sd;
+                sd.qualified_name="app::Bad";
+                FieldDef f; f.name="self"; f.type=TypeRef(TokenType::Struct,9);  // 越界
+                sd.fields.push_back(f);
+                p.bytecode.GetStructs().push_back(sd);
+                std::vector<uint8_t> bytes;
+                Report(p.Serialize(bytes),"s1","serialize forged field struct_id");
+                Program p2;
+                Report(!p2.Deserialize(bytes),"s1","out-of-range field struct_id rejected");
+            }
+        }
+    }
+
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;
     return g_fail==0?0:1;
 }

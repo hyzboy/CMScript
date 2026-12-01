@@ -137,6 +137,7 @@ namespace hgl::devil
         native_imports.clear();
         globals.clear();
         enums.clear();
+        structs.clear();
     }
 
     BytecodeModule::~BytecodeModule()
@@ -241,7 +242,7 @@ namespace hgl::devil
             return;   // 已初始化：保留既有值（含宿主写入后的脚本写入），跨 Execute 持久
         global_values.resize(gs.size());
         for(size_t i=0;i<gs.size();++i)
-            global_values[i]=CastToType(gs[i].init_value,gs[i].type);
+            global_values[i]=CastToType(gs[i].init_value,gs[i].type.kind);
         globals_source=module;
     }
 
@@ -1930,7 +1931,7 @@ namespace hgl::devil
                 if(addr)
                 {
                     AstValue v;
-                    if(!ReadHostGlobal(gd.type,addr,v))
+                    if(!ReadHostGlobal(gd.type.kind,addr,v))
                     {
                         error="bytecode host-bound global type unsupported: "+gd.qualified_name;
                         return false;
@@ -1961,14 +1962,14 @@ namespace hgl::devil
                 void *addr=module->GetGlobalAddress(gd.qualified_name);
                 if(addr)
                 {
-                    if(!WriteHostGlobal(gd.type,addr,v))
+                    if(!WriteHostGlobal(gd.type.kind,addr,v))
                     {
                         error="bytecode host-bound global type unsupported: "+gd.qualified_name;
                         return false;
                     }
                 }
                 else
-                    global_values[static_cast<size_t>(ins.a)]=CastToType(v,gd.type);
+                    global_values[static_cast<size_t>(ins.a)]=CastToType(v,gd.type.kind);
                 return true;
             }
             case OpCode::AddLocalConst:
@@ -2513,7 +2514,7 @@ namespace hgl::devil
     }
 
     // ── 阶段10：执行状态保存/恢复 ─────────────────────────────────────────
-    // DBCS v1 布局（独立于模块格式 DBCM v3）：
+    // DBCS v1 布局（独立于模块格式 DBCM v4）：
     //   header: magic(u32 'DBCS') + version(u32=1) + program fingerprint(u64)
     //   [1] value_stack:  count(u32) + WriteValue*
     //   [2] callstack:    count(u32) + {函数限定名(string), pc(u64), base(u64)}*
