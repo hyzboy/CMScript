@@ -1164,6 +1164,249 @@ int main()
         }
     }
 
+    // ── P2 回归：M1 窄类型转换按宽度截断（C 语义）──
+    // 运行期 Cast（fast-int 白名单内 int8/int16；uint8/uint16 走通用）+ 全局常量折叠双路径。
+    {
+        struct CastCase { const char *ty; const char *ret; int v; int expect; };
+        const CastCase ccases[]={
+            {"int8","int",300,44},{"int16","int",70000,4464},
+            {"uint8","uint",300,44},{"uint16","uint",70000,4464},
+        };
+        for(const CastCase &tc:ccases)
+        {
+            Compiler c; Program p;
+            const std::string src=std::string("package app; public ")+tc.ret+" f(int v){ return ("+tc.ty+")v; }";
+            const bool built=c.AddSource(src.c_str()) && c.BuildProgram(p);
+            Report(built,"p2",(std::string("build cast ")+tc.ty).c_str());
+            if(!built) continue;
+            {
+                BytecodeVM vm(&p.bytecode);
+                const bool ran=vm.Execute("app::f",{tc.v});
+                Report(ran && vm.GetLastResult().ToInt()==tc.expect,"p2",(std::string("direct cast ")+tc.ty).c_str(),ran?nullptr:vm.GetError().c_str());
+            }
+            {
+                std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+                BytecodeModule mod; mod.Deserialize(bytes);
+                BytecodeVM vm(&mod);
+                const bool ran=vm.Execute("app::f",{tc.v});
+                Report(ran && vm.GetLastResult().ToInt()==tc.expect,"p2",(std::string("roundtrip cast ")+tc.ty).c_str(),ran?nullptr:vm.GetError().c_str());
+            }
+            {
+                Compiler c2; Program p2;
+                const std::string src2=std::string("package app; public ")+tc.ret+" f(int v){ string s=\"u\"; return ("+tc.ty+")v; }";
+                const bool built2=c2.AddSource(src2.c_str()) && c2.BuildProgram(p2);
+                Report(built2,"p2",(std::string("build generic cast ")+tc.ty).c_str());
+                if(built2)
+                {
+                    BytecodeVM vm(&p2.bytecode);
+                    const bool ran=vm.Execute("app::f",{tc.v});
+                    Report(ran && vm.GetLastResult().ToInt()==tc.expect,"p2",(std::string("generic cast ")+tc.ty).c_str(),ran?nullptr:vm.GetError().c_str());
+                }
+            }
+        }
+        //全局初始化常量折叠（ConstCastValue）
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package app;"
+            "int8 g=(int8)300;"
+            "uint16 h=(uint16)70000;"
+            "public int f(){ return g; }"
+            "public uint k(){ return h; }") && c.BuildProgram(p);
+        Report(built,"p2","build narrow global init");
+        if(built)
+        {
+            BytecodeVM vm(&p.bytecode);
+            bool ran=vm.Execute("app::f",{});
+            Report(ran && vm.GetLastResult().ToInt()==44,"p2","const-fold (int8)300==44",ran?nullptr:vm.GetError().c_str());
+            ran=vm.Execute("app::k",{});
+            Report(ran && vm.GetLastResult().ToUInt()==4464u,"p2","const-fold (uint16)70000==4464",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // ── P2 回归：M2 string↔数值混合比较受控错误；纯字符串字典序 ──
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource("package app; public bool f(){ return \"5\"==5; }") && c.BuildProgram(p);
+        Report(built,"p2","build mixed string/numeric compare");
+        if(built)
+        {
+            BytecodeVM vm(&p.bytecode);
+            const bool ran=vm.Execute("app::f",{});
+            Report(!ran && vm.GetError().find("string/numeric comparison")!=std::string::npos,
+                "p2","\"5\"==5 controlled runtime error",ran?"unexpected success":vm.GetError().c_str());
+        }
+        struct StrCmpCase { const char *expr; bool expect; };
+        const StrCmpCase scases[]={
+            {"\"a\"<\"b\"",true},{"\"a\"==\"a\"",true},{"\"b\"<\"a\"",false},{"\"b\">\"a\"",true},
+        };
+        for(const StrCmpCase &tc:scases)
+        {
+            Compiler c2; Program p2;
+            const std::string src=std::string("package app; public bool f(){ return ")+tc.expr+"; }";
+            const bool built2=c2.AddSource(src.c_str()) && c2.BuildProgram(p2);
+            Report(built2,"p2",(std::string("build strcmp ")+tc.expr).c_str());
+            if(built2)
+            {
+                BytecodeVM vm(&p2.bytecode);
+                const bool ran=vm.Execute("app::f",{});
+                Report(ran && vm.GetLastResult().ToBool()==tc.expect,"p2",(std::string("strcmp ")+tc.expr).c_str(),ran?nullptr:vm.GetError().c_str());
+            }
+        }
+        //融合跳转 + 字符串局部：字典序
+        Compiler c3; Program p3;
+        const bool built3=c3.AddSource(
+            "package app; public int f(string a,string b){ string x=a; string y=b; if(x<y){ return 1; } return 0; }")
+            && c3.BuildProgram(p3);
+        Report(built3,"p2","build fused jump string locals");
+        if(built3)
+        {
+            BytecodeVM vm(&p3.bytecode);
+            bool ran=vm.Execute("app::f",{"a","b"});
+            Report(ran && vm.GetLastResult().ToInt()==1,"p2","fused jump \"a\"<\"b\"",ran?nullptr:vm.GetError().c_str());
+            ran=vm.Execute("app::f",{"b","a"});
+            Report(ran && vm.GetLastResult().ToInt()==0,"p2","fused jump \"b\"<\"a\"",ran?nullptr:vm.GetError().c_str());
+        }
+        //融合跳转 + 混合类型：受控错误（不得走 ToDouble 隐式转换）
+        Compiler c4; Program p4;
+        const bool built4=c4.AddSource(
+            "package app; public int f(string a,int b){ string x=a; int y=b; if(x<y){ return 1; } return 0; }")
+            && c4.BuildProgram(p4);
+        Report(built4,"p2","build fused jump mixed compare");
+        if(built4)
+        {
+            BytecodeVM vm(&p4.bytecode);
+            const bool ran=vm.Execute("app::f",{"5",5});
+            Report(!ran && vm.GetError().find("string/numeric comparison")!=std::string::npos,
+                "p2","fused jump \"5\"<5 controlled error",ran?"unexpected success":vm.GetError().c_str());
+        }
+    }
+
+    // ── P2 回归：M3 混合符号 64 位比较按 C 常用算术转换 ──
+    {
+        struct WideCmpCase { const char *expr; bool expect; };
+        const WideCmpCase wcases[]={
+            {"5L < 18446744073709551615UL",true},
+            {"-1L < 0UL",true},
+            {"18446744073709551615UL > 5L",true},
+            {"5 < 18446744073709551615UL",true},
+            {"-1L == 18446744073709551615UL",false},
+            {"5L == 5UL",true},
+            {"-1L != 18446744073709551615UL",true},
+            {"0UL > -1L",true},
+        };
+        for(const WideCmpCase &tc:wcases)
+        {
+            Compiler c; Program p;
+            const std::string src=std::string("package app; public bool f(){ return ")+tc.expr+"; }";
+            const bool built=c.AddSource(src.c_str()) && c.BuildProgram(p);
+            Report(built,"p2",(std::string("build widecmp ")+tc.expr).c_str());
+            if(built)
+            {
+                BytecodeVM vm(&p.bytecode);
+                const bool ran=vm.Execute("app::f",{});
+                Report(ran && vm.GetLastResult().ToBool()==tc.expect,"p2",(std::string("widecmp ")+tc.expr).c_str(),ran?nullptr:vm.GetError().c_str());
+            }
+        }
+        //融合跳转 64 位混合符号局部
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package app; public int f(int64 a,uint64 b){ int64 x=a; uint64 y=b; if(x<y){ return 1; } return 0; }")
+            && c.BuildProgram(p);
+        Report(built,"p2","build fused jump int64/uint64");
+        if(built)
+        {
+            BytecodeVM vm(&p.bytecode);
+            const bool ran=vm.Execute("app::f",{AstValue::MakeInt64(-1),AstValue::MakeUInt64(0)});
+            Report(ran && vm.GetLastResult().ToInt()==1,"p2","fused jump -1L<0UL",ran?nullptr:vm.GetError().c_str());
+        }
+    }
+
+    // ── P2 回归：M4 确定性移位/溢出（fast-int 与通用双路径，三种执行形态）──
+    {
+        struct BinCase { const char *op; int a; int b; int expect; };
+        const BinCase bcases[]={
+            {"<<",1,33,2},{"<<",1,31,(-2147483647-1)},{"<<",1,-1,(-2147483647-1)},
+            {">>",-8,1,-4},{">>",-8,33,-4},
+            {"+",2147483647,1,(-2147483647-1)},
+            {"-",(-2147483647-1),1,2147483647},
+            {"*",65536,65536,0},
+            {"%",(-2147483647-1),-1,0},
+        };
+        for(const BinCase &tc:bcases)
+        {
+            Compiler c; Program p;
+            const std::string src=std::string("package app; public int f(int a,int b){ return a")+tc.op+"b; }";
+            const bool built=c.AddSource(src.c_str()) && c.BuildProgram(p);
+            Report(built,"p2",(std::string("build det ")+tc.op).c_str());
+            if(!built) continue;
+            {
+                BytecodeVM vm(&p.bytecode);
+                const bool ran=vm.Execute("app::f",{tc.a,tc.b});
+                Report(ran && vm.GetLastResult().ToInt()==tc.expect,"p2",(std::string("direct det ")+tc.op).c_str(),ran?nullptr:vm.GetError().c_str());
+            }
+            {
+                std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+                BytecodeModule mod; mod.Deserialize(bytes);
+                BytecodeVM vm(&mod);
+                const bool ran=vm.Execute("app::f",{tc.a,tc.b});
+                Report(ran && vm.GetLastResult().ToInt()==tc.expect,"p2",(std::string("roundtrip det ")+tc.op).c_str(),ran?nullptr:vm.GetError().c_str());
+            }
+            {
+                Compiler c2; Program p2;
+                const std::string src2=std::string("package app; public int f(int a,int b){ string s=\"u\"; return a")+tc.op+"b; }";
+                const bool built2=c2.AddSource(src2.c_str()) && c2.BuildProgram(p2);
+                Report(built2,"p2",(std::string("build generic det ")+tc.op).c_str());
+                if(built2)
+                {
+                    BytecodeVM vm(&p2.bytecode);
+                    const bool ran=vm.Execute("app::f",{tc.a,tc.b});
+                    Report(ran && vm.GetLastResult().ToInt()==tc.expect,"p2",(std::string("generic det ")+tc.op).c_str(),ran?nullptr:vm.GetError().c_str());
+                }
+            }
+        }
+        //Neg：INT_MIN 取负回绕（fast-int + 通用）
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource("package app; public int f(int a){ return -a; }") && c.BuildProgram(p);
+            Report(built,"p2","build det neg");
+            if(built)
+            {
+                BytecodeVM vm(&p.bytecode);
+                const bool ran=vm.Execute("app::f",{(-2147483647-1)});
+                Report(ran && vm.GetLastResult().ToInt()==(-2147483647-1),"p2","direct -INT_MIN wraps",ran?nullptr:vm.GetError().c_str());
+            }
+            Compiler c2; Program p2;
+            const bool built2=c2.AddSource("package app; public int f(int a){ string s=\"u\"; return -a; }") && c2.BuildProgram(p2);
+            Report(built2,"p2","build generic det neg");
+            if(built2)
+            {
+                BytecodeVM vm(&p2.bytecode);
+                const bool ran=vm.Execute("app::f",{(-2147483647-1)});
+                Report(ran && vm.GetLastResult().ToInt()==(-2147483647-1),"p2","generic -INT_MIN wraps",ran?nullptr:vm.GetError().c_str());
+            }
+        }
+        //64 位移位掩码与加法回绕（通用路径）
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package app;"
+                "public int64 shl64(int64 a,int64 b){ return a<<b; }"
+                "public int64 add64(int64 a,int64 b){ return a+b; }"
+                "public uint64 ushl64(uint64 a,uint64 b){ return a<<b; }") && c.BuildProgram(p);
+            Report(built,"p2","build det 64-bit");
+            if(built)
+            {
+                BytecodeVM vm(&p.bytecode);
+                bool ran=vm.Execute("app::shl64",{AstValue::MakeInt64(1),AstValue::MakeInt64(65)});
+                Report(ran && vm.GetLastResult().ToInt64()==2,"p2","(int64)1<<65==2",ran?nullptr:vm.GetError().c_str());
+                ran=vm.Execute("app::add64",{AstValue::MakeInt64(9223372036854775807LL),AstValue::MakeInt64(1)});
+                Report(ran && vm.GetLastResult().ToInt64()==(-9223372036854775807LL-1),"p2","INT64_MAX+1 wraps",ran?nullptr:vm.GetError().c_str());
+                ran=vm.Execute("app::ushl64",{AstValue::MakeUInt64(1),AstValue::MakeUInt64(65)});
+                Report(ran && vm.GetLastResult().ToUInt64()==2,"p2","(uint64)1<<65==2",ran?nullptr:vm.GetError().c_str());
+            }
+        }
+    }
+
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;
     return g_fail==0?0:1;
 }

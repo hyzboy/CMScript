@@ -275,8 +275,13 @@ namespace hgl::devil
             switch(t)
             {
                 case TokenType::Bool:return AstValue::MakeBool(v.ToBool());
-                case TokenType::Int:case TokenType::Int8:case TokenType::Int16:return AstValue::MakeInt(v.ToInt());
-                case TokenType::UInt:case TokenType::UInt8:case TokenType::UInt16:return AstValue::MakeUInt(v.ToUInt());
+                case TokenType::Int:return AstValue::MakeInt(v.ToInt());
+                //M1：窄类型按宽度截断（与 VM CastToType 一致）
+                case TokenType::Int8:return AstValue::MakeInt(static_cast<int8_t>(v.ToInt()));
+                case TokenType::Int16:return AstValue::MakeInt(static_cast<int16_t>(v.ToInt()));
+                case TokenType::UInt:return AstValue::MakeUInt(v.ToUInt());
+                case TokenType::UInt8:return AstValue::MakeUInt(static_cast<uint8_t>(v.ToUInt()));
+                case TokenType::UInt16:return AstValue::MakeUInt(static_cast<uint16_t>(v.ToUInt()));
                 case TokenType::Int64:return AstValue::MakeInt64(v.ToInt64());
                 case TokenType::UInt64:return AstValue::MakeUInt64(v.ToUInt64());
                 case TokenType::Float:return AstValue::MakeFloat(v.ToFloat());
