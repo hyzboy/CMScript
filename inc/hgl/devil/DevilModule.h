@@ -115,6 +115,9 @@ namespace hgl::devil
         ankerl::unordered_dense::map<std::string,ScriptEnum>      script_enums;   //脚本枚举表
         std::vector<ScriptStruct>                                 script_structs; //脚本结构体表（下标=局部 struct_id）
         ankerl::unordered_dense::map<std::string,int32_t>         script_struct_index;
+        // C3：容器类型表（下标=局部 container_id），按 (kind,elem,key,value) 规范化去重；链接期重映射为全局 id。
+        std::vector<ContainerTypeDef>                             script_containers;
+        ankerl::unordered_dense::map<std::string,int32_t>         script_container_index;
         BytecodeModule                                            bytecode_module;
 
         // ── 包模型（阶段 1：单包；跨包符号表在后续阶段建立）──────────
@@ -174,6 +177,11 @@ namespace hgl::devil
         int32_t GetScriptStructId(const std::string &name) const;
         const std::vector<ScriptStruct> &GetScriptStructs() const{return script_structs;}
         const ankerl::unordered_dense::map<std::string,int32_t> &GetScriptStructIndex() const{return script_struct_index;}
+        // C3：容器类型 intern。返回局部 container_id（同规范类型复用同一下标）。
+        // array/set 仅用 elem；map 用 key+value（elem 置 Void）。
+        int32_t InternContainer(ContainerKind kind,TypeRef elem,TypeRef key=TypeRef(),TypeRef value=TypeRef());
+        const std::vector<ContainerTypeDef> &GetScriptContainers() const{return script_containers;}
+        const ContainerTypeDef *GetScriptContainer(int32_t id) const;
         FuncMap *GetFuncMap(const std::string &);
         PropertyMap *GetPropertyMap(const std::string &);
         BytecodeModule *GetBytecodeModule(){return &bytecode_module;}

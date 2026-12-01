@@ -39,6 +39,9 @@ namespace hgl::devil
             if(auto m=dynamic_cast<MemberExpr *>(e)){ out.members.push_back(m); return; }
             if(auto fa=dynamic_cast<FieldAssignExpr *>(e)){ CollectRefs(const_cast<Expr *>(fa->GetValue()),out); return; }
             if(auto si=dynamic_cast<StructInitExpr *>(e)){ for(const auto &a:si->GetArgs()) CollectRefs(const_cast<Expr *>(a.get()),out); return; }
+            if(auto ci=dynamic_cast<ContainerInitExpr *>(e)){ for(const auto &a:ci->GetArgs()) CollectRefs(const_cast<Expr *>(a.get()),out); return; }
+            if(auto ix=dynamic_cast<IndexExpr *>(e)){ CollectRefs(const_cast<Expr *>(ix->GetBase()),out); CollectRefs(const_cast<Expr *>(ix->GetIndex()),out); return; }
+            if(auto ia=dynamic_cast<IndexAssignExpr *>(e)){ CollectRefs(const_cast<Expr *>(ia->GetBase()),out); CollectRefs(const_cast<Expr *>(ia->GetIndex()),out); CollectRefs(const_cast<Expr *>(ia->GetValue()),out); return; }
             // Literal：无跨包引用子节点
         }
 
@@ -250,10 +253,56 @@ namespace hgl::devil
                 sd.align=static_cast<int32_t>(alignof(AstValue));
             }
         }
+        // ── 0b. 容器全局表 + 每模块局部→全局 container_id 重映射（C3）──
+        // 容器是匿名结构类型：按「kind + 重映射后的 elem/key/value」结构去重，合并到全程序容器表。
+        // 不变量：ResolveType 先解析类型实参再 InternContainer，故模块内嵌套容器的局部 id 必小于外层；
+        // 按局部下标升序处理即可保证嵌套引用（struct_id / container_id）的重映射已写入，无需两遍。
+        auto &bcontainers=out.bytecode.GetContainerTypes();
+        std::vector<std::vector<int32_t>> container_remaps(sources_.size());
+        {
+            ankerl::unordered_dense::map<std::string,int32_t> container_index;
+            auto enc=[](TypeRef t)
+            {
+                return std::to_string(static_cast<int>(t.kind))+":"+std::to_string(t.struct_id)+":"+std::to_string(t.container_id);
+            };
+            for(size_t mi=0;mi<sources_.size();++mi)
+            {
+                Module *m=sources_[mi].get();
+                const auto &cs=m->GetScriptContainers();
+                container_remaps[mi].assign(cs.size(),-1);
+                for(size_t lid=0;lid<cs.size();++lid)
+                {
+                    ContainerTypeDef def=cs[lid];
+                    auto rt=[&](TypeRef t)->TypeRef
+                    {
+                        if(t.IsStruct() && t.struct_id>=0 && static_cast<size_t>(t.struct_id)<struct_remaps[mi].size())
+                            t.struct_id=struct_remaps[mi][t.struct_id];
+                        if(t.IsContainer() && t.container_id>=0 && static_cast<size_t>(t.container_id)<container_remaps[mi].size())
+                            t.container_id=container_remaps[mi][t.container_id];
+                        return t;
+                    };
+                    def.elem=rt(def.elem); def.key=rt(def.key); def.value=rt(def.value);
+                    const std::string k=std::to_string(static_cast<int>(def.kind))+"|"+enc(def.elem)+"|"+enc(def.key)+"|"+enc(def.value);
+                    auto it=container_index.find(k);
+                    int32_t gid;
+                    if(it!=container_index.end())
+                        gid=it->second;
+                    else
+                    {
+                        gid=static_cast<int32_t>(bcontainers.size());
+                        bcontainers.push_back(def);
+                        container_index.emplace(k,gid);
+                    }
+                    container_remaps[mi][static_cast<int32_t>(lid)]=gid;
+                }
+            }
+        }
         auto remap_type=[&](TypeRef t,size_t mi)->TypeRef
         {
             if(t.IsStruct() && t.struct_id>=0 && static_cast<size_t>(t.struct_id)<struct_remaps[mi].size())
                 t.struct_id=struct_remaps[mi][t.struct_id];
+            if(t.IsContainer() && t.container_id>=0 && static_cast<size_t>(t.container_id)<container_remaps[mi].size())
+                t.container_id=container_remaps[mi][t.container_id];
             return t;
         };
 
@@ -419,6 +468,9 @@ namespace hgl::devil
 
                 for(CallExpr *c:refs.calls)
                 {
+                    // C3：容器方法调用（base.method）发射期脱糖为容器 opcode，不参与函数符号解析。
+                    if(c->GetName().find('.')!=std::string::npos)
+                        continue;
                     //裸名 itos/utos/ftos/dtos 且本包无同名可调用者 → 保留包 "$builtin"（用户定义优先）。
                     if(c->GetPackage().empty() && IsBuiltinConversion(c->GetName()) && !P->FindCallable(c->GetName()))
                     {
@@ -578,6 +630,7 @@ namespace hgl::devil
             builder.SetQualifyCalls(true);
             builder.SetNativeNames(&native_names);
             builder.SetStructIdRemap(&struct_remaps[si]);
+            builder.SetContainerIdRemap(&container_remaps[si]);
             for(const auto &kv:m->GetScriptFuncs())
             {
                 BytecodeFunction bf;

@@ -7,6 +7,40 @@ namespace hgl::devil
 {
     namespace
     {
+        // C3：整数族（下标/长度/resize 实参检查）。
+        bool IsIntegerType(TypeRef t)
+        {
+            switch(t.kind)
+            {
+                case TokenType::Int:    case TokenType::UInt:
+                case TokenType::Int8:   case TokenType::UInt8:
+                case TokenType::Int16:  case TokenType::UInt16:
+                case TokenType::Int64:  case TokenType::UInt64:
+                    return true;
+                default: return false;
+            }
+        }
+        bool IsNumericType(TypeRef t)
+        {
+            return IsIntegerType(t)||t.kind==TokenType::Float||t.kind==TokenType::Double;
+        }
+        bool IsUnknownType(TypeRef t){return t.kind==TokenType::Void;}
+        // C3：编译期类型相容——未知→跳过（不误报）；数值族允许隐式加宽；其余须精确相等。
+        bool TypesCompatible(TypeRef expect,TypeRef actual)
+        {
+            if(IsUnknownType(expect)||IsUnknownType(actual)) return true;
+            if(expect==actual) return true;
+            if(IsNumericType(expect)&&IsNumericType(actual)) return true;
+            return false;
+        }
+        TypeRef PromoteNumeric(TypeRef a,TypeRef b)
+        {
+            if(a.kind==TokenType::Double||b.kind==TokenType::Double) return TypeRef(TokenType::Double);
+            if(a.kind==TokenType::Float||b.kind==TokenType::Float) return TypeRef(TokenType::Float);
+            if(IsIntegerType(a)||IsIntegerType(b)) return TypeRef(TokenType::Int);
+            return TypeRef();
+        }
+
         void PeepholeFused(BytecodeFunction &func)
         {
             auto &code=func.code;
@@ -158,6 +192,306 @@ namespace hgl::devil
         if(struct_remap && local_id>=0 && static_cast<size_t>(local_id)<struct_remap->size())
             return (*struct_remap)[static_cast<size_t>(local_id)];
         return local_id;
+    }
+
+    int32_t BytecodeBuilder::MapContainerId(int32_t local_id) const
+    {
+        if(container_remap && local_id>=0 && static_cast<size_t>(local_id)<container_remap->size())
+            return (*container_remap)[static_cast<size_t>(local_id)];
+        return local_id;
+    }
+
+    TypeRef BytecodeBuilder::ToLocalType(TypeRef t) const
+    {
+        if(t.IsStruct() && struct_remap)
+            for(size_t i=0;i<struct_remap->size();++i)
+                if((*struct_remap)[i]==t.struct_id){t.struct_id=static_cast<int32_t>(i);break;}
+        if(t.IsContainer() && container_remap)
+            for(size_t i=0;i<container_remap->size();++i)
+                if((*container_remap)[i]==t.container_id){t.container_id=static_cast<int32_t>(i);break;}
+        return t;
+    }
+
+    bool BytecodeBuilder::LookupContainerBase(const std::string &base,const std::string &pkg,
+                                              OpCode &load_op,int32_t &load_arg,TypeRef &ct)
+    {
+        const int32_t local=GetLocal(base);
+        if(local>=0)
+        {
+            load_op=OpCode::LoadLocal; load_arg=local;
+            const auto it=local_types.find(base);
+            if(it==local_types.end()){error="container base has no type: "+base;return false;}
+            ct=it->second;
+        }
+        else if(qualify_calls && bytecode_module)
+        {
+            std::string gpkg=pkg;
+            if(gpkg.empty()&&host_module) gpkg=host_module->GetPackageName();
+            const int32_t g=ResolveGlobal(gpkg,base);
+            if(g<0){error="unknown container base: "+base;return false;}
+            load_op=OpCode::LoadGlobal; load_arg=g;
+            ct=ToLocalType(bytecode_module->GetGlobals()[static_cast<size_t>(g)].type);
+        }
+        else
+        {
+            error="unknown container base: "+base;
+            return false;
+        }
+        if(!ct.IsContainer()){error="method/index on non-container: "+base;return false;}
+        if(!host_module||!host_module->GetScriptContainer(ct.container_id))
+        {error="unknown container type for base: "+base;return false;}
+        return true;
+    }
+
+    TypeRef BytecodeBuilder::InferType(const Expr *expr) const
+    {
+        const TypeRef unknown;
+        if(!expr) return unknown;
+        if(auto l=dynamic_cast<const LiteralExpr *>(expr)) return TypeRef(l->GetValue().type);
+        if(auto ev=dynamic_cast<const EnumValueExpr *>(expr)) return TypeRef(ev->GetValue().type);
+        if(auto id=dynamic_cast<const IdentifierExpr *>(expr))
+        {
+            const auto it=local_types.find(id->GetName());
+            if(it!=local_types.end()) return it->second;
+            if(qualify_calls && bytecode_module)
+            {
+                std::string gpkg=id->GetPackage();
+                if(gpkg.empty()&&host_module) gpkg=host_module->GetPackageName();
+                const int32_t g=ResolveGlobal(gpkg,id->GetName());
+                if(g>=0) return ToLocalType(bytecode_module->GetGlobals()[static_cast<size_t>(g)].type);
+            }
+            return unknown;
+        }
+        if(auto c=dynamic_cast<const CastExpr *>(expr)) return c->GetTargetType();
+        if(auto ci=dynamic_cast<const ContainerInitExpr *>(expr)) return ci->GetContainerType();
+        if(auto si=dynamic_cast<const StructInitExpr *>(expr)) return TypeRef(TokenType::Struct,si->GetStructId());
+        if(auto a=dynamic_cast<const AssignExpr *>(expr)) return InferType(a->GetValue());
+        if(auto fa=dynamic_cast<const FieldAssignExpr *>(expr)) return InferType(fa->GetValue());
+        if(auto u=dynamic_cast<const UnaryExpr *>(expr))
+        {
+            if(u->GetOp()==TokenType::Not) return TypeRef(TokenType::Bool);
+            return InferType(u->GetExpr());
+        }
+        if(auto b=dynamic_cast<const BinaryExpr *>(expr))
+        {
+            switch(b->GetOp())
+            {
+                case TokenType::Equal: case TokenType::NotEqual:
+                case TokenType::LessThan: case TokenType::LessThanOrEqual:
+                case TokenType::GreaterThan: case TokenType::GreaterThanOrEqual:
+                case TokenType::And: case TokenType::Or:
+                    return TypeRef(TokenType::Bool);
+                case TokenType::Plus:
+                {
+                    const TypeRef lt=InferType(b->GetLeft()),rt=InferType(b->GetRight());
+                    if(lt.kind==TokenType::String||rt.kind==TokenType::String) return TypeRef(TokenType::String);
+                    return PromoteNumeric(lt,rt);
+                }
+                default:
+                    return PromoteNumeric(InferType(b->GetLeft()),InferType(b->GetRight()));
+            }
+        }
+        auto elem_of=[&](TypeRef ct)->TypeRef
+        {
+            if(!ct.IsContainer()||!host_module) return unknown;
+            const ContainerTypeDef *d=host_module->GetScriptContainer(ct.container_id);
+            if(!d) return unknown;
+            if(d->kind==ContainerKind::Array) return d->elem;
+            if(d->kind==ContainerKind::Map) return d->value;
+            return unknown;
+        };
+        if(auto ix=dynamic_cast<const IndexExpr *>(expr)) return elem_of(InferType(ix->GetBase()));
+        if(auto ia=dynamic_cast<const IndexAssignExpr *>(expr)) return elem_of(InferType(ia->GetBase()));
+        if(auto call=dynamic_cast<const CallExpr *>(expr))
+        {
+            const std::string &nm=call->GetName();
+            const auto dot=nm.find('.');
+            if(dot==std::string::npos)
+            {
+                if(host_module)
+                {
+                    const auto &fs=host_module->GetScriptFuncs();
+                    auto fi=fs.find(nm);
+                    if(fi!=fs.end()) return fi->second->return_type;
+                    const auto *nd=host_module->FindNativeDecl(nm);
+                    if(nd) return nd->return_type;
+                }
+                return unknown;
+            }
+            const std::string base=nm.substr(0,dot),method=nm.substr(dot+1);
+            TypeRef bt;
+            const auto it=local_types.find(base);
+            if(it!=local_types.end()) bt=it->second;
+            else if(qualify_calls&&bytecode_module)
+            {
+                const int32_t g=ResolveGlobal(host_module?host_module->GetPackageName():"",base);
+                if(g>=0) bt=ToLocalType(bytecode_module->GetGlobals()[static_cast<size_t>(g)].type);
+            }
+            if(!bt.IsContainer()||!host_module) return unknown;
+            const ContainerTypeDef *d=host_module->GetScriptContainer(bt.container_id);
+            if(!d) return unknown;
+            if(method=="length") return TypeRef(TokenType::Int);
+            if(method=="clear") return unknown;
+            if(method=="keys")
+            {
+                const TypeRef et=(d->kind==ContainerKind::Map)?d->key:d->elem;
+                return TypeRef::MakeArray(host_module->InternContainer(ContainerKind::Array,et));
+            }
+            if(d->kind==ContainerKind::Array)
+            {
+                if(method=="push") return TypeRef(TokenType::Int);
+                if(method=="pop") return d->elem;
+                if(method=="insert"||method=="remove"||method=="resize") return TypeRef(TokenType::Bool);
+            }
+            else if(d->kind==ContainerKind::Map)
+            {
+                if(method=="set"||method=="get") return d->value;
+                if(method=="has"||method=="remove") return TypeRef(TokenType::Bool);
+            }
+            else
+            {
+                if(method=="add"||method=="has"||method=="remove") return TypeRef(TokenType::Bool);
+            }
+            return unknown;
+        }
+        return unknown;
+    }
+
+    bool BytecodeBuilder::BuildContainerMethod(BytecodeFunction &func,OpCode load_op,int32_t load_arg,
+                                               TypeRef ct,const ContainerTypeDef &def,const std::string &method,
+                                               const std::vector<std::unique_ptr<Expr>> &args)
+    {
+        const ContainerKind kind=def.kind;
+        const size_t n=args.size();
+        auto need=[&](size_t k)->bool
+        {
+            if(n!=k){error="container method '"+method+"' expects "+std::to_string(k)+" argument(s)";return false;}
+            return true;
+        };
+        auto argtype=[&](size_t i)->TypeRef{return InferType(args[i].get());};
+        auto check_int=[&](size_t i)->bool
+        {
+            const TypeRef t=argtype(i);
+            if(!IsUnknownType(t)&&!IsIntegerType(t)){error="container index/size must be an integer";return false;}
+            return true;
+        };
+        auto check_key=[&](size_t i)->bool
+        {
+            const TypeRef kt=(kind==ContainerKind::Map)?def.key:def.elem;
+            if(!TypesCompatible(kt,argtype(i))){error="container key/element type mismatch";return false;}
+            return true;
+        };
+        auto check_val=[&](size_t i)->bool
+        {
+            const TypeRef vt=(kind==ContainerKind::Map)?def.value:def.elem;
+            if(!TypesCompatible(vt,argtype(i))){error="container value/element type mismatch";return false;}
+            return true;
+        };
+        auto build_arg=[&](size_t i)->bool{return BuildExpr(func,args[i].get());};
+
+        // 无参方法：length / clear / keys / array.pop
+        if(method=="length"||method=="clear"||method=="keys"||(kind==ContainerKind::Array&&method=="pop"))
+        {
+            if(!need(0)) return false;
+            Emit(func,load_op,load_arg);
+            if(method=="length")
+                Emit(func,kind==ContainerKind::Array?OpCode::ArrayLen:kind==ContainerKind::Map?OpCode::MapLen:OpCode::SetLen);
+            else if(method=="clear")
+                Emit(func,kind==ContainerKind::Array?OpCode::ArrayClear:kind==ContainerKind::Map?OpCode::MapClear:OpCode::SetClear);
+            else if(method=="pop")
+                Emit(func,OpCode::ArrayPop);
+            else
+            {
+                if(kind==ContainerKind::Array){error="array has no keys() method";return false;}
+                const TypeRef et=(kind==ContainerKind::Map)?def.key:def.elem;
+                const int32_t acid=MapContainerId(host_module->InternContainer(ContainerKind::Array,et));
+                Emit(func,kind==ContainerKind::Map?OpCode::MapKeys:OpCode::SetKeys,acid);
+            }
+            return true;
+        }
+
+        if(kind==ContainerKind::Array)
+        {
+            if(method=="push")
+            {
+                if(!need(1)||!check_val(0)) return false;
+                Emit(func,load_op,load_arg);
+                if(!build_arg(0)) return false;
+                Emit(func,OpCode::ArrayPush);
+                return true;
+            }
+            if(method=="remove"||method=="resize")
+            {
+                if(!need(1)||!check_int(0)) return false;
+                Emit(func,load_op,load_arg);
+                if(!build_arg(0)) return false;
+                Emit(func,method=="remove"?OpCode::ArrayRemove:OpCode::ArrayResize);
+                return true;
+            }
+            if(method=="insert")
+            {
+                if(!need(2)||!check_int(0)||!check_val(1)) return false;
+                Emit(func,load_op,load_arg);
+                if(!build_arg(0)||!build_arg(1)) return false;
+                Emit(func,OpCode::ArrayInsert);
+                return true;
+            }
+            error="unknown array method '"+method+"'";
+            return false;
+        }
+        if(kind==ContainerKind::Map)
+        {
+            if(method=="set")
+            {
+                if(!need(2)||!check_key(0)||!check_val(1)) return false;
+                Emit(func,load_op,load_arg);
+                if(!build_arg(0)||!build_arg(1)) return false;
+                Emit(func,OpCode::MapSet);
+                return true;
+            }
+            if(method=="get")
+            {
+                if(n==1)
+                {
+                    if(!check_key(0)) return false;
+                    Emit(func,load_op,load_arg);
+                    if(!build_arg(0)) return false;
+                    Emit(func,OpCode::MapGet);
+                    return true;
+                }
+                if(n==2)
+                {
+                    if(!check_key(0)||!check_val(1)) return false;
+                    Emit(func,load_op,load_arg);
+                    if(!build_arg(0)||!build_arg(1)) return false;
+                    Emit(func,OpCode::MapGetDefault);
+                    return true;
+                }
+                error="map get() expects 1 or 2 arguments";
+                return false;
+            }
+            if(method=="has"||method=="remove")
+            {
+                if(!need(1)||!check_key(0)) return false;
+                Emit(func,load_op,load_arg);
+                if(!build_arg(0)) return false;
+                Emit(func,method=="has"?OpCode::MapHas:OpCode::MapRemove);
+                return true;
+            }
+            error="unknown map method '"+method+"'";
+            return false;
+        }
+        // set
+        if(method=="add"||method=="has"||method=="remove")
+        {
+            if(!need(1)||!check_key(0)) return false;
+            Emit(func,load_op,load_arg);
+            if(!build_arg(0)) return false;
+            Emit(func,method=="add"?OpCode::SetAdd:method=="has"?OpCode::SetHas:OpCode::SetRemove);
+            return true;
+        }
+        error="unknown set method '"+method+"'";
+        return false;
     }
 
     bool BytecodeBuilder::LookupMemberBase(const std::string &base,const std::string &member,const std::string &pkg,
@@ -404,6 +738,19 @@ namespace hgl::devil
 
         if(const auto *call=dynamic_cast<const CallExpr *>(expr))
         {
+            // C3：容器方法调用（base.method）脱糖为容器 opcode；须先压基址句柄再压实参。
+            const std::string &cnm=call->GetName();
+            const auto mdot=cnm.find('.');
+            if(mdot!=std::string::npos)
+            {
+                const std::string base=cnm.substr(0,mdot);
+                const std::string method=cnm.substr(mdot+1);
+                OpCode load_op=OpCode::LoadLocal; int32_t load_arg=0; TypeRef ct;
+                if(!LookupContainerBase(base,call->GetPackage(),load_op,load_arg,ct))
+                    return false;
+                const ContainerTypeDef *def=host_module->GetScriptContainer(ct.container_id);
+                return BuildContainerMethod(func,load_op,load_arg,ct,*def,method,call->GetArgs());
+            }
             const auto &args=call->GetArgs();
             for(const auto &arg:args)
             {
@@ -492,6 +839,95 @@ namespace hgl::devil
             return true;
         }
 
+        if(const auto *ci=dynamic_cast<const ContainerInitExpr *>(expr))
+        {
+            const TypeRef ct=ci->GetContainerType();
+            const ContainerTypeDef *def=host_module?host_module->GetScriptContainer(ct.container_id):nullptr;
+            if(!def){error="unknown container type in construction";return false;}
+            if(def->kind!=ContainerKind::Array){error="only array supports construction expressions";return false;}
+            const int32_t cid=MapContainerId(ct.container_id);
+            const auto &args=ci->GetArgs();
+            const int32_t tmp=AddLocal("$cinit_"+std::to_string(locals.size()));
+            if(!ci->IsAggregate())
+            {
+                if(args.size()!=1){error="array<T>(n) expects exactly one size argument";return false;}
+                const TypeRef nt=InferType(args[0].get());
+                if(!IsUnknownType(nt)&&!IsIntegerType(nt)){error="array size must be an integer";return false;}
+                Emit(func,OpCode::NewArray,cid);
+                Emit(func,OpCode::StoreLocal,tmp);
+                Emit(func,OpCode::LoadLocal,tmp);
+                if(!BuildExpr(func,args[0].get())) return false;
+                Emit(func,OpCode::ArrayResize);
+                Emit(func,OpCode::Pop);   // 丢弃 resize 的 bool 结果，保留句柄
+                Emit(func,OpCode::LoadLocal,tmp);
+                return true;
+            }
+            Emit(func,OpCode::NewArray,cid);
+            Emit(func,OpCode::StoreLocal,tmp);
+            for(size_t i=0;i<args.size();++i)
+            {
+                if(!TypesCompatible(def->elem,InferType(args[i].get())))
+                {error="array element type mismatch";return false;}
+                Emit(func,OpCode::LoadLocal,tmp);
+                if(!BuildExpr(func,args[i].get())) return false;
+                Emit(func,OpCode::ArrayPush);
+                Emit(func,OpCode::Pop);   // 丢弃 push 的新长度
+            }
+            Emit(func,OpCode::LoadLocal,tmp);
+            return true;
+        }
+
+        if(const auto *ix=dynamic_cast<const IndexExpr *>(expr))
+        {
+            const TypeRef bt=InferType(ix->GetBase());
+            if(!bt.IsContainer()){error="index on non-container";return false;}
+            const ContainerTypeDef *def=host_module?host_module->GetScriptContainer(bt.container_id):nullptr;
+            if(!def){error="unknown container type for index";return false;}
+            if(def->kind==ContainerKind::Set){error="set does not support indexing";return false;}
+            if(!BuildExpr(func,ix->GetBase())) return false;
+            if(def->kind==ContainerKind::Array)
+            {
+                const TypeRef it=InferType(ix->GetIndex());
+                if(!IsUnknownType(it)&&!IsIntegerType(it)){error="array index must be an integer";return false;}
+                if(!BuildExpr(func,ix->GetIndex())) return false;
+                Emit(func,OpCode::ArrayGet);
+            }
+            else
+            {
+                if(!TypesCompatible(def->key,InferType(ix->GetIndex()))){error="map key type mismatch";return false;}
+                if(!BuildExpr(func,ix->GetIndex())) return false;
+                Emit(func,OpCode::MapGet);
+            }
+            return true;
+        }
+
+        if(const auto *ia=dynamic_cast<const IndexAssignExpr *>(expr))
+        {
+            const TypeRef bt=InferType(ia->GetBase());
+            if(!bt.IsContainer()){error="index assignment on non-container";return false;}
+            const ContainerTypeDef *def=host_module?host_module->GetScriptContainer(bt.container_id):nullptr;
+            if(!def){error="unknown container type for index assignment";return false;}
+            if(def->kind==ContainerKind::Set){error="set does not support indexing";return false;}
+            const TypeRef it=InferType(ia->GetIndex());
+            const TypeRef vt=InferType(ia->GetValue());
+            if(def->kind==ContainerKind::Array)
+            {
+                if(!IsUnknownType(it)&&!IsIntegerType(it)){error="array index must be an integer";return false;}
+                if(!TypesCompatible(def->elem,vt)){error="array element type mismatch";return false;}
+            }
+            else
+            {
+                if(!TypesCompatible(def->key,it)){error="map key type mismatch";return false;}
+                if(!TypesCompatible(def->value,vt)){error="map value type mismatch";return false;}
+            }
+            if(!BuildExpr(func,ia->GetBase())) return false;
+            if(!BuildExpr(func,ia->GetIndex())) return false;
+            if(!BuildExpr(func,ia->GetValue())) return false;
+            // ArraySet/MapSet 栈效果 (h,i/k,v)→v，赋值表达式值保留，无需临时局部。
+            Emit(func,def->kind==ContainerKind::Array?OpCode::ArraySet:OpCode::MapSet);
+            return true;
+        }
+
         error="bytecode build unsupported expr";
         return false;
     }
@@ -541,6 +977,13 @@ namespace hgl::devil
             {
                 // 结构体局部声明零初始化：分配 managed 槽（句柄）。
                 Emit(func,OpCode::NewStruct,MapStructId(vt.struct_id));
+            }
+            else if(vt.IsContainer())
+            {
+                // C3：容器局部声明默认构造空容器（句柄）。
+                Emit(func,vt.kind==TokenType::Array?OpCode::NewArray
+                         :vt.kind==TokenType::Map?OpCode::NewMap:OpCode::NewSet,
+                     MapContainerId(vt.container_id));
             }
             else
             {
@@ -940,14 +1383,15 @@ namespace hgl::devil
         out_func.local_count=static_cast<int32_t>(locals.size());
         out_func.param_count=static_cast<int32_t>(params.size());
 
-        // S4：签名/局部含 struct 即禁 fast 路径——fast 执行器无法维护句柄引用计数。
-        if(func->GetReturnType().IsStruct())
+        // S4/C3：签名/局部含 struct 或容器即禁 fast 路径——fast 执行器无法维护句柄引用计数。
+        auto handle_sig=[](TypeRef t){return t.IsStruct()||t.IsContainer();};
+        if(handle_sig(func->GetReturnType()))
             out_func.struct_signature=true;
         for(const auto &param:params)
-            if(param.type.IsStruct()){out_func.struct_signature=true;break;}
+            if(handle_sig(param.type)){out_func.struct_signature=true;break;}
         if(!out_func.struct_signature)
             for(const auto &kv:local_types)
-                if(kv.second.IsStruct()){out_func.struct_signature=true;break;}
+                if(handle_sig(kv.second)){out_func.struct_signature=true;break;}
 
         out_func.fast_int=ComputeFastInt(out_func);
         out_func.fast_float=ComputeFastFloat(out_func);

@@ -217,6 +217,40 @@ namespace devil
         return it->second;
     }
 
+    // C3：容器类型规范化键（kind + 各 TypeRef 的 kind/struct_id/container_id）。
+    static std::string ContainerTypeKey(ContainerKind kind,TypeRef elem,TypeRef key,TypeRef value)
+    {
+        auto enc=[](TypeRef t)
+        {
+            return std::to_string(static_cast<int>(t.kind))+":"+std::to_string(t.struct_id)+":"+std::to_string(t.container_id);
+        };
+        return std::to_string(static_cast<int>(kind))+"|"+enc(elem)+"|"+enc(key)+"|"+enc(value);
+    }
+
+    int32_t Module::InternContainer(ContainerKind kind,TypeRef elem,TypeRef key,TypeRef value)
+    {
+        const std::string k=ContainerTypeKey(kind,elem,key,value);
+        const auto it=script_container_index.find(k);
+        if(it!=script_container_index.end())
+            return it->second;
+        const int32_t id=static_cast<int32_t>(script_containers.size());
+        ContainerTypeDef def;
+        def.kind=kind;
+        def.elem=elem;
+        def.key=key;
+        def.value=value;
+        script_containers.push_back(def);
+        script_container_index.emplace(k,id);
+        return id;
+    }
+
+    const ContainerTypeDef *Module::GetScriptContainer(int32_t id) const
+    {
+        if(id<0||static_cast<size_t>(id)>=script_containers.size())
+            return nullptr;
+        return &script_containers[id];
+    }
+
     PropertyMap *Module::GetPropertyMap(const std::string &name)
     {
         const auto it=prop_map.find(name);

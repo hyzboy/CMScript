@@ -44,11 +44,25 @@ namespace hgl::devil
         const ankerl::unordered_dense::set<std::string> *native_names=nullptr;
         // S3：模块局部 struct_id → 全程序全局 struct_id 重映射表（编译器收集期建立）。
         const std::vector<int32_t> *struct_remap=nullptr;
+        // C3：模块局部 container_id → 全程序全局 container_id 重映射表。
+        const std::vector<int32_t> *container_remap=nullptr;
 
         int32_t AddLocal(const std::string &name);
         int32_t AddLocal(const std::string &name,TypeRef type);
         int32_t GetLocal(const std::string &name) const;
         int32_t MapStructId(int32_t local_id) const;
+        int32_t MapContainerId(int32_t local_id) const;
+        // C3：把全局 id 空间的类型逆映射回模块局部 id 空间（供类型推断/检查一致比较）。
+        TypeRef ToLocalType(TypeRef t) const;
+        // C3：轻量类型推断（局部 id 空间）；无法确定时返回 Void 哨兵，检查处跳过而非误报。
+        TypeRef InferType(const Expr *expr) const;
+        // C3：解析容器方法/下标的基址（局部或全局），输出加载操作码与操作数、局部容器类型。
+        bool LookupContainerBase(const std::string &base,const std::string &pkg,
+                                 OpCode &load_op,int32_t &load_arg,TypeRef &ct);
+        // C3：发射容器方法调用（基址已解析）；按 kind+method 校验元数/实参类型并选择 opcode。
+        bool BuildContainerMethod(BytecodeFunction &func,OpCode load_op,int32_t load_arg,
+                                  TypeRef ct,const ContainerTypeDef &def,const std::string &method,
+                                  const std::vector<std::unique_ptr<Expr>> &args);
         // S3：解析成员基址（局部/全局 struct），输出加载操作码与操作数、全局 struct_id、字段下标；不发射指令。
         bool LookupMemberBase(const std::string &base,const std::string &member,const std::string &pkg,
                               OpCode &load_op,int32_t &load_arg,int32_t &sid,int32_t &fidx);
@@ -73,6 +87,7 @@ namespace hgl::devil
         void SetQualifyCalls(bool value){qualify_calls=value;}
         void SetNativeNames(const ankerl::unordered_dense::set<std::string> *names){native_names=names;}
         void SetStructIdRemap(const std::vector<int32_t> *remap){struct_remap=remap;}
+        void SetContainerIdRemap(const std::vector<int32_t> *remap){container_remap=remap;}
         const std::string &GetError() const{return error;}
 
         bool BuildFunction(const Func *func,BytecodeFunction &out_func);

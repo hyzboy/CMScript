@@ -181,6 +181,13 @@ static DevilParser::symbol_type DevilFloatToken(const char *text,int len,DevilPa
                             return DevilParser::make_YYEOF(loc);
                         }
 
+    /* C3：容器上下文关键字——仅当紧随 `<`（允许空白）时返回 KW_ARRAY/KW_MAP/KW_SET，
+       否则落到下方标识符规则按 IDENT 处理（保留 native void set(int) 等既有用法）。
+       置于标识符规则之前：等长匹配时 flex 取先出现的规则；arrayList 等更长匹配仍归 IDENT。 */
+array[ \t]*/"<"         { return DevilParser::make_KW_ARRAY(drv->TokLoc()); }
+map[ \t]*/"<"           { return DevilParser::make_KW_MAP(drv->TokLoc()); }
+set[ \t]*/"<"           { return DevilParser::make_KW_SET(drv->TokLoc()); }
+
 [A-Za-z_][A-Za-z0-9_]*  {
                             auto loc=drv->TokLoc();
                             std::string text(yytext,(size_t)yyleng);
@@ -230,11 +237,20 @@ static DevilParser::symbol_type DevilFloatToken(const char *text,int len,DevilPa
                         }
 
 ">>>="                  { return DevilParser::make_SHRAASS(drv->TokLoc()); }
-">>>"                   { return DevilParser::make_SHRA(drv->TokLoc()); }
+">>>"                   {
+                            /* C3：泛型闭合嵌套（array<array<array<int>>>）拆为 3 个 GT，
+                               多余 2 个暂存 pending_gt 由 DevilLexWrapped 补发。 */
+                            if(drv->generic_depth>0){ drv->pending_gt+=2; return DevilParser::make_GT(drv->TokLoc()); }
+                            return DevilParser::make_SHRA(drv->TokLoc());
+                        }
 "<<="                   { return DevilParser::make_SHLASS(drv->TokLoc()); }
 ">>="                   { return DevilParser::make_SHRASS(drv->TokLoc()); }
 "<<"                    { return DevilParser::make_SHL(drv->TokLoc()); }
-">>"                    { return DevilParser::make_SHR(drv->TokLoc()); }
+">>"                    {
+                            /* C3：泛型闭合嵌套（array<array<int>>）拆为 2 个 GT。 */
+                            if(drv->generic_depth>0){ drv->pending_gt+=1; return DevilParser::make_GT(drv->TokLoc()); }
+                            return DevilParser::make_SHR(drv->TokLoc());
+                        }
 "=="                    { return DevilParser::make_EQ(drv->TokLoc()); }
 "!="                    { return DevilParser::make_NE(drv->TokLoc()); }
 "<="                    { return DevilParser::make_LE(drv->TokLoc()); }

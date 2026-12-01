@@ -93,7 +93,39 @@ namespace hgl::devil
         StoreGlobal,    // a=global_idx（阶段9 启用执行）
         NewStruct,      // a=struct_id：分配零初始化 managed 槽，压入句柄（S4 启用执行）
         GetField,       // a=field_idx,b=struct_id：弹句柄压字段值（S4 启用执行）
-        SetField        // a=field_idx,b=struct_id：弹值弹句柄写字段，净 -2（S4 启用执行）
+        SetField,       // a=field_idx,b=struct_id：弹值弹句柄写字段，净 -2（S4 启用执行）
+
+        // ── C3：容器操作码（追加于末尾，保持既有编号；VM 执行于 C4/C5/C6 启用）──
+        // 栈效应记法 (弹出…) → 压入…。句柄 h 均为容器 AstValue（type=Array/Map/Set）。
+        // array
+        NewArray,       // a=container_id：() → h（分配空 array 槽）
+        ArrayLen,       // (h) → int
+        ArrayGet,       // (h,i) → elem（越界→受控运行时错误）
+        ArraySet,       // (h,i,v) → v（下标赋值，净 -2）
+        ArrayPush,      // (h,v) → int（新长度，净 -1）
+        ArrayPop,       // (h) → elem|Void（空→Void，净 0）
+        ArrayInsert,    // (h,i,v) → bool（净 -2）
+        ArrayRemove,    // (h,i) → bool（净 -1）
+        ArrayResize,    // (h,n) → bool（净 -1）
+        ArrayClear,     // (h) → Void（净 0）
+        // map
+        NewMap,         // a=container_id：() → h
+        MapLen,         // (h) → int
+        MapGet,         // (h,k) → elem（缺键→受控运行时错误）
+        MapGetDefault,  // (h,k,d) → elem|d（净 -2）
+        MapSet,         // (h,k,v) → v（set 方法/下标赋值，净 -2）
+        MapHas,         // (h,k) → bool（净 -1）
+        MapRemove,      // (h,k) → bool（净 -1）
+        MapClear,       // (h) → Void
+        MapKeys,        // a=array<K> container_id：(h) → array<K> 句柄（快照，净 0）
+        // set
+        NewSet,         // a=container_id：() → h
+        SetLen,         // (h) → int
+        SetAdd,         // (h,k) → bool（是否新插入，净 -1）
+        SetHas,         // (h,k) → bool（净 -1）
+        SetRemove,      // (h,k) → bool（净 -1）
+        SetClear,       // (h) → Void
+        SetKeys         // a=array<T> container_id：(h) → array<T> 句柄（快照，净 0）
     };
 
     struct Instruction

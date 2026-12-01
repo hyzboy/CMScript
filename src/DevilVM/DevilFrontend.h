@@ -46,6 +46,10 @@ namespace hgl::devil
         bool prescan=false;             // 枚举名预扫描阶段
         bool prescan_expect_name=false;
         bool prescan_expect_struct=false;
+        // C3：泛型嵌套深度（容器关键字+`<` 后递增，闭合 GT 后递减）。词法据此把
+        // `>>`/`>>>` 拆成独立 GT；多余 GT 暂存 pending_gt，由 DevilLexWrapped 补发。
+        int generic_depth=0;
+        int pending_gt=0;
         std::unordered_set<std::string> enum_names;
         std::unordered_set<std::string> struct_names;
         std::string heredoc_buf;
@@ -135,6 +139,10 @@ namespace hgl::devil
         std::unique_ptr<Expr> MakeMemberExpr(const location_type &loc,const std::string &base,const std::string &member);
         std::unique_ptr<Expr> MakeFieldAssignExpr(const location_type &loc,const std::string &path,std::unique_ptr<Expr> value);
         std::unique_ptr<Expr> MakeStructInitExpr(const location_type &loc,const std::string &name,bool aggregate,std::vector<std::unique_ptr<Expr>> args);
+        // C3：容器构造/下标。MakeContainerInitExpr 仅 array（sized/aggregate）；map/set 仅空构造。
+        std::unique_ptr<Expr> MakeContainerInitExpr(const location_type &loc,const TypeSpec &spec,bool aggregate,std::vector<std::unique_ptr<Expr>> args);
+        std::unique_ptr<Expr> MakeIndexExpr(const location_type &loc,std::unique_ptr<Expr> base,std::unique_ptr<Expr> index);
+        std::unique_ptr<Expr> MakeIndexAssignExpr(const location_type &loc,std::unique_ptr<Expr> base,std::unique_ptr<Expr> index,std::unique_ptr<Expr> value);
         std::unique_ptr<Expr> MakePathExpr(const location_type &loc,const std::string &path);
         std::unique_ptr<Expr> MakeQualifiedCallExpr(const location_type &loc,const std::string &pkg,const std::string &name,std::vector<std::unique_ptr<Expr>> args);
         std::unique_ptr<Expr> MakeQualifiedEnumRefExpr(const location_type &loc,const std::string &pkg,const std::string &enum_name,const std::string &value_name);
@@ -150,6 +158,11 @@ namespace hgl::devil
         std::unique_ptr<Expr> MakeCharLiteral(int code);
         std::unique_ptr<Expr> MakeBoolLiteral(bool value);
     };
+
+    // C3：词法包装器。pending_gt>0 时补发拆分出的 GT，否则转调全局 ::devil_lex
+    // （flex 生成物在全局命名空间定义，故不在此声明 devil_lex，避免 hgl::devil 内
+    // 出现与定义不一致的声明）；解析器经 `#define yylex DevilLexWrapped` 使用它。
+    DevilParser::symbol_type DevilLexWrapped(void *yyscanner,DevilParseDriver *drv);
 
     // 解析整段脚本（函数与枚举），成功时函数/枚举已注册进 module。
     // error_out 非空时回填首个错误文案（语法/语义），失败诊断不再只有泛型 syntax error。

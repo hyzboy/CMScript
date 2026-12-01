@@ -43,6 +43,8 @@
         {
             TokenType raw=TokenType::Void;
             std::string name;
+            // C3：泛型实参（array<T> → [T]；map<K,V> → [K,V]；set<T> → [T]）。标量类型为空。
+            std::vector<TypeSpec> args;
         };
 
         // 语句序列（与旧 BlockStmt 的 stmts+locations 平行数组对应）
@@ -85,9 +87,12 @@
 %{
     #include "DevilFrontend.h"
 
-    /* flex 扫描器入口（prefix="devil_"）；生成解析器内的 yylex 调用经宏转接 */
+    /* flex 扫描器入口（prefix="devil_"）；生成解析器内的 yylex 调用经宏转接。
+       C3：经 DevilLexWrapped 包装——泛型闭合 `>>`/`>>>` 被词法拆分为多个 GT，
+       多余 GT 暂存 drv->pending_gt，由包装器在后续调用逐个补发（flex 无法主动注入 token）。 */
     extern hgl::devil::DevilParser::symbol_type devil_lex(void *yyscanner,hgl::devil::DevilParseDriver *drv);
-    #define yylex devil_lex
+    extern hgl::devil::DevilParser::symbol_type DevilLexWrapped(void *yyscanner,hgl::devil::DevilParseDriver *drv);
+    #define yylex DevilLexWrapped
 %}
 
 /* ───────────────────────── token 声明 ───────────────────────── */
@@ -127,6 +132,9 @@
 %token KW_INT8 "int8" KW_UINT8 "uint8" KW_INT16 "int16" KW_UINT16 "uint16"
 %token KW_FLOAT "float" KW_VOID "void" KW_DOUBLE "double"
 %token KW_INT64 "int64" KW_UINT64 "uint64"
+/* C3：容器关键字（上下文关键字：词法仅在紧随 `<` 时返回这些 token，否则按 IDENT，
+   以保留既有脚本中名为 set/map/array 的标识符，如 native void set(int)）。 */
+%token KW_ARRAY "array" KW_MAP "map" KW_SET "set"
 %token KW_PACKAGE "package" KW_IMPORT "import" KW_PUBLIC "public" KW_NATIVE "native"
 %token KW_CONST "const" KW_CLASS "class" KW_INTERFACE "interface"
 %token KW_PRIVATE "private" KW_IN "in" KW_INOUT "inout" KW_OUT "out" KW_NULL "null"
@@ -152,7 +160,7 @@
 
 /* ───────────────────────── 非终结符 ───────────────────────── */
 
-%type <std::unique_ptr<hgl::devil::Expr>> expr unary_expr primary
+%type <std::unique_ptr<hgl::devil::Expr>> expr unary_expr primary postfix_expr
 %type <std::vector<std::unique_ptr<hgl::devil::Expr>>> args arg_list
 %type <std::unique_ptr<hgl::devil::Stmt>> stmt stmt_common top_stmt
 %type <std::unique_ptr<hgl::devil::Stmt>> enum_decl var_decl expr_stmt struct_decl
@@ -162,7 +170,7 @@
 %type <std::unique_ptr<hgl::devil::Expr>> opt_init for_cond for_post
 %type <std::unique_ptr<hgl::devil::BlockStmt>> block top_block case_body
 %type <hgl::devil::StmtSeq> stmt_seq top_stmt_seq
-%type <hgl::devil::TypeSpec> type ftype
+%type <hgl::devil::TypeSpec> type ftype array_type map_type set_type
 %type <std::string> ident_like dotted_name struct_name
 %type <hgl::devil::ParamList> params param_list
 %type <hgl::devil::EnumValueSpec> enum_value
@@ -179,7 +187,12 @@
    另：字段赋值 `dotted_name DOT ident_like ASSIGN expr` 不新增冲突——ASSIGN 不在
    `dotted_name`（→primary→expr）的 follow 集中（无 `expr ASSIGN` 规则），故 lookahead
    ASSIGN 时确定移进字段赋值。STRUCTTYPE 为独立 token，不进入 ident_like/表达式值路径，
-   故不新增 cast/paren reduce/reduce。 */
+   故不新增 cast/paren reduce/reduce。
+   C3 容器下标：`postfix_expr [ expr ]`（读取）与 `postfix_expr [ expr ] = expr`（下标赋值）
+   共享前缀，使 `unary_expr: postfix_expr .` 状态的 LALR 前瞻集并入 "["，新增 1 个
+   shift/reduce 冲突（lookahead "["）。默认移进＝继续后缀下标链（a[i][j]），正是所需：
+   "[" 只能延续下标，不存在先归约 unary_expr 再跟 "[" 的合法句型，故良性且确定。
+   合计：1 shift/reduce（下标，良性）+ 1 reduce/reduce（cast/paren，良性）。 */
 
 %%
 
@@ -629,6 +642,49 @@ type
     | KW_DOUBLE { $$ = drv->MakeType(TokenType::Double, "double"); }
     | ENUMTYPE  { $$ = drv->MakeType(TokenType::Identifier, $1); }
     | STRUCTTYPE { $$ = drv->MakeType(TokenType::Struct, $1); }
+    | array_type { $$ = std::move($1); }
+    | map_type   { $$ = std::move($1); }
+    | set_type   { $$ = std::move($1); }
+    ;
+
+/* C3：容器泛型类型。KW_* 后的 mid-rule 动作递增 generic_depth，使词法把闭合
+   `>>`/`>>>` 拆成独立 GT（嵌套泛型）；闭合 GT 后递减。深度仅在容器关键字+`<`
+   之后增加，故普通比较 `a < b` 与 for 条件不受影响。 */
+array_type
+    : KW_ARRAY LT { drv->generic_depth++; } type GT
+      {
+          drv->generic_depth--;
+          TypeSpec ts;
+          ts.raw=TokenType::Array;
+          ts.name="array";
+          ts.args.push_back(std::move($4));
+          $$=std::move(ts);
+      }
+    ;
+
+map_type
+    : KW_MAP LT { drv->generic_depth++; } type COMMA type GT
+      {
+          drv->generic_depth--;
+          TypeSpec ts;
+          ts.raw=TokenType::Map;
+          ts.name="map";
+          ts.args.push_back(std::move($4));
+          ts.args.push_back(std::move($6));
+          $$=std::move(ts);
+      }
+    ;
+
+set_type
+    : KW_SET LT { drv->generic_depth++; } type GT
+      {
+          drv->generic_depth--;
+          TypeSpec ts;
+          ts.raw=TokenType::Set;
+          ts.name="set";
+          ts.args.push_back(std::move($4));
+          $$=std::move(ts);
+      }
     ;
 
 ftype
@@ -706,10 +762,27 @@ expr
              （优先于归约 dotted_name→primary），良性 shift/reduce，默认移进即所需。 */
           $$ = drv->MakeFieldAssignExpr(@2, $1 + "." + $3, std::move($5));
       }
+    | postfix_expr LBRACK expr RBRACK ASSIGN expr
+      {
+          /* C3：下标赋值 base[index] = value。ASSIGN 不在 follow(postfix_expr)
+             （无 `expr ASSIGN` 规则），故 RBRACK 后 lookahead ASSIGN 确定移进，无冲突。 */
+          $$ = drv->MakeIndexAssignExpr(@$, std::move($1), std::move($3), std::move($6));
+      }
+    ;
+
+/* C3：后缀下标读取 base[index]（左递归支持链式 a[i][j]）。下标赋值见 expr 的
+   `postfix_expr LBRACK expr RBRACK ASSIGN expr`；二者共享前缀引入 1 个良性
+   shift/reduce（lookahead "["，默认移进＝继续下标链），详见 %% 前说明。 */
+postfix_expr
+    : primary { $$ = std::move($1); }
+    | postfix_expr LBRACK expr RBRACK
+      {
+          $$ = drv->MakeIndexExpr(@$, std::move($1), std::move($3));
+      }
     ;
 
 unary_expr
-    : primary { $$ = std::move($1); }
+    : postfix_expr { $$ = std::move($1); }
     | MINUS unary_expr %prec NEG { $$ = drv->MakeUnary(@$, TokenType::Minus, std::move($2)); }
     | PLUS unary_expr  %prec NEG { $$ = drv->MakeUnary(@$, TokenType::Plus,  std::move($2)); }
     | NOT unary_expr   %prec NEG { $$ = drv->MakeUnary(@$, TokenType::Not,   std::move($2)); }
@@ -746,6 +819,17 @@ primary
       {
           /* 聚合构造 TypeName{a,b,c}：按字段声明顺序 */
           $$ = drv->MakeStructInitExpr(@$, $1, true, std::move($3));
+      }
+    | array_type LPAREN args RPAREN
+      {
+          /* C3：定长零初始化 array<T>(n)。LPAREN ∉ follow(type)，故 array_type 后
+             lookahead LPAREN 移进构造路径（而非归约为 type），无冲突。 */
+          $$ = drv->MakeContainerInitExpr(@$, std::move($1), false, std::move($3));
+      }
+    | array_type LBRACE args RBRACE
+      {
+          /* C3：聚合构造 array<T>{a,b,c}。 */
+          $$ = drv->MakeContainerInitExpr(@$, std::move($1), true, std::move($3));
       }
     | dotted_name SCOPE ident_like LPAREN args RPAREN
       {

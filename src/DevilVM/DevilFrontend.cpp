@@ -182,6 +182,23 @@ namespace hgl::devil
         return TypeSpec{raw,std::move(name)};
     }
 
+    // C3：map 键 / set 元素须为标量或字符串（首版不支持 struct/容器句柄作键）。
+    static bool IsPrimitiveKeyType(const TypeRef &t)
+    {
+        switch(t.kind)
+        {
+            case TokenType::Bool:   case TokenType::String:
+            case TokenType::Int:    case TokenType::UInt:
+            case TokenType::Int8:   case TokenType::UInt8:
+            case TokenType::Int16:  case TokenType::UInt16:
+            case TokenType::Int64:  case TokenType::UInt64:
+            case TokenType::Float:  case TokenType::Double:
+                return true;
+            default:
+                return false;
+        }
+    }
+
     TypeRef DevilParseDriver::ResolveType(const TypeSpec &spec,const location_type &loc)
     {
         if(spec.raw==TokenType::Struct)
@@ -193,6 +210,42 @@ namespace hgl::devil
                 return TokenType::Int;
             }
             return TypeRef(TokenType::Struct,id);
+        }
+        if(spec.raw==TokenType::Array||spec.raw==TokenType::Map||spec.raw==TokenType::Set)
+        {
+            const size_t need=(spec.raw==TokenType::Map)?2:1;
+            if(spec.args.size()!=need)
+            {
+                Error(loc,"wrong number of type arguments for "+spec.name);
+                return TokenType::Int;
+            }
+            const bool err_before=has_error;
+            TypeRef a0=ResolveType(spec.args[0],loc);
+            TypeRef a1;
+            if(need==2)
+                a1=ResolveType(spec.args[1],loc);
+            if(has_error&&!err_before)
+                return TokenType::Int;
+
+            if(spec.raw==TokenType::Map)
+            {
+                if(!IsPrimitiveKeyType(a0))
+                {
+                    Error(loc,"map key must be a primitive or string type");
+                    return TokenType::Int;
+                }
+                return TypeRef::MakeMap(module->InternContainer(ContainerKind::Map,TypeRef(),a0,a1));
+            }
+            if(spec.raw==TokenType::Set)
+            {
+                if(!IsPrimitiveKeyType(a0))
+                {
+                    Error(loc,"set element must be a primitive or string type");
+                    return TokenType::Int;
+                }
+                return TypeRef::MakeSet(module->InternContainer(ContainerKind::Set,a0));
+            }
+            return TypeRef::MakeArray(module->InternContainer(ContainerKind::Array,a0));
         }
         if(spec.raw!=TokenType::Identifier)
             return spec.raw;
@@ -846,10 +899,16 @@ namespace hgl::devil
 
     std::unique_ptr<Expr> DevilParseDriver::MakeCallExpr(const location_type &loc,const std::string &name,std::vector<std::unique_ptr<Expr>> args)
     {
-        if(name.find('.')!=std::string::npos)
+        // C3：允许单点 `base.method`（容器方法调用，发射期脱糖为容器 opcode）。
+        // 多点（a.b.c）或空 base/method 仍非法；普通函数名不含点。
+        const auto dot=name.find('.');
+        if(dot!=std::string::npos)
         {
-            Error(loc,"invalid function name: "+name);
-            return nullptr;
+            if(dot==0 || dot+1>=name.size() || name.find('.',dot+1)!=std::string::npos)
+            {
+                Error(loc,"invalid function name: "+name);
+                return nullptr;
+            }
         }
         return std::make_unique<CallExpr>(name,std::move(args));
     }
@@ -935,6 +994,38 @@ namespace hgl::devil
             return nullptr;
         }
         return std::make_unique<StructInitExpr>(name,id,aggregate,std::move(args));
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeContainerInitExpr(const location_type &loc,const TypeSpec &spec,bool aggregate,std::vector<std::unique_ptr<Expr>> args)
+    {
+        if(spec.raw!=TokenType::Array)
+        {
+            Error(loc,"only array supports construction expressions; use empty declaration for map/set");
+            return nullptr;
+        }
+        const TypeRef ct=ResolveType(spec,loc);
+        if(!ct.IsContainer())
+            return nullptr;
+        if(!aggregate&&args.size()!=1)
+        {
+            Error(loc,"array<T>(n) expects exactly one size argument");
+            return nullptr;
+        }
+        return std::make_unique<ContainerInitExpr>(ct,aggregate,std::move(args));
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeIndexExpr(const location_type &,std::unique_ptr<Expr> base,std::unique_ptr<Expr> index)
+    {
+        if(!base||!index)
+            return nullptr;
+        return std::make_unique<IndexExpr>(std::move(base),std::move(index));
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeIndexAssignExpr(const location_type &,std::unique_ptr<Expr> base,std::unique_ptr<Expr> index,std::unique_ptr<Expr> value)
+    {
+        if(!base||!index||!value)
+            return nullptr;
+        return std::make_unique<IndexAssignExpr>(std::move(base),std::move(index),std::move(value));
     }
 
     bool DevilParseDriver::BeginStruct(const location_type &loc,const std::string &name)
@@ -1182,6 +1273,18 @@ namespace hgl::devil
 
     // ── 入口 ──────────────────────────────────────────────────────────
 
+    // C3：词法包装器。泛型闭合 `>>`/`>>>` 被 devil_lex 拆成首个 GT + pending_gt 个
+    // 待补发 GT；本包装器在后续调用优先补发，使嵌套泛型 array<array<int>> 正确闭合。
+    DevilParser::symbol_type DevilLexWrapped(void *yyscanner,DevilParseDriver *drv)
+    {
+        if(drv->pending_gt>0)
+        {
+            drv->pending_gt--;
+            return DevilParser::make_GT(drv->TokLoc());
+        }
+        return devil_lex(yyscanner,drv);
+    }
+
     bool ParseScript(Module *module,const char *source,int source_length,std::string *error_out)
     {
         if(error_out)
@@ -1218,6 +1321,8 @@ namespace hgl::devil
         drv.has_error=false;
         drv.lex_line=1;
         drv.lex_col=1;
+        drv.generic_depth=0;
+        drv.pending_gt=0;
         drv.heredoc_buf.clear();
 
         if(devil_lex_init(&scanner)!=0)

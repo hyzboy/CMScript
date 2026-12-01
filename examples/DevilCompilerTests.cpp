@@ -2575,6 +2575,162 @@ int main()
         Report(ca.allocs==ca.frees,"c2","container alloc/free balanced");
     }
 
+    // ═══ C3：容器前端/语法/操作码/构建器/编译器集成（编译级，不执行容器指令）═══
+    {
+        auto count_op=[](const BytecodeFunction *f,OpCode op)->int
+        { int n=0; if(f) for(const auto &i:f->code) if(i.op==op) ++n; return n; };
+
+        // 正例：array<int> 局部默认构造 → NewArray + 容器注册表。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package p; public int main(){ array<int> a; return 0; }") && c.BuildProgram(p);
+            const BytecodeFunction *f=built?p.bytecode.GetFunction("p::main"):nullptr;
+            Report(built && count_op(f,OpCode::NewArray)==1,"c3","array local emits NewArray");
+            bool reg=false;
+            for(const auto &ct:p.bytecode.GetContainerTypes())
+                if(ct.kind==ContainerKind::Array && ct.elem==TypeRef(TokenType::Int)) reg=true;
+            Report(built && reg,"c3","array<int> in container registry");
+        }
+
+        // 正例：定长构造 array<int>(3) → NewArray + ArrayResize（结果 Pop）。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package p; public int main(){ array<int> a=array<int>(3); return 0; }") && c.BuildProgram(p);
+            const BytecodeFunction *f=built?p.bytecode.GetFunction("p::main"):nullptr;
+            Report(built && count_op(f,OpCode::NewArray)>=1 && count_op(f,OpCode::ArrayResize)==1,"c3","sized array emits ArrayResize");
+        }
+
+        // 正例：聚合构造 array<int>{1,2,3} → NewArray + 3×ArrayPush。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package p; public int main(){ array<int> a=array<int>{1,2,3}; return 0; }") && c.BuildProgram(p);
+            const BytecodeFunction *f=built?p.bytecode.GetFunction("p::main"):nullptr;
+            Report(built && count_op(f,OpCode::NewArray)>=1 && count_op(f,OpCode::ArrayPush)==3,"c3","aggregate array emits ArrayPush x3");
+        }
+
+        // 正例：下标读 a[0] → ArrayGet；下标写 a[0]=5 → ArraySet。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package p; public int main(){ array<int> a; a[0]=5; return a[0]; }") && c.BuildProgram(p);
+            const BytecodeFunction *f=built?p.bytecode.GetFunction("p::main"):nullptr;
+            Report(built && count_op(f,OpCode::ArraySet)==1 && count_op(f,OpCode::ArrayGet)==1,"c3","array index read/write opcodes");
+        }
+
+        // 正例：array 方法 push/pop/length/clear/insert/remove/resize。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package p; public int main(){ array<int> a; a.push(1); a.pop(); a.insert(0,2); a.remove(0); a.resize(4); a.clear(); return a.length(); }") && c.BuildProgram(p);
+            const BytecodeFunction *f=built?p.bytecode.GetFunction("p::main"):nullptr;
+            Report(built && count_op(f,OpCode::ArrayPush)==1 && count_op(f,OpCode::ArrayPop)==1
+                 && count_op(f,OpCode::ArrayInsert)==1 && count_op(f,OpCode::ArrayRemove)==1
+                 && count_op(f,OpCode::ArrayResize)==1 && count_op(f,OpCode::ArrayClear)==1
+                 && count_op(f,OpCode::ArrayLen)==1,"c3","array method opcodes");
+        }
+
+        // 正例：map<string,int> 构造 + set/get/has/remove/length/keys + 下标。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package p; public int main(){ map<string,int> m; m.set(\"k\",1); m[\"k\"]=2; m.has(\"k\"); m.remove(\"k\"); m.keys(); return m.get(\"k\")+m.length(); }") && c.BuildProgram(p);
+            const BytecodeFunction *f=built?p.bytecode.GetFunction("p::main"):nullptr;
+            Report(built && count_op(f,OpCode::NewMap)==1 && count_op(f,OpCode::MapSet)==2
+                 && count_op(f,OpCode::MapGet)==1 && count_op(f,OpCode::MapHas)==1
+                 && count_op(f,OpCode::MapRemove)==1 && count_op(f,OpCode::MapKeys)==1
+                 && count_op(f,OpCode::MapLen)==1,"c3","map method/index opcodes");
+            bool reg=false;
+            for(const auto &ct:p.bytecode.GetContainerTypes())
+                if(ct.kind==ContainerKind::Map && ct.key==TypeRef(TokenType::String) && ct.value==TypeRef(TokenType::Int)) reg=true;
+            Report(built && reg,"c3","map<string,int> in registry");
+        }
+
+        // 正例：map get(k,default) → MapGetDefault。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package p; public int main(){ map<string,int> m; return m.get(\"k\",9); }") && c.BuildProgram(p);
+            const BytecodeFunction *f=built?p.bytecode.GetFunction("p::main"):nullptr;
+            Report(built && count_op(f,OpCode::MapGetDefault)==1,"c3","map get default emits MapGetDefault");
+        }
+
+        // 正例：set<int> 构造 + add/has/remove/length/keys。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package p; public int main(){ set<int> s; s.add(1); s.has(1); s.remove(1); s.keys(); return s.length(); }") && c.BuildProgram(p);
+            const BytecodeFunction *f=built?p.bytecode.GetFunction("p::main"):nullptr;
+            Report(built && count_op(f,OpCode::NewSet)==1 && count_op(f,OpCode::SetAdd)==1
+                 && count_op(f,OpCode::SetHas)==1 && count_op(f,OpCode::SetRemove)==1
+                 && count_op(f,OpCode::SetKeys)==1 && count_op(f,OpCode::SetLen)==1,"c3","set method opcodes");
+        }
+
+        // 正例：嵌套泛型 array<array<int>>（`>>` 词法拆分）→ 注册表含内/外两层。
+        {
+            Compiler c; Program p;
+            const bool built=c.AddSource(
+                "package p; public int main(){ array<array<int>> a; return 0; }") && c.BuildProgram(p);
+            bool nested=false;
+            for(const auto &ct:p.bytecode.GetContainerTypes())
+                if(ct.kind==ContainerKind::Array && ct.elem.IsContainer() && ct.elem.kind==TokenType::Array) nested=true;
+            Report(built && p.bytecode.GetContainerTypes().size()>=2 && nested,"c3","nested array<array<int>> registry");
+        }
+
+        // 正例：map<int,array<int>> 嵌套值类型。
+        ExpectBuild("c3 map<int,array<int>> nested value",
+            {"package p; public int main(){ map<int,array<int>> m; return 0; }"},true);
+
+        // 正例：跨文件同包容器引用重映射（编译级）。
+        ExpectBuild("c3 cross-file container remap",
+            {"package p; public array<int> make(){ array<int> a; a.push(1); return a; }",
+             "package p; public int main(){ array<int> b=make(); return b.length(); }"},true);
+
+        // 回归：set 作为普通标识符/native 函数名仍可用（上下文关键字，仅 `set<` 才是类型）。
+        ExpectBuild("c3 set as native identifier regression",
+            {"package p; public native void set(int v); public int main(){ set(1); return 0; }"},true);
+        ExpectBuild("c3 array as identifier regression",
+            {"package p; public native void array(int v); public int main(){ array(1); return 0; }"},true);
+
+        // 反例：set 不支持下标。
+        ExpectBuild("c3 set indexing rejected",
+            {"package p; public int main(){ set<int> s; return s[0]; }"},false,"set does not support indexing");
+
+        // 反例：非容器使用方法/下标。
+        ExpectBuild("c3 method on non-container rejected",
+            {"package p; public int main(){ int x; x.push(1); return 0; }"},false,"method/index on non-container");
+
+        // 反例：定长构造参数个数错误。
+        ExpectBuild("c3 sized array wrong arg count",
+            {"package p; public int main(){ array<int> a=array<int>(1,2); return 0; }"},false,"expects exactly one size argument");
+
+        // 反例：未知 array 方法。
+        ExpectBuild("c3 unknown array method",
+            {"package p; public int main(){ array<int> a; a.sort(); return 0; }"},false,"unknown array method");
+
+        // 反例：array push 缺参。
+        ExpectBuild("c3 array push missing arg",
+            {"package p; public int main(){ array<int> a; a.push(); return 0; }"},false,"expects");
+
+        // 反例：map 键类型不匹配（string 键用 int 下标）。
+        ExpectBuild("c3 map key type mismatch",
+            {"package p; public int main(){ map<string,int> m; return m[0]; }"},false,"map key type mismatch");
+
+        // 反例：非原始类型作 map 键（结构体键）。
+        ExpectBuild("c3 non-primitive map key rejected",
+            {"package p; struct K{ int a; } public int main(){ map<K,int> m; return 0; }"},false);
+
+        // 反例：非原始类型作 set 元素（容器元素）。
+        ExpectBuild("c3 non-primitive set elem rejected",
+            {"package p; public int main(){ set<array<int>> s; return 0; }"},false);
+
+        // 反例：array 元素类型不匹配（int 数组聚合塞 string）。
+        ExpectBuild("c3 array element type mismatch",
+            {"package p; public int main(){ array<int> a=array<int>{\"x\"}; return 0; }"},false,"array element type mismatch");
+    }
+
     // ═══ S2：StructHeap 句柄槽表 + 引用计数 + 宿主分配器 ═══
     {
         StructHeap heap;

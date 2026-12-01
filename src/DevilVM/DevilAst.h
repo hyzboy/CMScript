@@ -188,6 +188,52 @@ namespace hgl::devil
         const std::vector<std::unique_ptr<Expr>> &GetArgs() const{return args;}
     };
 
+    // C3：容器构造 array<T>(n) 定长零初始化 / array<T>{…} 聚合。
+    // container_type 携带局部 container_id（构建期重映射为全局 id）。
+    // aggregate=false 时 args 恰为 [n]（长度表达式）；aggregate=true 时 args 为元素列表。
+    // 空构造（array<T> a; / map<K,V> m; / set<T> s;）不经此节点，由 VarDecl 零初始化发射 New*。
+    class ContainerInitExpr final:public Expr
+    {
+        TypeRef container_type;
+        bool aggregate;
+        std::vector<std::unique_ptr<Expr>> args;
+
+    public:
+        ContainerInitExpr(TypeRef t,bool agg,std::vector<std::unique_ptr<Expr>> a)
+            : container_type(t),aggregate(agg),args(std::move(a)){}
+        TypeRef GetContainerType() const{return container_type;}
+        bool IsAggregate() const{return aggregate;}
+        const std::vector<std::unique_ptr<Expr>> &GetArgs() const{return args;}
+    };
+
+    // C3：下标读取 base[index]（array 索引为 int；map 索引为键类型 K）。
+    class IndexExpr final:public Expr
+    {
+        std::unique_ptr<Expr> base;
+        std::unique_ptr<Expr> index;
+
+    public:
+        IndexExpr(std::unique_ptr<Expr> b,std::unique_ptr<Expr> i)
+            : base(std::move(b)),index(std::move(i)){}
+        const Expr *GetBase() const{return base.get();}
+        const Expr *GetIndex() const{return index.get();}
+    };
+
+    // C3：下标赋值 base[index] = value（产出 value，表达式语义）。
+    class IndexAssignExpr final:public Expr
+    {
+        std::unique_ptr<Expr> base;
+        std::unique_ptr<Expr> index;
+        std::unique_ptr<Expr> value;
+
+    public:
+        IndexAssignExpr(std::unique_ptr<Expr> b,std::unique_ptr<Expr> i,std::unique_ptr<Expr> v)
+            : base(std::move(b)),index(std::move(i)),value(std::move(v)){}
+        const Expr *GetBase() const{return base.get();}
+        const Expr *GetIndex() const{return index.get();}
+        const Expr *GetValue() const{return value.get();}
+    };
+
     class VarDeclStmt final:public Stmt
     {
         TypeRef type;

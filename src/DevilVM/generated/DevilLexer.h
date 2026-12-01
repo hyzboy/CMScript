@@ -688,7 +688,7 @@ extern int yylex (yyscan_t yyscanner);
 #undef yyTABLES_NAME
 #endif
 
-#line 290 "DevilLexer.l"
+#line 306 "DevilLexer.l"
 
 
 #line 694 "generated/DevilLexer.h"
