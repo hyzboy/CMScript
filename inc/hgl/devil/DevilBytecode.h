@@ -240,6 +240,9 @@ namespace hgl::devil
         std::vector<AstValue> global_values;
         void EnsureGlobals();
 
+        // 通用帧循环（Execute 通用路径与 Resume 共用）：逐条 Step 至帧清空或出错。
+        bool RunGenericFrames();
+
     public:
         explicit BytecodeVM(BytecodeModule *m=nullptr):module(m){}
 
@@ -252,6 +255,10 @@ namespace hgl::devil
         bool Step();
 
         bool HasPendingFrames() const{return !callstack.empty();}   ///<是否有未完成的调用帧（可续跑）
+
+        // 续跑 LoadState/Step 留下的未完成帧：不清空值栈/调用栈，直接跑通用帧循环。
+        // 无待执行帧返回 false + error；fast 路径自包含不产生持久帧，续跑一律走通用路径。
+        bool Resume();
 
         // 阶段10：执行状态保存/恢复（DBCS v1，独立于模块格式 DBCM v3）。
         // SaveState 要求瞬态实参缓冲为空（指令边界保存点）；帧函数按限定名保存。

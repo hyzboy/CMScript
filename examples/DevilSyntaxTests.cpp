@@ -16,8 +16,8 @@ int main(int,char **)
 {
     const char *script=R"(
 package demo;
-native void print_int(int v);
-int main()
+public native void print_int(int v);
+public int main()
 {
     enum Color : int { Red, Green=3, Blue };
     int e=Color.Blue;

@@ -21,8 +21,8 @@ int main()
 {
     const char *script =
         "package demo;"
-        "native void print(string s);"
-        "void main(){ print(\"hello,world!\"); }";
+        "public native void print(string s);"
+        "public void main(){ print(\"hello,world!\"); }";
 
     hgl::devil::Compiler compiler;
     if(!compiler.AddSource(script))

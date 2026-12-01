@@ -10,6 +10,14 @@ namespace hgl::devil
             return AstValue::MakeVoid();
         }
 
+        // 宿主契约：仅 public 函数可经 Context 调用（低层 BytecodeVM::Execute 不受此限）。
+        const SymbolEntry *sym=module->FindSymbol(qualified_name);
+        if(!sym || sym->kind!=SymbolKind::Func || !sym->is_public)
+        {
+            LogError("%s",("function not public: "+std::string(qualified_name)).c_str());
+            return AstValue::MakeVoid();
+        }
+
         current_func=qualified_name;
         State=dvsRun;
 
@@ -28,10 +36,31 @@ namespace hgl::devil
     {
         if(!module || !qualified_entry || !*qualified_entry)
             return false;
-        if(!module->GetFunction(qualified_entry))
+
+        const SymbolEntry *sym=module->FindSymbol(qualified_entry);
+        if(!sym || sym->kind!=SymbolKind::Func || !sym->is_public)
+        {
+            LogError("%s",("entry not public: "+std::string(qualified_entry)).c_str());
             return false;
-        Call(qualified_entry);
-        return true;
+        }
+
+        current_func=qualified_entry;
+        State=dvsRun;
+
+        // 有未完成帧（LoadState 恢复点）→ 续跑；否则从入口执行。传播真实结果。
+        const bool ok=bytecode_vm.HasPendingFrames()
+            ? bytecode_vm.Resume()
+            : bytecode_vm.Execute(qualified_entry,{});
+
+        if(ok)
+        {
+            State=dvsStop;
+            return true;
+        }
+
+        LogError("%s",("bytecode start failed: "+bytecode_vm.GetError()).c_str());
+        State=dvsStop;
+        return false;
     }
 
     void Context::Pause()

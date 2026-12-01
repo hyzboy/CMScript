@@ -18,8 +18,8 @@ int main()
 {
     const char *script =
         "package demo;"
-        "native void set(int v);"
-        "void main(){"
+        "public native void set(int v);"
+        "public void main(){"
         " goto L2;"
         " L1: set(1); goto END;"
         " L2: set(2); goto L1;"

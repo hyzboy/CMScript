@@ -243,6 +243,36 @@ namespace hgl::devil
             global_values[i]=CastToType(gs[i].init_value,gs[i].type);
     }
 
+    bool BytecodeVM::RunGenericFrames()
+    {
+        while(!callstack.empty())
+        {
+            if(!Step())
+                break;
+        }
+        return error.empty();
+    }
+
+    bool BytecodeVM::Resume()
+    {
+        error.clear();
+        last_result=AstValue::MakeVoid();
+
+        if(!module)
+        {
+            error="bytecode module not set";
+            return false;
+        }
+        if(callstack.empty())
+        {
+            error="bytecode no pending frames to resume";
+            return false;
+        }
+
+        EnsureGlobals();
+        return RunGenericFrames();
+    }
+
     bool BytecodeVM::Execute(const std::string &func_name,const std::vector<AstValue> &args)
     {
         error.clear();
@@ -1679,13 +1709,7 @@ namespace hgl::devil
 
         callstack.push_back(Frame{&func,0,base});
 
-        while(!callstack.empty())
-        {
-            if(!Step())
-                break;
-        }
-
-        return error.empty();
+        return RunGenericFrames();
     }
 
     bool BytecodeVM::Step()

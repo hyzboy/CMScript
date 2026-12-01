@@ -173,6 +173,7 @@ namespace hgl::devil
     bool Compiler::BuildProgram(Program &out)
     {
         out.Clear();
+        diagnostics_.clear();   // 每次构建的诊断从零开始，不残留上次失败
 
         if(sources_.empty())
         {

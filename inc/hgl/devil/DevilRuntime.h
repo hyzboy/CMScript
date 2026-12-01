@@ -47,6 +47,8 @@ namespace hgl::devil
 
         bool VerifyBindings(std::string &error){return module_.VerifyBindings(error);}
 
+        // 生命周期契约：Context 持有本 VM module_ 的裸指针；调用方接管所有权（负责 delete），
+        // 且必须先于本 VM 析构销毁全部 Context；VM 不可拷贝。
         Context *CreateContext();                                            ///<创建绑定本 VM 字节码的执行上下文（调用方接管所有权）
 
         BytecodeModule *GetBytecodeModule(){return &module_;}

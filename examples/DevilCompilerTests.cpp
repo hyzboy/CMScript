@@ -76,6 +76,10 @@ namespace
     int HostTwice(int x){ return x*2; }
     int HostStrlen(const char *s){ return s?static_cast<int>(std::strlen(s)):0; }
 
+    // 阶段4：带宿主副作用的 native（验证 Start 续跑不重复执行副作用）。
+    int g_p4_ticks=0;
+    int HostTick(){ return ++g_p4_ticks; }
+
     // 阶段8：64 位 / double 宿主函数（供 BindNative 绑定，验证宽参数与宽返回）。
     int64_t  HostAdd64(int64_t a,int64_t b){ return a+b; }
     uint64_t HostMul64(uint64_t a,uint64_t b){ return a*b; }
@@ -1601,6 +1605,134 @@ int main()
                 Report(ran && vm.GetLastResult().ToString()=="ab","p3","fold string + ab",ran?nullptr:vm.GetError().c_str());
                 ran=vm.Execute("app::r",{});
                 Report(ran && vm.GetLastResult().ToString()=="ab","p3","runtime string + ab",ran?nullptr:vm.GetError().c_str());
+            }
+        }
+    }
+
+    // ── 阶段4：宿主 API 契约（public 门禁 / Start 续跑 / API 卫生）─────────────
+    {
+        // H3：Context::Call/Start 仅接受 public 函数；低层 Execute 不受限
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; int secret(){ return 42; } public int pub(){ return 7; } public int g=0;") && c.BuildProgram(p);
+        Report(built,"p4","build visibility program");
+        if(built)
+        {
+            VM vm; vm.Load(p);
+            Context *ctx=vm.CreateContext();
+            const AstValue bad=ctx->Call("p::secret");
+            Report(bad.type==TokenType::Void,"p4","Call non-public returns Void");
+            Report(!ctx->Start("p::secret"),"p4","Start non-public returns false");
+            const AstValue nonfunc=ctx->Call("p::g");
+            Report(nonfunc.type==TokenType::Void,"p4","Call global symbol returns Void");
+            const AstValue good=ctx->Call("p::pub");
+            Report(good.ToInt()==7,"p4","Call public works");
+            Report(ctx->Start("p::pub"),"p4","Start public works");
+            delete ctx;
+
+            BytecodeVM raw(&p.bytecode);
+            const bool ran=raw.Execute("p::secret",{});
+            Report(ran && raw.GetLastResult().ToInt()==42,"p4","low-level Execute unrestricted",ran?nullptr:raw.GetError().c_str());
+        }
+
+        // X3：带参入口 Start → false（传播 Execute 真实结果）
+        {
+            Compiler c2; Program p2;
+            const bool built2=c2.AddSource("package app; public int needs(int x){ return x; }") && c2.BuildProgram(p2);
+            Report(built2,"p4","build arity program");
+            if(built2)
+            {
+                VM vm; vm.Load(p2);
+                Context *ctx=vm.CreateContext();
+                Report(!ctx->Start("app::needs"),"p4","Start arity mismatch returns false");
+                delete ctx;
+            }
+        }
+
+        // X3：LoadState 中途帧 → Context::Start 续跑，native 副作用只发生一次
+        {
+            Compiler c3; Program p3;
+            const bool built3=c3.AddSource(
+                "package app; public native int tick();"
+                "public int main(){ tick(); return 0; }") && c3.BuildProgram(p3);
+            Report(built3,"p4","build resume side-effect program");
+            if(built3)
+            {
+                std::vector<uint8_t> bytes; p3.bytecode.Serialize(bytes);
+                BytecodeModule mod; mod.Deserialize(bytes);
+                Report(BindNative(mod,"app::tick",&HostTick),"p4","bind tick native");
+
+                // DBCS v1 kickoff：main@pc=0，空值栈/无全局（布局与 SaveState 一致）
+                std::vector<uint8_t> kick;
+                auto put32=[&](uint32_t v){const uint8_t *b=reinterpret_cast<const uint8_t *>(&v);kick.insert(kick.end(),b,b+sizeof(v));};
+                auto put64=[&](uint64_t v){const uint8_t *b=reinterpret_cast<const uint8_t *>(&v);kick.insert(kick.end(),b,b+sizeof(v));};
+                auto putstr=[&](const std::string &s){put32(static_cast<uint32_t>(s.size()));kick.insert(kick.end(),s.begin(),s.end());};
+                put32(0x53434244); put32(1); put64(mod.ComputeFingerprint());
+                put32(0);                                            // value_stack count
+                put32(1); putstr("app::main"); put64(0); put64(0);   // callstack: main@pc=0
+                put32(0);                                            // global_values count
+                put32(static_cast<uint32_t>(TokenType::Void));       // last_result
+                put32(static_cast<uint32_t>(dvsPause));              // VMState
+                putstr("");                                          // error
+
+                BytecodeVM vm(&mod);
+                Report(vm.LoadState(kick),"p4","kickoff load",vm.GetError().c_str());
+                g_p4_ticks=0;
+                while(g_p4_ticks==0 && vm.Step()){}
+                Report(g_p4_ticks==1 && vm.HasPendingFrames(),"p4","step to mid-execution after native");
+                std::vector<uint8_t> mid;
+                Report(vm.SaveState(mid),"p4","mid SaveState");
+
+                BytecodeModule mod2; mod2.Deserialize(bytes);
+                BindNative(mod2,"app::tick",&HostTick);
+                Context ctx2(&mod2);
+                Report(ctx2.LoadState(mid),"p4","mid LoadState into Context");
+                Report(ctx2.GetState()==dvsPause,"p4","restored state Pause");
+                Report(ctx2.Start("app::main"),"p4","Start resumes pending frames");
+                Report(g_p4_ticks==1,"p4","side effect exactly once");
+                Report(ctx2.GetState()==dvsStop,"p4","state Stop after resume");
+
+                // 低层 Resume：同样续跑；无帧时受控失败
+                BytecodeVM vm3(&mod2);
+                Report(vm3.LoadState(mid),"p4","low-level mid LoadState");
+                Report(vm3.Resume(),"p4","low-level Resume",vm3.GetError().c_str());
+                Report(vm3.GetLastResult().ToInt()==0 && g_p4_ticks==1,"p4","Resume result and side effect");
+                BytecodeVM vm4(&mod2);
+                Report(!vm4.Resume() && !vm4.GetError().empty(),"p4","Resume without frames fails");
+            }
+        }
+
+        // F20：二次 BuildProgram 诊断不累积
+        {
+            Compiler c4; Program p4;
+            c4.AddSource("package app; public int f(){ return 1; }");
+            c4.AddSource("package app; public int f(){ return 2; }");
+            Report(!c4.BuildProgram(p4),"p4","duplicate build fails");
+            const size_t n1=c4.GetDiagnostics().size();
+            Report(n1>0,"p4","first build has diagnostics");
+            Report(!c4.BuildProgram(p4),"p4","second build fails");
+            Report(c4.GetDiagnostics().size()==n1,"p4","diagnostics not accumulated");
+        }
+
+        // F20：MapProperty 拒绝未知全局名；先 MapProperty 后 Load 仍支持
+        {
+            Compiler c5; Program p5;
+            const bool built5=c5.AddSource("package app; public int g=0; public int readg(){ return g; }") && c5.BuildProgram(p5);
+            Report(built5,"p4","build mapproperty program");
+            if(built5)
+            {
+                VM vm; vm.Load(p5);
+                int host=0;
+                Report(!vm.MapProperty("app::nope",&host),"p4","MapProperty unknown rejected");
+                Report(vm.MapProperty("app::g",&host),"p4","MapProperty known accepted");
+
+                VM vm2; int host2=0;
+                Report(vm2.MapProperty("app::g",&host2),"p4","MapProperty before Load accepted");
+                Report(vm2.Load(p5),"p4","Load after MapProperty");
+
+                VM vm3; int host3=0;
+                vm3.MapProperty("app::ghost",&host3);
+                Report(!vm3.Load(p5),"p4","Load rejects unknown pre-bound global");
             }
         }
     }

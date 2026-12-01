@@ -2,6 +2,17 @@
 
 namespace hgl::devil
 {
+    namespace
+    {
+        bool HasGlobalDef(const BytecodeModule &m,const std::string &name)
+        {
+            for(const GlobalDef &g:m.GetGlobals())
+                if(g.qualified_name==name)
+                    return true;
+            return false;
+        }
+    }
+
     bool VM::Load(const Program &prog)
     {
         module_.Clear();
@@ -29,7 +40,14 @@ namespace hgl::devil
         }
 
         for(const auto &kv:host_globals_)   // 重新应用宿主全局绑定（Clear 已清表；支持先 MapProperty 后 Load）
+        {
+            if(!HasGlobalDef(module_,kv.first))
+            {
+                LogError("%s",("VM.Load: host-bound global not in program: '"+kv.first+"'").c_str());
+                return false;
+            }
             module_.BindGlobalAddress(kv.first,kv.second);
+        }
         return true;
     }
 
@@ -49,7 +67,14 @@ namespace hgl::devil
         }
 
         for(const auto &kv:host_globals_)   // 重新应用宿主全局绑定（Clear 已清表；支持先 MapProperty 后 Load）
+        {
+            if(!HasGlobalDef(module_,kv.first))
+            {
+                LogError("%s",("VM.Load: host-bound global not in program: '"+kv.first+"'").c_str());
+                return false;
+            }
             module_.BindGlobalAddress(kv.first,kv.second);
+        }
         return true;
     }
 
@@ -57,6 +82,13 @@ namespace hgl::devil
     {
         if(!qualified_name || !*qualified_name || !addr)
             return false;
+
+        // 已加载程序时名字必须在全局表中；未加载（先 MapProperty 后 Load）延迟到 Load 校验。
+        if(!module_.GetGlobals().empty() && !HasGlobalDef(module_,qualified_name))
+        {
+            LogError("%s",("VM.MapProperty: unknown global '"+std::string(qualified_name)+"'").c_str());
+            return false;
+        }
 
         if(host_globals_.find(qualified_name)!=host_globals_.end())
         {
