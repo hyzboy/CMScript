@@ -68,6 +68,46 @@ namespace hgl::devil
             }
         }
 
+        // C7：DevilKey 序列化（map/set 键）。tag(u32) + 字符串 / 标量原始 8 字节。
+        // 非浮点非字符串键按 u64 原始位写入——与 DevilKey::Hash/operator== 的 u64 比较一致，往返位精确。
+        bool WriteKey(std::vector<uint8_t> &out,const DevilKey &k)
+        {
+            namespace io=bytecode_io;
+            const uint32_t tag=static_cast<uint32_t>(k.tag);
+            io::WriteBytes(out,&tag,sizeof(tag));
+            if(k.tag==TokenType::String)
+                return io::WriteString(out,k.s);
+            if(k.tag==TokenType::Float||k.tag==TokenType::Double)
+            {
+                io::WriteBytes(out,&k.scalar.d,sizeof(k.scalar.d));
+                return true;
+            }
+            io::WriteBytes(out,&k.scalar.u64,sizeof(k.scalar.u64));
+            return true;
+        }
+
+        bool ReadKey(const std::vector<uint8_t> &data,size_t &offset,DevilKey &k)
+        {
+            namespace io=bytecode_io;
+            uint32_t tag=0;
+            if(!io::ReadBytes(data,offset,&tag,sizeof(tag)))return false;
+            switch(static_cast<TokenType>(tag))
+            {
+                case TokenType::Bool: case TokenType::Int: case TokenType::UInt:
+                case TokenType::Int64: case TokenType::UInt64:
+                case TokenType::Float: case TokenType::Double: case TokenType::String: break;
+                default: return false;   // 损坏/不支持的键标签
+            }
+            k.tag=static_cast<TokenType>(tag);
+            k.scalar.u64=0;
+            k.s.clear();
+            if(k.tag==TokenType::String)
+                return io::ReadString(data,offset,k.s);
+            if(k.tag==TokenType::Float||k.tag==TokenType::Double)
+                return io::ReadBytes(data,offset,&k.scalar.d,sizeof(k.scalar.d));
+            return io::ReadBytes(data,offset,&k.scalar.u64,sizeof(k.scalar.u64));
+        }
+
         AstValue CastToType(const AstValue &value,TokenType type)
         {
             switch(type)
@@ -3326,20 +3366,26 @@ namespace hgl::devil
     }
 
     // ── 阶段10：执行状态保存/恢复 ─────────────────────────────────────────
-    // DBCS v2 布局（独立于模块格式 DBCM v4）：
-    //   header: magic(u32 'DBCS') + version(u32=2) + program fingerprint(u64)
+    // DBCS v3 布局（独立于模块格式 DBCM v5；向后兼容读取 v2）：
+    //   header: magic(u32 'DBCS') + version(u32=3) + program fingerprint(u64)
     //   [1] value_stack:  count(u32) + WriteValue*
     //   [2] callstack:    count(u32) + {函数限定名(string), pc(u64), base(u64)}*
     //   [3] global_values: count(u32) + WriteValue*（脚本侧全局快照；宿主绑定全局归宿主）
     //   [4] last_result:  WriteValue
     //   [5] VMState:      u32（保存点只可能 Pause/Stop：有帧=Pause，无帧=Stop）
     //   [6] error:        string
-    //   [7] struct heap:  count(u32) + {index(u32),generation(u32),type_id(u32),refcount(u32),
-    //                     field_count(i32), WriteValue*}*（仅 live managed 槽；按原 index/generation
-    //                     精确重建，句柄无需重映射）。struct 值在 [1]/[3]/[4] 经 WriteValue 写完整 u64 句柄。
+    //   [7] instance heap: count(u32) + 记录*。每条记录公共头 index/generation/type_id/refcount(u32)，
+    //       v3 再写 kind(u32)（SlotKind），按 kind 分支载荷：
+    //         Managed(0): field_count(i32) + WriteValue*
+    //         Array(2):   count(u32) + WriteValue*（元素）
+    //         Map(3):     count(u32) + {WriteKey, WriteValue}*（占用桶，顺序无关）
+    //         Set(4):     count(u32) + WriteKey*
+    //       v2 记录无 kind 字段，恒按 Managed 旧布局解析（field_count(i32)+WriteValue*）。
+    //       仅 live 槽；按原 index/generation 精确重建，句柄无需重映射。struct/容器值在 [1]/[3]/[4]
+    //       经 WriteValue 写完整 u64 句柄；refcount 由记录单独恢复（元素/字段句柄按整数拷贝，不 retain）。
     // 不保存：module/Frame.func 指针（按限定名重解析）、native 绑定（宿主重绑）、
     // arg_buffer/string_list（瞬态）、fast_* 标志（Deserialize 重算）。
-    // S6 限制：native 实例（宿主指针）不可序列化——存在任何 live native 槽时 SaveState 返回 false，
+    // S6/C7 限制：native 实例（宿主指针）不可序列化——存在任何 live native 槽时 SaveState 返回 false，
     // 宿主须在无 native 实例的保存点存档，LoadState 后重新绑定/重建 native 对象。
 
     bool BytecodeVM::SaveState(std::vector<uint8_t> &out_data) const
@@ -3357,25 +3403,29 @@ namespace hgl::devil
         if(fingerprint==0)
             return false;
 
-        // [7] 预扫描：收集 live managed 槽；任何 live native 槽 → 拒绝（宿主指针不可持久化）。
-        std::vector<uint32_t> live_managed;
+        // [7] 预扫描：收集 live managed/容器槽；任何 live native 槽 → 拒绝（宿主指针不可持久化）。
+        std::vector<uint32_t> live_slots;
         for(uint32_t i=0;i<struct_heap.GetSlotCount();++i)
         {
             const StructHeap::Slot *s=struct_heap.PeekSlot(i);
             if(!s||!s->live)continue;
-            if(s->kind!=StructHeap::SlotKind::Managed)
+            if(s->kind==StructHeap::SlotKind::Native)
                 return false;
-            live_managed.push_back(i);
+            live_slots.push_back(i);
         }
-        // 校验 owning 槽中的 struct 句柄均指向 live managed（防悬空句柄被持久化）。
+        // 校验 owning 槽中的 struct/容器句柄均指向对应 live 槽（防悬空句柄被持久化）。
         auto handle_ok=[&](const AstValue &v)->bool
         {
-            if(v.type!=TokenType::Struct)return true;
-            const uint64_t h=v.ToStructHandle();
+            const bool is_struct=(v.type==TokenType::Struct);
+            if(!is_struct && !v.IsContainer())return true;
+            const uint64_t h=is_struct?v.ToStructHandle():v.ToContainerHandle();
             if(h==0)return true;
             const StructHeap::Slot *s=struct_heap.PeekSlot(static_cast<uint32_t>(h&0xFFFFFFFFu));
-            return s&&s->live&&s->generation==static_cast<uint32_t>(h>>32)
-                &&s->kind==StructHeap::SlotKind::Managed;
+            if(!s||!s->live||s->generation!=static_cast<uint32_t>(h>>32))return false;
+            if(is_struct)return s->kind==StructHeap::SlotKind::Managed;
+            const StructHeap::SlotKind want=(v.type==TokenType::Array)?StructHeap::SlotKind::Array
+                :(v.type==TokenType::Map)?StructHeap::SlotKind::Map:StructHeap::SlotKind::Set;
+            return s->kind==want;
         };
         for(const AstValue &v:value_stack)if(!handle_ok(v))return false;
         for(const AstValue &v:global_values)if(!handle_ok(v))return false;
@@ -3383,7 +3433,7 @@ namespace hgl::devil
 
         out_data.clear();
         const uint32_t magic=0x53434244; // DBCS
-        const uint32_t version=2;
+        const uint32_t version=3;
         io::WriteBytes(out_data,&magic,sizeof(magic));
         io::WriteBytes(out_data,&version,sizeof(version));
         io::WriteBytes(out_data,&fingerprint,sizeof(fingerprint));
@@ -3427,25 +3477,58 @@ namespace hgl::devil
         // [6] error
         io::WriteString(out_data,error);
 
-        // [7] struct heap：逐 live managed 槽写 index/generation/type_id/refcount/字段。
-        const uint32_t heap_count=static_cast<uint32_t>(live_managed.size());
+        // [7] instance heap：逐 live 槽写公共头 + kind + 分支载荷（managed 字段 / 容器元素键值）。
+        const uint32_t heap_count=static_cast<uint32_t>(live_slots.size());
         io::WriteBytes(out_data,&heap_count,sizeof(heap_count));
-        for(uint32_t idx:live_managed)
+        for(uint32_t idx:live_slots)
         {
             const StructHeap::Slot *s=struct_heap.PeekSlot(idx);
             io::WriteBytes(out_data,&idx,sizeof(idx));
             const uint32_t gen=s->generation;
             const uint32_t tid=s->type_id;
             const uint32_t rc=s->refcount;
-            const int32_t fc=s->field_count;
+            const uint32_t kind=static_cast<uint32_t>(s->kind);
             io::WriteBytes(out_data,&gen,sizeof(gen));
             io::WriteBytes(out_data,&tid,sizeof(tid));
             io::WriteBytes(out_data,&rc,sizeof(rc));
-            io::WriteBytes(out_data,&fc,sizeof(fc));
-            const AstValue *fields=s->fields;
-            for(int32_t f=0;f<fc;++f)
-                if(!io::WriteValue(out_data,fields[f]))
-                    return false;
+            io::WriteBytes(out_data,&kind,sizeof(kind));
+            if(s->kind==StructHeap::SlotKind::Managed)
+            {
+                const int32_t fc=s->field_count;
+                io::WriteBytes(out_data,&fc,sizeof(fc));
+                for(int32_t f=0;f<fc;++f)
+                    if(!io::WriteValue(out_data,s->fields[f]))
+                        return false;
+            }
+            else if(s->kind==StructHeap::SlotKind::Array)
+            {
+                const ArrayData *ad=static_cast<const ArrayData *>(s->container);
+                const uint32_t cnt=static_cast<uint32_t>(ad->count);
+                io::WriteBytes(out_data,&cnt,sizeof(cnt));
+                for(uint32_t e=0;e<cnt;++e)
+                    if(!io::WriteValue(out_data,ad->data[e]))
+                        return false;
+            }
+            else   // Map / Set：遍历占用桶（state==1），写键（map 再写值）；顺序无关，重建按哈希。
+            {
+                const HashData *hd=static_cast<const HashData *>(s->container);
+                const uint32_t cnt=static_cast<uint32_t>(hd->count);
+                io::WriteBytes(out_data,&cnt,sizeof(cnt));
+                uint32_t written=0;
+                for(size_t b=0;b<hd->capacity && written<cnt;++b)
+                {
+                    const HashData::Bucket *bk=hd->GetBucket(b);
+                    if(!bk||bk->state!=1)continue;
+                    if(!WriteKey(out_data,bk->key))
+                        return false;
+                    if(s->kind==StructHeap::SlotKind::Map)
+                        if(!io::WriteValue(out_data,bk->value))
+                            return false;
+                    ++written;
+                }
+                if(written!=cnt)
+                    return false;   // 计数与占用桶不一致 → 内部损坏
+            }
         }
         return true;
     }
@@ -3471,7 +3554,7 @@ namespace hgl::devil
         if(!io::ReadBytes(data,offset,&magic,sizeof(magic))
             || !io::ReadBytes(data,offset,&version,sizeof(version)))
             return fail("truncated header");
-        if(magic!=0x53434244 || version!=2)
+        if(magic!=0x53434244 || (version!=2 && version!=3))
             return fail("bad magic/version");
         if(!io::ReadBytes(data,offset,&fingerprint,sizeof(fingerprint)))
             return fail("truncated fingerprint");
@@ -3549,12 +3632,15 @@ namespace hgl::devil
         if(!io::ReadString(data,offset,saved_error))
             return fail("bad error field");
 
-        // [7] struct heap：解析到临时记录（全部成功才提交）。
+        // [7] instance heap：解析到临时记录（全部成功才提交）。v3 带 kind 分支；v2 恒 Managed。
         struct HeapRec
         {
             uint32_t index=0,generation=0,type_id=0,refcount=0;
-            int32_t field_count=0;
-            std::vector<AstValue> fields;
+            uint32_t kind=0;                  // SlotKind（v2 恒 Managed）
+            int32_t field_count=0;            // Managed 字段数
+            std::vector<AstValue> fields;     // Managed 字段 / Array 元素
+            std::vector<DevilKey> keys;       // Map/Set 键
+            std::vector<AstValue> vals;       // Map 值
         };
         std::vector<HeapRec> heap_recs;
         uint32_t heap_count=0;
@@ -3563,51 +3649,121 @@ namespace hgl::devil
         heap_recs.reserve(heap_count);
         std::vector<uint8_t> seen_index;   // 槽索引唯一性校验（防损坏重复槽）
         ankerl::unordered_dense::set<uint64_t> valid_handles;
+        const uint32_t kManaged=static_cast<uint32_t>(StructHeap::SlotKind::Managed);
+        const uint32_t kNative=static_cast<uint32_t>(StructHeap::SlotKind::Native);
+        const uint32_t kArray=static_cast<uint32_t>(StructHeap::SlotKind::Array);
+        const uint32_t kMap=static_cast<uint32_t>(StructHeap::SlotKind::Map);
+        const uint32_t kSet=static_cast<uint32_t>(StructHeap::SlotKind::Set);
         for(uint32_t i=0;i<heap_count;++i)
         {
             HeapRec r;
             if(!io::ReadBytes(data,offset,&r.index,sizeof(r.index))
                 || !io::ReadBytes(data,offset,&r.generation,sizeof(r.generation))
                 || !io::ReadBytes(data,offset,&r.type_id,sizeof(r.type_id))
-                || !io::ReadBytes(data,offset,&r.refcount,sizeof(r.refcount))
-                || !io::ReadBytes(data,offset,&r.field_count,sizeof(r.field_count)))
+                || !io::ReadBytes(data,offset,&r.refcount,sizeof(r.refcount)))
                 return fail("truncated heap slot");
-            if(r.generation==0 || r.field_count<0)
+            if(version>=3)
+            {
+                if(!io::ReadBytes(data,offset,&r.kind,sizeof(r.kind)))
+                    return fail("truncated heap kind");
+                if(r.kind>kSet || r.kind==kNative)
+                    return fail("bad heap kind");
+            }
+            else
+                r.kind=kManaged;
+            if(r.generation==0)
                 return fail("bad heap slot header");
             if(r.index>=seen_index.size())seen_index.resize(static_cast<size_t>(r.index)+1,0);
             if(seen_index[r.index])return fail("duplicate heap slot index");
             seen_index[r.index]=1;
-            r.fields.resize(static_cast<size_t>(r.field_count));
-            for(int32_t f=0;f<r.field_count;++f)
-                if(!io::ReadValue(data,offset,r.fields[static_cast<size_t>(f)]))
-                    return fail("bad heap field");
+            if(r.kind==kManaged)
+            {
+                if(!io::ReadBytes(data,offset,&r.field_count,sizeof(r.field_count)))
+                    return fail("truncated heap field count");
+                if(r.field_count<0)
+                    return fail("bad heap slot header");
+                r.fields.resize(static_cast<size_t>(r.field_count));
+                for(int32_t f=0;f<r.field_count;++f)
+                    if(!io::ReadValue(data,offset,r.fields[static_cast<size_t>(f)]))
+                        return fail("bad heap field");
+            }
+            else
+            {
+                uint32_t cnt=0;
+                if(!io::ReadBytes(data,offset,&cnt,sizeof(cnt)))
+                    return fail("truncated container count");
+                if(r.kind==kArray)
+                {
+                    r.fields.resize(cnt);
+                    for(uint32_t e=0;e<cnt;++e)
+                        if(!io::ReadValue(data,offset,r.fields[e]))
+                            return fail("bad array element");
+                }
+                else if(r.kind==kMap)
+                {
+                    r.keys.resize(cnt);
+                    r.vals.resize(cnt);
+                    for(uint32_t e=0;e<cnt;++e)
+                    {
+                        if(!ReadKey(data,offset,r.keys[e]))
+                            return fail("bad map key");
+                        if(!io::ReadValue(data,offset,r.vals[e]))
+                            return fail("bad map value");
+                    }
+                }
+                else   // Set
+                {
+                    r.keys.resize(cnt);
+                    for(uint32_t e=0;e<cnt;++e)
+                        if(!ReadKey(data,offset,r.keys[e]))
+                            return fail("bad set key");
+                }
+            }
             valid_handles.insert((static_cast<uint64_t>(r.generation)<<32)|r.index);
             heap_recs.push_back(std::move(r));
         }
 
-        // 完整性：所有非 null struct 句柄（栈/全局/结果/嵌套字段）必须指向已记录的 live managed 槽。
+        // 完整性：所有非 null struct/容器句柄（栈/全局/结果/嵌套字段/元素/值）必须指向已记录的 live 槽。
         auto handle_valid=[&](const AstValue &v)->bool
         {
-            if(v.type!=TokenType::Struct)return true;
-            const uint64_t h=v.ToStructHandle();
+            if(v.type!=TokenType::Struct && !v.IsContainer())return true;
+            const uint64_t h=(v.type==TokenType::Struct)?v.ToStructHandle():v.ToContainerHandle();
             return h==0 || valid_handles.find(h)!=valid_handles.end();
         };
-        for(const AstValue &v:new_stack)if(!handle_valid(v))return fail("dangling struct handle in stack");
-        for(const AstValue &v:new_globals)if(!handle_valid(v))return fail("dangling struct handle in globals");
-        if(!handle_valid(new_result))return fail("dangling struct handle in result");
+        for(const AstValue &v:new_stack)if(!handle_valid(v))return fail("dangling handle in stack");
+        for(const AstValue &v:new_globals)if(!handle_valid(v))return fail("dangling handle in globals");
+        if(!handle_valid(new_result))return fail("dangling handle in result");
         for(const HeapRec &r:heap_recs)
+        {
             for(const AstValue &v:r.fields)
-                if(!handle_valid(v))return fail("dangling struct handle in heap field");
+                if(!handle_valid(v))return fail("dangling handle in heap field");
+            for(const AstValue &v:r.vals)
+                if(!handle_valid(v))return fail("dangling handle in map value");
+        }
 
         if(offset!=data.size())   // 尾部多余字节视为损坏
             return fail("trailing bytes");
 
-        // 提交：先精确重建堆（句柄保持不变），再移交栈/帧/全局/结果。
+        // 提交：先精确重建堆（句柄保持不变），再移交栈/帧/全局/结果。按 kind 分发恢复原语。
         struct_heap.ClearForRestore();
         for(const HeapRec &r:heap_recs)
-            if(!struct_heap.RestoreManaged(r.index,r.generation,r.type_id,r.refcount,
-                                           r.field_count,r.fields.data()))
+        {
+            bool ok=false;
+            if(r.kind==kManaged)
+                ok=struct_heap.RestoreManaged(r.index,r.generation,r.type_id,r.refcount,
+                                              r.field_count,r.fields.data());
+            else if(r.kind==kArray)
+                ok=struct_heap.RestoreArray(r.index,r.generation,r.type_id,r.refcount,
+                                            r.fields.size(),r.fields.data());
+            else if(r.kind==kMap)
+                ok=struct_heap.RestoreMap(r.index,r.generation,r.type_id,r.refcount,
+                                          r.keys.size(),r.keys.data(),r.vals.data());
+            else   // Set
+                ok=struct_heap.RestoreSet(r.index,r.generation,r.type_id,r.refcount,
+                                          r.keys.size(),r.keys.data());
+            if(!ok)
                 return fail("heap restore failed");
+        }
         struct_heap.FinishRestore();
 
         value_stack=std::move(new_stack);

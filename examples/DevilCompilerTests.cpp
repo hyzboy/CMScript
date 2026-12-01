@@ -3360,6 +3360,204 @@ int main()
         Report(loaded,"c6","VM.Load(Program) copies set registry");
     }
 
+    // ═══ C7：DBCS v3 容器堆状态序列化（运行级往返 + 损坏拒绝 + v2 兼容）═══
+    {
+        // array<int> 返回：存档→全新 VM 读档，元素/长度/计数保留，可再执行。
+        Compiler c; Program p;
+        const bool built=c.AddSource("package p; public array<int> main(){ array<int> a=array<int>{10,20,30}; return a; }") && c.BuildProgram(p);
+        Report(built,"c7","build array program");
+        if(built)
+        {
+            BytecodeVM vm(&p.bytecode);
+            Report(vm.Execute("p::main",{}) && vm.GetStructHeap().GetLiveCount()==1,"c7","array execute live=1");
+            std::vector<uint8_t> st;
+            Report(vm.SaveState(st),"c7","SaveState array");
+            BytecodeVM vm2(&p.bytecode);
+            const bool loaded=vm2.LoadState(st);
+            Report(loaded,"c7","LoadState array",loaded?nullptr:vm2.GetError().c_str());
+            Report(vm2.GetStructHeap().GetLiveCount()==1,"c7","array live restored");
+            const uint64_t h=vm2.GetLastResult().ToContainerHandle();
+            const ArrayData *ad=vm2.GetStructHeap().GetArray(h);
+            Report(ad && ad->Length()==3 && ad->data[0].ToInt()==10 && ad->data[2].ToInt()==30,"c7","array elements restored");
+            const StructHeap::Slot *s=vm2.GetStructHeap().PeekSlot(static_cast<uint32_t>(h&0xFFFFFFFFu));
+            Report(s && s->kind==StructHeap::SlotKind::Array && s->refcount==1,"c7","array kind/refcount restored");
+            Report(vm2.Execute("p::main",{}) && vm2.GetStructHeap().GetLiveCount()==1,"c7","array re-execute stable");
+        }
+    }
+    {
+        // map<int,int> 返回：键值往返（顺序无关，按哈希重建）。
+        Compiler c; Program p;
+        const bool built=c.AddSource("package p; public map<int,int> main(){ map<int,int> m; m.set(1,10); m.set(2,20); return m; }") && c.BuildProgram(p);
+        Report(built,"c7","build map program");
+        if(built)
+        {
+            BytecodeVM vm(&p.bytecode);
+            Report(vm.Execute("p::main",{}) && vm.GetStructHeap().GetLiveCount()==1,"c7","map execute live=1");
+            std::vector<uint8_t> st;
+            Report(vm.SaveState(st),"c7","SaveState map");
+            BytecodeVM vm2(&p.bytecode);
+            const bool loaded=vm2.LoadState(st);
+            Report(loaded,"c7","LoadState map",loaded?nullptr:vm2.GetError().c_str());
+            const HashData *hd=vm2.GetStructHeap().GetMap(vm2.GetLastResult().ToContainerHandle());
+            AstValue o;
+            Report(hd && hd->Length()==2 && hd->Get(DevilKey::FromValue(AstValue::MakeInt(1)),o) && o.ToInt()==10,"c7","map key1 restored");
+            Report(hd && hd->Get(DevilKey::FromValue(AstValue::MakeInt(2)),o) && o.ToInt()==20,"c7","map key2 restored");
+        }
+    }
+    {
+        // set<string> 返回：字符串键往返。
+        Compiler c; Program p;
+        const bool built=c.AddSource("package p; public set<string> main(){ set<string> s; s.add(\"alpha\"); s.add(\"beta\"); return s; }") && c.BuildProgram(p);
+        Report(built,"c7","build set program");
+        if(built)
+        {
+            BytecodeVM vm(&p.bytecode);
+            Report(vm.Execute("p::main",{}) && vm.GetStructHeap().GetLiveCount()==1,"c7","set execute live=1");
+            std::vector<uint8_t> st;
+            Report(vm.SaveState(st),"c7","SaveState set");
+            BytecodeVM vm2(&p.bytecode);
+            const bool loaded=vm2.LoadState(st);
+            Report(loaded,"c7","LoadState set",loaded?nullptr:vm2.GetError().c_str());
+            const HashData *hd=vm2.GetStructHeap().GetSet(vm2.GetLastResult().ToContainerHandle());
+            AstValue ka=AstValue::MakeString(std::string("alpha")),kb=AstValue::MakeString(std::string("beta"));
+            Report(hd && hd->Length()==2 && hd->Has(DevilKey::FromValue(ka)) && hd->Has(DevilKey::FromValue(kb)),"c7","set keys restored");
+        }
+    }
+    {
+        // 空容器往返：array<int> 空实例 length=0，读档后仍空且 live=1。
+        Compiler c; Program p;
+        const bool built=c.AddSource("package p; public array<int> main(){ array<int> a; return a; }") && c.BuildProgram(p);
+        Report(built,"c7","build empty array program");
+        if(built)
+        {
+            BytecodeVM vm(&p.bytecode);
+            Report(vm.Execute("p::main",{}),"c7","empty array execute");
+            std::vector<uint8_t> st;
+            Report(vm.SaveState(st),"c7","SaveState empty array");
+            BytecodeVM vm2(&p.bytecode);
+            const bool loaded=vm2.LoadState(st);
+            const ArrayData *ad=loaded?vm2.GetStructHeap().GetArray(vm2.GetLastResult().ToContainerHandle()):nullptr;
+            Report(loaded && ad && ad->Length()==0 && vm2.GetStructHeap().GetLiveCount()==1,"c7","empty array restored",loaded?nullptr:vm2.GetError().c_str());
+        }
+    }
+    {
+        // 共享容器全局：g 与 last_result 同指一 array（refcount=2），读档后仍共享。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; array<int> g;"
+            "public array<int> getg(){ return g; }"
+            "public int main(){ g=array<int>{1,2,3}; return 0; }") && c.BuildProgram(p);
+        Report(built,"c7","build shared container global");
+        if(built)
+        {
+            BytecodeVM vm(&p.bytecode);
+            Report(vm.Execute("p::main",{}),"c7","set global array");
+            Report(vm.Execute("p::getg",{}),"c7","return global array");
+            Report(vm.GetStructHeap().GetLiveCount()==1,"c7","single shared array");
+            std::vector<uint8_t> st;
+            Report(vm.SaveState(st),"c7","SaveState shared array");
+            BytecodeVM vm2(&p.bytecode);
+            const bool loaded=vm2.LoadState(st);
+            Report(loaded,"c7","LoadState shared array",loaded?nullptr:vm2.GetError().c_str());
+            const uint64_t rh=vm2.GetLastResult().ToContainerHandle();
+            const StructHeap::Slot *s=vm2.GetStructHeap().PeekSlot(static_cast<uint32_t>(rh&0xFFFFFFFFu));
+            Report(s && s->refcount==2 && vm2.GetStructHeap().GetLiveCount()==1,"c7","shared array refcount=2 restored");
+        }
+    }
+    {
+        // map 值为 struct 句柄：容器值持 managed 引用，跨 kind 引用图与各自计数保留。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct V{ int x; }"
+            "public map<int,V> main(){ map<int,V> m; m.set(1,V(42)); return m; }") && c.BuildProgram(p);
+        Report(built,"c7","build map-of-struct program");
+        if(built)
+        {
+            BytecodeVM vm(&p.bytecode);
+            Report(vm.Execute("p::main",{}) && vm.GetStructHeap().GetLiveCount()==2,"c7","map-of-struct live=2");
+            std::vector<uint8_t> st;
+            Report(vm.SaveState(st),"c7","SaveState map-of-struct");
+            BytecodeVM vm2(&p.bytecode);
+            const bool loaded=vm2.LoadState(st);
+            Report(loaded && vm2.GetStructHeap().GetLiveCount()==2,"c7","map-of-struct live=2 restored",loaded?nullptr:vm2.GetError().c_str());
+            const HashData *hd=vm2.GetStructHeap().GetMap(vm2.GetLastResult().ToContainerHandle());
+            AstValue o;
+            const bool got=hd && hd->Get(DevilKey::FromValue(AstValue::MakeInt(1)),o);
+            AstValue *f=got?vm2.GetStructHeap().GetFields(o.ToStructHandle()):nullptr;
+            Report(got && f && f[0].ToInt()==42,"c7","struct value in map restored");
+        }
+    }
+    {
+        // 嵌套容器 array<array<int>>：外层 + 两内层（live=3），引用图与各自计数保留。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public array<array<int>> main(){ array<array<int>> n; n.push(array<int>{1,2}); n.push(array<int>{3}); return n; }") && c.BuildProgram(p);
+        Report(built,"c7","build nested array program");
+        if(built)
+        {
+            BytecodeVM vm(&p.bytecode);
+            Report(vm.Execute("p::main",{}) && vm.GetStructHeap().GetLiveCount()==3,"c7","nested array live=3");
+            std::vector<uint8_t> st;
+            Report(vm.SaveState(st),"c7","SaveState nested array");
+            BytecodeVM vm2(&p.bytecode);
+            const bool loaded=vm2.LoadState(st);
+            Report(loaded && vm2.GetStructHeap().GetLiveCount()==3,"c7","nested array live=3 restored",loaded?nullptr:vm2.GetError().c_str());
+            const ArrayData *outer=vm2.GetStructHeap().GetArray(vm2.GetLastResult().ToContainerHandle());
+            const bool ok=outer && outer->Length()==2;
+            const ArrayData *inner=ok?vm2.GetStructHeap().GetArray(outer->data[0].ToContainerHandle()):nullptr;
+            Report(ok && inner && inner->Length()==2 && inner->data[0].ToInt()==1,"c7","nested inner array restored");
+        }
+    }
+    {
+        // 损坏 v3 状态拒绝：悬空容器句柄 / 重复槽 / 非法 kind / native kind / 尾部多余字节。
+        Compiler c; Program p;
+        const bool built=c.AddSource("package p; public int main(){ return 0; }") && c.BuildProgram(p);
+        Report(built,"c7","build corrupt-state base");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            const uint64_t fp=mod.ComputeFingerprint();
+            auto put32=[](std::vector<uint8_t> &v,uint32_t x){const uint8_t *b=reinterpret_cast<const uint8_t *>(&x);v.insert(v.end(),b,b+sizeof(x));};
+            auto put64=[](std::vector<uint8_t> &v,uint64_t x){const uint8_t *b=reinterpret_cast<const uint8_t *>(&x);v.insert(v.end(),b,b+sizeof(x));};
+            auto putstr=[&](std::vector<uint8_t> &v,const std::string &s){put32(v,static_cast<uint32_t>(s.size()));v.insert(v.end(),s.begin(),s.end());};
+            auto header=[&](std::vector<uint8_t> &v){put32(v,0x53434244);put32(v,3);put64(v,fp);put32(v,0);put32(v,0);put32(v,0);};
+            const uint32_t kArray=static_cast<uint32_t>(StructHeap::SlotKind::Array);
+            // 悬空 array 句柄：last_result 指向未记录槽 index=5。
+            std::vector<uint8_t> dangling; header(dangling);
+            put32(dangling,static_cast<uint32_t>(TokenType::Array)); put64(dangling,(uint64_t(1)<<32)|5);
+            put32(dangling,static_cast<uint32_t>(dvsStop)); putstr(dangling,"");
+            put32(dangling,1); put32(dangling,0);put32(dangling,1);put32(dangling,0);put32(dangling,1);put32(dangling,kArray);put32(dangling,0);
+            BytecodeVM v1(&mod);
+            Report(!v1.LoadState(dangling) && v1.GetError().find("dangling")!=std::string::npos,"c7","dangling container handle rejected",v1.GetError().c_str());
+            // 非法 kind（>Set）。
+            std::vector<uint8_t> badkind; header(badkind);
+            put32(badkind,static_cast<uint32_t>(TokenType::Void));
+            put32(badkind,static_cast<uint32_t>(dvsStop)); putstr(badkind,"");
+            put32(badkind,1); put32(badkind,0);put32(badkind,1);put32(badkind,0);put32(badkind,1);put32(badkind,9);put32(badkind,0);
+            BytecodeVM v2(&mod);
+            Report(!v2.LoadState(badkind) && v2.GetError().find("kind")!=std::string::npos,"c7","bad heap kind rejected",v2.GetError().c_str());
+            // native kind（=1）不可出现在状态中。
+            std::vector<uint8_t> nativek; header(nativek);
+            put32(nativek,static_cast<uint32_t>(TokenType::Void));
+            put32(nativek,static_cast<uint32_t>(dvsStop)); putstr(nativek,"");
+            put32(nativek,1); put32(nativek,0);put32(nativek,1);put32(nativek,0);put32(nativek,1);put32(nativek,1);put32(nativek,0);
+            BytecodeVM v3(&mod);
+            Report(!v3.LoadState(nativek),"c7","native kind in state rejected");
+            // 合法 v3 单 array 槽 + 尾部多余字节 → trailing bytes。
+            std::vector<uint8_t> good; header(good);
+            put32(good,static_cast<uint32_t>(TokenType::Void));
+            put32(good,static_cast<uint32_t>(dvsStop)); putstr(good,"");
+            put32(good,1); put32(good,0);put32(good,1);put32(good,0);put32(good,1);put32(good,kArray);put32(good,1);
+            put32(good,static_cast<uint32_t>(TokenType::Int)); put32(good,7);
+            BytecodeVM v4(&mod);
+            Report(v4.LoadState(good) && v4.GetStructHeap().GetLiveCount()==1,"c7","valid v3 array slot loads",v4.GetError().c_str());
+            std::vector<uint8_t> trailing(good); trailing.push_back(0xAB);
+            BytecodeVM v5(&mod);
+            Report(!v5.LoadState(trailing) && v5.GetError().find("trailing")!=std::string::npos,"c7","trailing bytes rejected",v5.GetError().c_str());
+        }
+    }
+
     // ═══ S2：StructHeap 句柄槽表 + 引用计数 + 宿主分配器 ═══
     {
         StructHeap heap;
