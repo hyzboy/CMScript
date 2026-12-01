@@ -870,6 +870,19 @@ namespace hgl::devil
                         const std::string target=nv.ToString();
                         if(!call_target_known(target))
                             return fail(f.name,"call to undeclared target '"+target+"'");
+                        //L2：调用目标可解析时校验参数计数（仅符号表可见的目标无法解析，跳过）。
+                        if(ins.op==OpCode::CallFunc)
+                        {
+                            auto it=functions.find(target);
+                            if(it!=functions.end() && ins.b!=it->second.param_count)
+                                return fail(f.name,"call arg count mismatch for '"+target+"'");
+                        }
+                        else
+                        {
+                            const NativeImport *ni=FindNativeImport(target);
+                            if(ni && ins.b!=static_cast<int32_t>(ni->param_types.size()))
+                                return fail(f.name,"native call arg count mismatch for '"+target+"'");
+                        }
                         break;
                     }
                     case OpCode::LoadGlobal:

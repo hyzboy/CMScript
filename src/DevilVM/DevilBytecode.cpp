@@ -2330,6 +2330,12 @@ namespace hgl::devil
                     error="bytecode call func arg count";
                     return false;
                 }
+                //L2：压帧前校验实参数与形参数一致，防止错误 arity 别名 caller 操作数槽。
+                if(argc!=callee->param_count)
+                {
+                    error="bytecode call func param count mismatch: "+name;
+                    return false;
+                }
 
                 const size_t base=value_stack.size()-static_cast<size_t>(argc);
                 if(callee->local_count>callee->param_count)

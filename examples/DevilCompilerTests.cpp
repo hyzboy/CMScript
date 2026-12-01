@@ -80,6 +80,14 @@ namespace
     int g_p4_ticks=0;
     int HostTick(){ return ++g_p4_ticks; }
 
+    // 阶段5：native 编组回归用宿主函数。
+    int HostTwoStr(const char *a,const char *b){ return static_cast<int>(std::strlen(a)*100+std::strlen(b)); }
+    int HostThreeStr(const char *a,const char *b,const char *c){ return static_cast<int>(std::strlen(a)*10000+std::strlen(b)*100+std::strlen(c)); }
+    double HostMix(int i,const char *s,double f){ return i+static_cast<double>(std::strlen(s))+f; }
+    int HostSum3(int a,int b,int c){ return a+b+c; }
+    bool HostYes(){ return true; }
+    bool HostNo(){ return false; }
+
     // 阶段8：64 位 / double 宿主函数（供 BindNative 绑定，验证宽参数与宽返回）。
     int64_t  HostAdd64(int64_t a,int64_t b){ return a+b; }
     uint64_t HostMul64(uint64_t a,uint64_t b){ return a*b; }
@@ -1733,6 +1741,93 @@ int main()
                 VM vm3; int host3=0;
                 vm3.MapProperty("app::ghost",&host3);
                 Report(!vm3.Load(p5),"p4","Load rejects unknown pre-bound global");
+            }
+        }
+    }
+
+    // ── 阶段5：Native 编组安全（H4 多字符串 / X9 小参数 / L2 arity / F17 bool）──
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package app;"
+            "public native int ts(string a,string b);"
+            "public native int ts3(string a,string b,string c);"
+            "public native double mix(int i,string s,double f);"
+            "public native int sum3(int a,int b,int c);"
+            "public native int twice(int x);"
+            "public native bool yes();"
+            "public native bool no();"
+            "public int two(){ return ts(\"hi\",\"there\"); }"
+            "public int three(){ return ts3(\"a\",\"bb\",\"ccc\"); }"
+            "public double mixed(){ return mix(2,\"abc\",0.5); }"
+            "public int s3(){ return sum3(1,2,3); }"
+            "public int one(){ return twice(5); }"
+            "public int useyes(){ if(yes()) return 1; return 0; }"
+            "public int useno(){ if(no()) return 1; return 0; }") && c.BuildProgram(p);
+        Report(built,"p5","build native marshalling program");
+        if(built)
+        {
+            VM vm; vm.Load(p);
+            Report(vm.BindNative("app::ts",&HostTwoStr),"p5","bind ts");
+            Report(vm.BindNative("app::ts3",&HostThreeStr),"p5","bind ts3");
+            Report(vm.BindNative("app::mix",&HostMix),"p5","bind mix");
+            Report(vm.BindNative("app::sum3",&HostSum3),"p5","bind sum3");
+            Report(vm.BindNative("app::twice",&HostTwice),"p5","bind twice");
+            Report(vm.BindNative("app::yes",&HostYes),"p5","bind yes");
+            Report(vm.BindNative("app::no",&HostNo),"p5","bind no");
+            Context *ctx=vm.CreateContext();
+            Report(ctx->Call("app::two").ToInt()==205,"p5","H4 dual short SSO strings");
+            Report(ctx->Call("app::three").ToInt()==10203,"p5","H4 triple strings");
+            Report(ctx->Call("app::mixed").ToDouble()==5.5,"p5","H4 mixed int/string/double");
+            Report(ctx->Call("app::s3").ToInt()==6,"p5","X9 three int params");
+            Report(ctx->Call("app::one").ToInt()==10,"p5","X9 single int param");
+            Report(ctx->Call("app::useyes").ToInt()==1,"p5","F17 native bool true");
+            Report(ctx->Call("app::useno").ToInt()==0,"p5","F17 native bool false");
+            delete ctx;
+        }
+
+        // L2：CallFunc arity 不符 → Verify 拒绝；绕过 Verify 直接 Execute 受控报错
+        {
+            Compiler c2; Program p2;
+            const bool built2=c2.AddSource(
+                "package app; public int callee(int x){ return x; } public int caller(){ return callee(1); }") && c2.BuildProgram(p2);
+            Report(built2,"p5","build arity victim program");
+            if(built2)
+            {
+                BytecodeFunction *fn=p2.bytecode.GetFunction("app::caller");
+                Report(fn!=nullptr,"p5","locate caller");
+                if(fn)
+                {
+                    bool patched=false;
+                    for(auto &ins:fn->code)
+                        if(ins.op==OpCode::CallFunc){ ins.b=0; patched=true; }
+                    Report(patched,"p5","patch CallFunc argc");
+                    std::string err;
+                    Report(!p2.bytecode.Verify(err),"p5","Verify rejects CallFunc arity");
+                    BytecodeVM vm(&p2.bytecode);
+                    Report(!vm.Execute("app::caller",{}),"p5","Execute rejects CallFunc arity");
+                    Report(vm.GetError().find("param count mismatch")!=std::string::npos,"p5","CallFunc arity error message",vm.GetError().c_str());
+                }
+            }
+        }
+
+        // L2：CallNative arity 不符 → Verify 拒绝
+        {
+            Compiler c3; Program p3;
+            const bool built3=c3.AddSource(
+                "package app; public native int twice(int x); public int caller(){ return twice(3); }") && c3.BuildProgram(p3);
+            Report(built3,"p5","build native arity victim");
+            if(built3)
+            {
+                BytecodeFunction *fn=p3.bytecode.GetFunction("app::caller");
+                Report(fn!=nullptr,"p5","locate native caller");
+                if(fn)
+                {
+                    for(auto &ins:fn->code)
+                        if(ins.op==OpCode::CallNative) ins.b=2;
+                    std::string err;
+                    Report(!p3.bytecode.Verify(err),"p5","Verify rejects CallNative arity");
+                }
             }
         }
     }

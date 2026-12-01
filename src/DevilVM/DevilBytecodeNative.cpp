@@ -1,6 +1,7 @@
 ﻿#include <hgl/devil/DevilBytecode.h>
 #include <hgl/devil/DevilModule.h>
 #include "DevilCommand.h"
+#include <algorithm>
 
 namespace hgl::devil
 {
@@ -56,7 +57,13 @@ namespace hgl::devil
 
         const size_t has_base=map->base?1u:0u;
         const size_t total_count=param_count+has_base;
-        std::vector<SystemFuncParam> params(total_count);
+        //X9：CallX64 汇编无条件读取 4 个参数槽（32 字节），不足 4 个也按 4 个分配并补零，
+        //避免 1–3 参数 native 的堆越界读；param_size 仍按实际参数字节数传递。
+        std::vector<SystemFuncParam> params(std::max<size_t>(4,total_count));
+
+        //H4：string_list 为 vector，扩容会移动早期元素，SSO 短串缓冲区随之失效。
+        //打包前一次性预留全部字符串容量，杜绝循环内扩容导致的悬垂指针。
+        string_list.reserve(string_list.size()+param_count);
 
         size_t offset=0;
         if(map->base)

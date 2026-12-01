@@ -38,7 +38,8 @@ namespace devil
         switch(result)
         {
             case TokenType::Bool:
-                *static_cast<bool *>(return_result)=(r!=nullptr);
+                //F17：x64 ABI 仅保证 AL 有效，RAX 高位未定义；只取低 8 位判定。
+                *static_cast<bool *>(return_result)=(static_cast<uint8_t>(reinterpret_cast<uintptr_t>(r))!=0);
                 break;
 
             case TokenType::Int:
