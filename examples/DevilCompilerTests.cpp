@@ -3172,6 +3172,194 @@ int main()
         Report(loaded,"c5","VM.Load(Program) copies map registry");
     }
 
+    // ═══ C6：set<T> 运行时执行 ═══
+    {
+        // add / has / length。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ set<int> s; s.add(1); s.add(2); return s.length(); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==2,"c6","set add/length",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"c6","set freed on frame pop");
+    }
+    {
+        // add 去重：重复返回 false（非新插入），长度不变。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ set<int> s; s.add(5); if(s.add(5)) return 99; return s.length(); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==1,"c6","set add dedup rejects duplicate",vm.GetError().c_str());
+    }
+    {
+        // add 新插入返回 true。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ set<int> s; return s.add(1); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==1,"c6","set add new returns true",vm.GetError().c_str());
+    }
+    {
+        // has 命中 / 未命中。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ set<int> s; s.add(3); if(s.has(3)) return 1; return 0; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==1,"c6","set has hit",vm.GetError().c_str());
+    }
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ set<int> s; s.add(3); return s.has(4); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==0,"c6","set has miss",vm.GetError().c_str());
+    }
+    {
+        // remove 命中：返回 true 且长度归零。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ set<int> s; s.add(3); if(s.remove(3)) return s.length(); return 99; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==0,"c6","set remove hit empties",vm.GetError().c_str());
+    }
+    {
+        // remove 未命中返回 false。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ set<int> s; return s.remove(9); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==0,"c6","set remove miss",vm.GetError().c_str());
+    }
+    {
+        // keys() 快照长度（array<int>）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ set<int> s; s.add(1); s.add(2); s.add(3); array<int> k=s.keys(); return k.length(); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==3,"c6","set keys snapshot length",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"c6","set keys snapshot freed");
+    }
+    {
+        // keys() 求和（顺序无关）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; int sumkeys(array<int> ks){ int s=0; for(int i=0;i<ks.length();i=i+1){ s=s+ks[i]; } return s; }"
+            "public int main(){ set<int> s; s.add(1); s.add(2); s.add(3); return sumkeys(s.keys()); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==6,"c6","set keys sum",vm.GetError().c_str());
+    }
+    {
+        // 空 set keys 快照。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ set<int> s; array<int> k=s.keys(); return k.length(); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==0,"c6","empty set keys snapshot",vm.GetError().c_str());
+    }
+    {
+        // set<string>。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ set<string> s; s.add(\"a\"); s.add(\"b\"); return s.length(); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==2,"c6","string set length",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"c6","string set freed");
+    }
+    {
+        // clear。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ set<int> s; s.add(1); s.clear(); return s.length(); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==0,"c6","set clear empties",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"c6","cleared set freed");
+    }
+    {
+        // 引用传参。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; int cnt(set<int> s){ return s.length(); }"
+            "public int main(){ set<int> s; s.add(1); s.add(2); return cnt(s); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==2,"c6","set by-ref arg executes",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"c6","by-ref set freed");
+    }
+    {
+        // 容器签名禁 fast 路径。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ set<int> s; return 0; }") && c.BuildProgram(p);
+        const BytecodeFunction *f=built?p.bytecode.GetFunction("p::main"):nullptr;
+        Report(f && f->struct_signature && !f->fast_int && !f->fast_float,"c6","set local disables fast path");
+    }
+    {
+        // 全局 set 槽：持有 live=1；重复 Execute 仍 live=1。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; set<int> g; public int main(){ g.add(1); return g.length(); }") && c.BuildProgram(p);
+        if(built)
+        {
+            BytecodeVM vm(&p.bytecode);
+            const bool r1=vm.Execute("p::main",{});
+            Report(r1 && vm.GetLastResult().ToInt()==1 && vm.GetStructHeap().GetLiveCount()==1,
+                   "c6","global set store retains",vm.GetError().c_str());
+            const bool r2=vm.Execute("p::main",{});
+            Report(r2 && vm.GetStructHeap().GetLiveCount()==1,"c6","global set re-execute stable");
+        }
+        else
+            Report(false,"c6","global set decl builds");
+    }
+    {
+        // 槽位上限：cap=1 第二个 NewSet 失败 → 受控错误。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ set<int> a; set<int> b; return 0; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        vm.GetStructHeap().SetCapSlots(1);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(!ran && vm.GetError().find("set allocation failed")!=std::string::npos,
+               "c6","set cap-slots exhaustion controlled error",vm.GetError().c_str());
+    }
+    {
+        // 宿主返回 set + DevilSetRef 按句柄读取。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public set<int> make(){ set<int> s; s.add(7); return s; }") && c.BuildProgram(p);
+        if(built)
+        {
+            BytecodeVM vm(&p.bytecode);
+            const bool ran=vm.Execute("p::make",{});
+            const AstValue r=vm.GetLastResult();
+            DevilSetRef ref(r.ToContainerHandle(),&vm.GetStructHeap());
+            const bool has=ref.IsValid() && ref.Data()->Has(DevilKey::FromValue(AstValue::MakeInt(7)));
+            Report(ran && r.type==TokenType::Set && ref.Length()==1 && has,
+                   "c6","host DevilSetRef reads returned set",vm.GetError().c_str());
+        }
+        else
+            Report(false,"c6","set return func builds");
+    }
+    {
+        // VM.Load(Program) 复制 set 容器注册表。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ set<int> s; s.add(1); return s.length(); }") && c.BuildProgram(p);
+        VM vm;
+        const bool loaded=built && vm.Load(p);
+        Report(loaded,"c6","VM.Load(Program) copies set registry");
+    }
+
     // ═══ S2：StructHeap 句柄槽表 + 引用计数 + 宿主分配器 ═══
     {
         StructHeap heap;

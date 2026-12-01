@@ -2610,6 +2610,121 @@ namespace hgl::devil
                 return true;
             }
 
+            case OpCode::NewSet:
+            {
+                if(!module){error="bytecode module not set";return false;}
+                const ContainerTypeDef *cd=module->GetContainerTypeById(ins.a);
+                if(!cd){error="bytecode new set unknown type id";return false;}
+                if(cd->kind!=ContainerKind::Set){error="bytecode new set on non-set type";return false;}
+                const uint64_t handle=struct_heap.AllocSet(ins.a);
+                if(handle==0){error="bytecode set allocation failed";return false;}
+                value_stack.push_back(AstValue::MakeSet(handle));   // AllocSet 已置 refcount=1
+                return true;
+            }
+
+            case OpCode::SetLen:
+            {
+                bool ok=false;
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){error="bytecode set length underflow";return false;}
+                HashData *hd=struct_heap.GetSet(hv.ToContainerHandle());
+                if(!hd){ReleaseVal(hv);error="bytecode set length invalid handle";return false;}
+                value_stack.push_back(AstValue::MakeInt(static_cast<int32_t>(hd->Length())));
+                ReleaseVal(hv);
+                return true;
+            }
+
+            case OpCode::SetAdd:
+            {
+                bool ok=false;
+                AstValue kv=PopValue(value_stack,ok);
+                if(!ok){error="bytecode set add key underflow";return false;}
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){ReleaseVal(kv);error="bytecode set add handle underflow";return false;}
+                HashData *hd=struct_heap.GetSet(hv.ToContainerHandle());
+                if(!hd){ReleaseVal(kv);ReleaseVal(hv);error="bytecode set add invalid handle";return false;}
+                value_stack.push_back(AstValue::MakeBool(hd->Add(DevilKey::FromValue(kv))));   // 是否新插入
+                ReleaseVal(kv);
+                ReleaseVal(hv);
+                return true;
+            }
+
+            case OpCode::SetHas:
+            {
+                bool ok=false;
+                AstValue kv=PopValue(value_stack,ok);
+                if(!ok){error="bytecode set has key underflow";return false;}
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){ReleaseVal(kv);error="bytecode set has handle underflow";return false;}
+                HashData *hd=struct_heap.GetSet(hv.ToContainerHandle());
+                if(!hd){ReleaseVal(kv);ReleaseVal(hv);error="bytecode set has invalid handle";return false;}
+                value_stack.push_back(AstValue::MakeBool(hd->Has(DevilKey::FromValue(kv))));
+                ReleaseVal(kv);
+                ReleaseVal(hv);
+                return true;
+            }
+
+            case OpCode::SetRemove:
+            {
+                bool ok=false;
+                AstValue kv=PopValue(value_stack,ok);
+                if(!ok){error="bytecode set remove key underflow";return false;}
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){ReleaseVal(kv);error="bytecode set remove handle underflow";return false;}
+                HashData *hd=struct_heap.GetSet(hv.ToContainerHandle());
+                if(!hd){ReleaseVal(kv);ReleaseVal(hv);error="bytecode set remove invalid handle";return false;}
+                value_stack.push_back(AstValue::MakeBool(hd->Remove(DevilKey::FromValue(kv))));
+                ReleaseVal(kv);
+                ReleaseVal(hv);
+                return true;
+            }
+
+            case OpCode::SetClear:
+            {
+                bool ok=false;
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){error="bytecode set clear underflow";return false;}
+                HashData *hd=struct_heap.GetSet(hv.ToContainerHandle());
+                if(!hd){ReleaseVal(hv);error="bytecode set clear invalid handle";return false;}
+                hd->Clear();
+                value_stack.push_back(AstValue::MakeVoid());
+                ReleaseVal(hv);
+                return true;
+            }
+
+            case OpCode::SetKeys:
+            {
+                bool ok=false;
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){error="bytecode set keys underflow";return false;}
+                HashData *hd=struct_heap.GetSet(hv.ToContainerHandle());
+                if(!hd){ReleaseVal(hv);error="bytecode set keys invalid handle";return false;}
+                if(!module){ReleaseVal(hv);error="bytecode module not set";return false;}
+                const ContainerTypeDef *cd=module->GetContainerTypeById(ins.a);
+                if(!cd||cd->kind!=ContainerKind::Array){ReleaseVal(hv);error="bytecode set keys unknown array type";return false;}
+                const uint64_t ah=struct_heap.AllocArray(ins.a);
+                if(ah==0){ReleaseVal(hv);error="bytecode set keys allocation failed";return false;}
+                ArrayData *ad=struct_heap.GetArray(ah);
+                const size_t cap=hd->BucketCount();
+                for(size_t i=0;i<cap;++i)
+                {
+                    const HashData::Bucket *b=hd->GetBucket(i);
+                    if(b&&b->state==1)
+                    {
+                        if(!ad->Push(KeyToValue(b->key)))   // 元素为标量/string；失败仅 OOM（Push 已释放入参）
+                        {
+                            struct_heap.Release(ah);        // 释放半成品快照（refcount 1→0）
+                            ReleaseVal(hv);
+                            error="bytecode set keys push failed";
+                            return false;
+                        }
+                    }
+                }
+                value_stack.push_back(AstValue::MakeArray(ah));   // 快照数组 refcount=1，不 retain
+                ReleaseVal(hv);
+                return true;
+            }
+
             case OpCode::AddLocalConst:
             case OpCode::SubLocalConst:
             case OpCode::MulLocalConst:
