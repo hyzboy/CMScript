@@ -359,9 +359,12 @@ namespace hgl::devil
         // 无待执行帧返回 false + error；fast 路径自包含不产生持久帧，续跑一律走通用路径。
         bool Resume();
 
-        // 阶段10：执行状态保存/恢复（DBCS v1，独立于模块格式 DBCM v4）。
+        // 阶段10/S6：执行状态保存/恢复（DBCS v2，独立于模块格式 DBCM v4）。
         // SaveState 要求瞬态实参缓冲为空（指令边界保存点）；帧函数按限定名保存。
-        // LoadState 校验程序指纹并按限定名重解析帧函数；native 绑定与宿主全局由宿主另行重建。
+        // v2 增 struct heap 段：live managed 槽按原 index/generation 精确重建（句柄无需重映射），
+        // 引用计数与嵌套引用图完整保留。native 实例（宿主指针）不可序列化：存在 live native 槽时
+        // SaveState 返回 false；LoadState 校验程序指纹/句柄完整性并按限定名重解析帧函数，
+        // native 绑定与宿主全局由宿主另行重建。
         bool SaveState(std::vector<uint8_t> &) const;
         bool LoadState(const std::vector<uint8_t> &);
     };

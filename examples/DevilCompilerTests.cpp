@@ -908,7 +908,7 @@ int main()
         {"package app; int g=1;","package app; int g=2; public int main(){ return g; }"},
         false,"duplicate");
 
-    // ── 阶段10：VM 状态保存/恢复（DBCS v1）─────────────────────────────────
+    // ── 阶段10/S6：VM 状态保存/恢复（DBCS v2，含 struct heap 段）──────────────
 
     // Stop 状态往返：全局当前值 + last_result 恢复到全新 VM
     {
@@ -1011,18 +1011,19 @@ int main()
             std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
             BytecodeModule mod; mod.Deserialize(bytes);
 
-            // DBCS v1 kickoff：main 帧 pc=0/base=0，空值栈（编码与 SaveState 布局一致）
+            // DBCS v2 kickoff：main 帧 pc=0/base=0，空值栈/空堆（编码与 SaveState 布局一致）
             std::vector<uint8_t> kick;
             auto put32=[&](uint32_t v){const uint8_t *b=reinterpret_cast<const uint8_t *>(&v);kick.insert(kick.end(),b,b+sizeof(v));};
             auto put64=[&](uint64_t v){const uint8_t *b=reinterpret_cast<const uint8_t *>(&v);kick.insert(kick.end(),b,b+sizeof(v));};
             auto putstr=[&](const std::string &s){put32(static_cast<uint32_t>(s.size()));kick.insert(kick.end(),s.begin(),s.end());};
-            put32(0x53434244); put32(1); put64(mod.ComputeFingerprint());
+            put32(0x53434244); put32(2); put64(mod.ComputeFingerprint());
             put32(0);                                            // value_stack count
             put32(1); putstr("app::main"); put64(0); put64(0);   // callstack: main@pc=0
             put32(0);                                            // global_values count（无全局）
             put32(static_cast<uint32_t>(TokenType::Void));       // last_result=Void
             put32(static_cast<uint32_t>(dvsPause));              // VMState
             putstr("");                                          // error
+            put32(0);                                            // struct heap count（无实例）
 
             BytecodeVM vm(&mod);
             const bool kicked=vm.LoadState(kick);
@@ -1696,18 +1697,19 @@ int main()
                 BytecodeModule mod; mod.Deserialize(bytes);
                 Report(BindNative(mod,"app::tick",&HostTick),"p4","bind tick native");
 
-                // DBCS v1 kickoff：main@pc=0，空值栈/无全局（布局与 SaveState 一致）
+                // DBCS v2 kickoff：main@pc=0，空值栈/无全局/空堆（布局与 SaveState 一致）
                 std::vector<uint8_t> kick;
                 auto put32=[&](uint32_t v){const uint8_t *b=reinterpret_cast<const uint8_t *>(&v);kick.insert(kick.end(),b,b+sizeof(v));};
                 auto put64=[&](uint64_t v){const uint8_t *b=reinterpret_cast<const uint8_t *>(&v);kick.insert(kick.end(),b,b+sizeof(v));};
                 auto putstr=[&](const std::string &s){put32(static_cast<uint32_t>(s.size()));kick.insert(kick.end(),s.begin(),s.end());};
-                put32(0x53434244); put32(1); put64(mod.ComputeFingerprint());
+                put32(0x53434244); put32(2); put64(mod.ComputeFingerprint());
                 put32(0);                                            // value_stack count
                 put32(1); putstr("app::main"); put64(0); put64(0);   // callstack: main@pc=0
                 put32(0);                                            // global_values count
                 put32(static_cast<uint32_t>(TokenType::Void));       // last_result
                 put32(static_cast<uint32_t>(dvsPause));              // VMState
                 putstr("");                                          // error
+                put32(0);                                            // struct heap count
 
                 BytecodeVM vm(&mod);
                 Report(vm.LoadState(kick),"p4","kickoff load",vm.GetError().c_str());
@@ -2808,6 +2810,190 @@ int main()
             Report(mod.BindNativeStruct("p::NoSuch",MakeVecInfo())<0,"s5","bind unknown struct rejected");
         }
         else Report(false,"s5","build unknown struct bind");
+    }
+
+    // ═══ S6：DBCS v2 状态序列化——struct heap 段（运行级）═══
+    // managed 槽按原 index/generation 精确重建，句柄无需重映射；引用计数与嵌套引用图完整保留。
+    // native 实例（宿主指针）不可序列化：存在 live native 槽时 SaveState 拒绝。
+    {
+        // 返回 struct：last_result 持句柄（live=1）→ 存档 → 全新 VM 读档，字段值/句柄/计数保留。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct V{ int x; int y; int z; }"
+            "public V main(){ return V(1,2,3); }") && c.BuildProgram(p);
+        Report(built,"s6","build returned-struct program");
+        if(built)
+        {
+            BytecodeVM vm(&p.bytecode);
+            Report(vm.Execute("p::main",{}) && vm.GetStructHeap().GetLiveCount()==1,"s6","execute leaves live result");
+            std::vector<uint8_t> st;
+            Report(vm.SaveState(st),"s6","SaveState with managed heap");
+            BytecodeVM vm2(&p.bytecode);
+            const bool loaded=vm2.LoadState(st);
+            Report(loaded,"s6","LoadState managed heap",loaded?nullptr:vm2.GetError().c_str());
+            Report(vm2.GetStructHeap().GetLiveCount()==1,"s6","live count restored");
+            const uint64_t h=vm2.GetLastResult().ToStructHandle();
+            AstValue *f=vm2.GetStructHeap().GetFields(h);
+            Report(f && f[0].ToInt()==1 && f[1].ToInt()==2 && f[2].ToInt()==3,"s6","field values restored");
+            const StructHeap::Slot *s=vm2.GetStructHeap().PeekSlot(static_cast<uint32_t>(h&0xFFFFFFFFu));
+            Report(s && s->live && s->refcount==1,"s6","result refcount restored");
+            Report(vm2.Execute("p::main",{}) && vm2.GetStructHeap().GetLiveCount()==1,"s6","re-execute after restore stable");
+        }
+    }
+    {
+        // 引用共享跨存档：全局 g 与 last_result 同指一实例（refcount=2），读档后仍共享。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct V{ int x; int y; int z; } V g;"
+            "public V getg(){ return g; }"
+            "public int main(){ g=V(4,5,6); return 0; }") && c.BuildProgram(p);
+        Report(built,"s6","build shared-global program");
+        if(built)
+        {
+            BytecodeVM vm(&p.bytecode);
+            Report(vm.Execute("p::main",{}),"s6","set global struct");
+            Report(vm.Execute("p::getg",{}),"s6","return global struct");
+            Report(vm.GetStructHeap().GetLiveCount()==1,"s6","single shared instance");
+            std::vector<uint8_t> st;
+            Report(vm.SaveState(st),"s6","SaveState shared instance");
+            BytecodeVM vm2(&p.bytecode);
+            const bool loaded=vm2.LoadState(st);
+            Report(loaded,"s6","LoadState shared instance",loaded?nullptr:vm2.GetError().c_str());
+            const uint64_t rh=vm2.GetLastResult().ToStructHandle();
+            const StructHeap::Slot *s=vm2.GetStructHeap().PeekSlot(static_cast<uint32_t>(rh&0xFFFFFFFFu));
+            Report(s && s->refcount==2,"s6","shared refcount=2 restored");
+            Report(vm2.GetStructHeap().GetLiveCount()==1,"s6","shared live count=1 restored");
+            AstValue *f=vm2.GetStructHeap().GetFields(rh);
+            if(f)f[0]=AstValue::MakeInt(99);
+            const bool got=vm2.Execute("p::getg",{});
+            AstValue *gf=vm2.GetStructHeap().GetFields(vm2.GetLastResult().ToStructHandle());
+            Report(got && gf && gf[0].ToInt()==99,"s6","reference sharing preserved across restore");
+        }
+    }
+    {
+        // 嵌套 struct：Out 持 In 句柄（live=2）→ 存档读档，引用图与各自计数保留。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct In{ int a; } struct Out{ In inner; }"
+            "public Out main(){ return Out(In(5)); }") && c.BuildProgram(p);
+        Report(built,"s6","build nested-struct program");
+        if(built)
+        {
+            BytecodeVM vm(&p.bytecode);
+            Report(vm.Execute("p::main",{}) && vm.GetStructHeap().GetLiveCount()==2,"s6","nested execute live=2");
+            std::vector<uint8_t> st;
+            Report(vm.SaveState(st),"s6","SaveState nested heap");
+            BytecodeVM vm2(&p.bytecode);
+            const bool loaded=vm2.LoadState(st);
+            Report(loaded,"s6","LoadState nested heap",loaded?nullptr:vm2.GetError().c_str());
+            Report(vm2.GetStructHeap().GetLiveCount()==2,"s6","nested live=2 restored");
+            AstValue *of=vm2.GetStructHeap().GetFields(vm2.GetLastResult().ToStructHandle());
+            const uint64_t ih=of?of[0].ToStructHandle():0;
+            AstValue *inf=vm2.GetStructHeap().GetFields(ih);
+            Report(inf && inf[0].ToInt()==5,"s6","nested inner field restored");
+            const StructHeap::Slot *is=vm2.GetStructHeap().PeekSlot(static_cast<uint32_t>(ih&0xFFFFFFFFu));
+            Report(is && is->refcount==1,"s6","inner refcount restored");
+        }
+    }
+    {
+        // 执行中途 struct 局部在栈：kickoff→Step 至实例存活→SaveState→全新 VM 续跑得正确结果并回收。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct V{ int x; int y; int z; }"
+            "public int main(){ V v=V(1,2,3); v.y=9; return v.y; }") && c.BuildProgram(p);
+        Report(built,"s6","build mid-exec struct program");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            std::vector<uint8_t> kick;
+            auto put32=[&](uint32_t v){const uint8_t *b=reinterpret_cast<const uint8_t *>(&v);kick.insert(kick.end(),b,b+sizeof(v));};
+            auto put64=[&](uint64_t v){const uint8_t *b=reinterpret_cast<const uint8_t *>(&v);kick.insert(kick.end(),b,b+sizeof(v));};
+            auto putstr=[&](const std::string &s){put32(static_cast<uint32_t>(s.size()));kick.insert(kick.end(),s.begin(),s.end());};
+            put32(0x53434244); put32(2); put64(mod.ComputeFingerprint());
+            put32(3); put32(static_cast<uint32_t>(TokenType::Void)); put32(static_cast<uint32_t>(TokenType::Void)); put32(static_cast<uint32_t>(TokenType::Void));   // value_stack：预留 main 的 3 个局部槽
+            put32(1); putstr("p::main"); put64(0); put64(0);           // callstack：1 帧 pc=0 base=0
+            put32(0);                                                  // global_count=0
+            put32(static_cast<uint32_t>(TokenType::Void));             // last_result=Void
+            put32(static_cast<uint32_t>(dvsPause)); putstr(""); put32(0);
+            BytecodeVM vm(&mod);
+            Report(vm.LoadState(kick),"s6","mid-exec struct kickoff load",vm.GetError().c_str());
+            while(vm.GetStructHeap().GetLiveCount()==0 && vm.Step()){}
+            Report(vm.GetStructHeap().GetLiveCount()==1,"s6","stepped to live struct local");
+            std::vector<uint8_t> mid;
+            Report(vm.SaveState(mid),"s6","mid-exec struct SaveState");
+            BytecodeModule mod2; mod2.Deserialize(bytes);
+            BytecodeVM vm2(&mod2);
+            const bool loaded=vm2.LoadState(mid);
+            Report(loaded,"s6","mid-exec struct LoadState",loaded?nullptr:vm2.GetError().c_str());
+            Report(vm2.GetStructHeap().GetLiveCount()==1,"s6","mid-exec live restored");
+            int guard=0; while(vm2.Step()){ if(++guard>1000){ Report(false,"s6","mid-exec resume runaway",vm2.GetError().c_str()); break; } }
+            Report(vm2.GetError().empty() && vm2.GetLastResult().ToInt()==9,"s6","mid-exec struct resume result",vm2.GetError().c_str());
+            Report(vm2.GetStructHeap().GetLiveCount()==0,"s6","mid-exec struct freed after resume");
+        }
+    }
+    {
+        // native 实例不可序列化：返回 native struct（last_result 为 native 槽）→ SaveState 拒绝。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct NVec{ int x; int y; }"
+            "native NVec make_vec(int a,int b);"
+            "public NVec main(){ return make_vec(1,2); }") && c.BuildProgram(p);
+        Report(built,"s6","build native-return program");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            Report(mod.BindNativeStruct("p::NVec",MakeVecInfo())>=0,"s6","bind NVec for state test");
+            Report(BindNative(mod,"p::make_vec",&HostMakeVec),"s6","bind make_vec for state test");
+            BytecodeVM vm(&mod);
+            Report(vm.Execute("p::main",{}) && vm.GetStructHeap().GetLiveCount()==1,"s6","native result live");
+            std::vector<uint8_t> st;
+            Report(!vm.SaveState(st),"s6","SaveState rejected with live native slot");
+        }
+    }
+    {
+        // 损坏 heap 段拒绝：手工构造指纹一致但句柄悬空/槽索引重复/截断的状态。
+        Compiler c; Program p;
+        const bool built=c.AddSource("package p; public int main(){ return 0; }") && c.BuildProgram(p);
+        Report(built,"s6","build corrupt-state base program");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            const uint64_t fp=mod.ComputeFingerprint();
+            auto put32=[](std::vector<uint8_t> &v,uint32_t x){const uint8_t *b=reinterpret_cast<const uint8_t *>(&x);v.insert(v.end(),b,b+sizeof(x));};
+            auto put64=[](std::vector<uint8_t> &v,uint64_t x){const uint8_t *b=reinterpret_cast<const uint8_t *>(&x);v.insert(v.end(),b,b+sizeof(x));};
+            auto putstr=[&](std::vector<uint8_t> &v,const std::string &s){put32(v,static_cast<uint32_t>(s.size()));v.insert(v.end(),s.begin(),s.end());};
+            auto header=[&](std::vector<uint8_t> &v){put32(v,0x53434244);put32(v,2);put64(v,fp);put32(v,0);put32(v,0);put32(v,0);};
+            // 悬空句柄：last_result 指向未记录的槽 index=5。
+            std::vector<uint8_t> dangling; header(dangling);
+            put32(dangling,static_cast<uint32_t>(TokenType::Struct)); put64(dangling,(uint64_t(1)<<32)|5);
+            put32(dangling,static_cast<uint32_t>(dvsStop)); putstr(dangling,"");
+            put32(dangling,1); put32(dangling,0); put32(dangling,1); put32(dangling,0); put32(dangling,1); put32(dangling,0);
+            BytecodeVM v1(&mod);
+            Report(!v1.LoadState(dangling) && v1.GetError().find("dangling")!=std::string::npos,"s6","dangling struct handle rejected",v1.GetError().c_str());
+            // 重复槽索引：heap_count=2 但两槽同 index=0。
+            std::vector<uint8_t> dup; header(dup);
+            put32(dup,static_cast<uint32_t>(TokenType::Void));
+            put32(dup,static_cast<uint32_t>(dvsStop)); putstr(dup,"");
+            put32(dup,2);
+            put32(dup,0);put32(dup,1);put32(dup,0);put32(dup,1);put32(dup,0);
+            put32(dup,0);put32(dup,1);put32(dup,0);put32(dup,1);put32(dup,0);
+            BytecodeVM v2(&mod);
+            Report(!v2.LoadState(dup) && v2.GetError().find("duplicate")!=std::string::npos,"s6","duplicate heap slot rejected",v2.GetError().c_str());
+            // 截断 heap 段：合法单槽状态砍掉尾部字段字节。
+            std::vector<uint8_t> good; header(good);
+            put32(good,static_cast<uint32_t>(TokenType::Void));
+            put32(good,static_cast<uint32_t>(dvsStop)); putstr(good,"");
+            put32(good,1); put32(good,0);put32(good,1);put32(good,0);put32(good,1);put32(good,1);
+            put32(good,static_cast<uint32_t>(TokenType::Int)); put32(good,7);
+            std::vector<uint8_t> cut(good.begin(),good.end()-2);
+            BytecodeVM v3(&mod);
+            Report(!v3.LoadState(cut),"s6","truncated heap segment rejected");
+            BytecodeVM v4(&mod);
+            Report(v4.LoadState(good) && v4.GetStructHeap().GetLiveCount()==1,"s6","valid single-slot heap loads",v4.GetError().c_str());
+        }
     }
 
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;

@@ -10,6 +10,11 @@ namespace hgl::devil
 
     StructHeap::~StructHeap()
     {
+        ClearForRestore();
+    }
+
+    void StructHeap::ClearForRestore()
+    {
         // 整体销毁：逐槽释放实例内存（不递归 Release，嵌套句柄指向同堆其它槽，各自独立回收）。
         for(uint32_t i=0;i<slots.size();++i)
         {
@@ -31,7 +36,56 @@ namespace hgl::devil
             }
             s.live=false;
         }
+        slots.clear();
+        free_list.clear();
         live_count=0;
+    }
+
+    bool StructHeap::RestoreManaged(uint32_t index,uint32_t generation,uint32_t type_id,uint32_t refcount,
+                                    int32_t field_count,const AstValue *fields)
+    {
+        if(field_count<0||generation==0)return false;
+        if(live_count>=cap_slots)return false;
+        if(index>=slots.size())slots.resize(static_cast<size_t>(index)+1);
+        Slot &s=slots[index];
+        if(s.live)return false;   // 槽须为空（ClearForRestore 后重建）
+        s.type_id=type_id;
+        s.kind=SlotKind::Managed;
+        s.generation=generation;
+        s.refcount=refcount;
+        s.field_count=field_count;
+        s.mark=0;
+        s.native_deleter=nullptr;
+        s.live=true;
+        if(field_count>0)
+        {
+            void *mem=Allocator()->Alloc(sizeof(AstValue)*static_cast<size_t>(field_count));
+            if(!mem)
+            {
+                s.fields=nullptr;
+                s.live=false;
+                s.refcount=0;
+                s.field_count=0;
+                return false;
+            }
+            s.fields=static_cast<AstValue *>(mem);
+            for(int32_t f=0;f<field_count;++f)
+            {
+                new(&s.fields[f])AstValue();
+                if(fields)s.fields[f]=fields[f];   // 深拷贝 string；句柄按整数拷贝，不 retain
+            }
+        }
+        else
+            s.fields=nullptr;
+        ++live_count;
+        return true;
+    }
+
+    void StructHeap::FinishRestore()
+    {
+        free_list.clear();
+        for(uint32_t i=0;i<slots.size();++i)
+            if(!slots[i].live)free_list.push_back(i);
     }
 
     uint32_t StructHeap::AcquireSlot()

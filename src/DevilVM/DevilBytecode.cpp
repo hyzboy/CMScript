@@ -2829,16 +2829,21 @@ namespace hgl::devil
     }
 
     // ── 阶段10：执行状态保存/恢复 ─────────────────────────────────────────
-    // DBCS v1 布局（独立于模块格式 DBCM v4）：
-    //   header: magic(u32 'DBCS') + version(u32=1) + program fingerprint(u64)
+    // DBCS v2 布局（独立于模块格式 DBCM v4）：
+    //   header: magic(u32 'DBCS') + version(u32=2) + program fingerprint(u64)
     //   [1] value_stack:  count(u32) + WriteValue*
     //   [2] callstack:    count(u32) + {函数限定名(string), pc(u64), base(u64)}*
     //   [3] global_values: count(u32) + WriteValue*（脚本侧全局快照；宿主绑定全局归宿主）
     //   [4] last_result:  WriteValue
     //   [5] VMState:      u32（保存点只可能 Pause/Stop：有帧=Pause，无帧=Stop）
     //   [6] error:        string
+    //   [7] struct heap:  count(u32) + {index(u32),generation(u32),type_id(u32),refcount(u32),
+    //                     field_count(i32), WriteValue*}*（仅 live managed 槽；按原 index/generation
+    //                     精确重建，句柄无需重映射）。struct 值在 [1]/[3]/[4] 经 WriteValue 写完整 u64 句柄。
     // 不保存：module/Frame.func 指针（按限定名重解析）、native 绑定（宿主重绑）、
     // arg_buffer/string_list（瞬态）、fast_* 标志（Deserialize 重算）。
+    // S6 限制：native 实例（宿主指针）不可序列化——存在任何 live native 槽时 SaveState 返回 false，
+    // 宿主须在无 native 实例的保存点存档，LoadState 后重新绑定/重建 native 对象。
 
     bool BytecodeVM::SaveState(std::vector<uint8_t> &out_data) const
     {
@@ -2855,9 +2860,33 @@ namespace hgl::devil
         if(fingerprint==0)
             return false;
 
+        // [7] 预扫描：收集 live managed 槽；任何 live native 槽 → 拒绝（宿主指针不可持久化）。
+        std::vector<uint32_t> live_managed;
+        for(uint32_t i=0;i<struct_heap.GetSlotCount();++i)
+        {
+            const StructHeap::Slot *s=struct_heap.PeekSlot(i);
+            if(!s||!s->live)continue;
+            if(s->kind!=StructHeap::SlotKind::Managed)
+                return false;
+            live_managed.push_back(i);
+        }
+        // 校验 owning 槽中的 struct 句柄均指向 live managed（防悬空句柄被持久化）。
+        auto handle_ok=[&](const AstValue &v)->bool
+        {
+            if(v.type!=TokenType::Struct)return true;
+            const uint64_t h=v.ToStructHandle();
+            if(h==0)return true;
+            const StructHeap::Slot *s=struct_heap.PeekSlot(static_cast<uint32_t>(h&0xFFFFFFFFu));
+            return s&&s->live&&s->generation==static_cast<uint32_t>(h>>32)
+                &&s->kind==StructHeap::SlotKind::Managed;
+        };
+        for(const AstValue &v:value_stack)if(!handle_ok(v))return false;
+        for(const AstValue &v:global_values)if(!handle_ok(v))return false;
+        if(!handle_ok(last_result))return false;
+
         out_data.clear();
         const uint32_t magic=0x53434244; // DBCS
-        const uint32_t version=1;
+        const uint32_t version=2;
         io::WriteBytes(out_data,&magic,sizeof(magic));
         io::WriteBytes(out_data,&version,sizeof(version));
         io::WriteBytes(out_data,&fingerprint,sizeof(fingerprint));
@@ -2900,6 +2929,27 @@ namespace hgl::devil
 
         // [6] error
         io::WriteString(out_data,error);
+
+        // [7] struct heap：逐 live managed 槽写 index/generation/type_id/refcount/字段。
+        const uint32_t heap_count=static_cast<uint32_t>(live_managed.size());
+        io::WriteBytes(out_data,&heap_count,sizeof(heap_count));
+        for(uint32_t idx:live_managed)
+        {
+            const StructHeap::Slot *s=struct_heap.PeekSlot(idx);
+            io::WriteBytes(out_data,&idx,sizeof(idx));
+            const uint32_t gen=s->generation;
+            const uint32_t tid=s->type_id;
+            const uint32_t rc=s->refcount;
+            const int32_t fc=s->field_count;
+            io::WriteBytes(out_data,&gen,sizeof(gen));
+            io::WriteBytes(out_data,&tid,sizeof(tid));
+            io::WriteBytes(out_data,&rc,sizeof(rc));
+            io::WriteBytes(out_data,&fc,sizeof(fc));
+            const AstValue *fields=s->fields;
+            for(int32_t f=0;f<fc;++f)
+                if(!io::WriteValue(out_data,fields[f]))
+                    return false;
+        }
         return true;
     }
 
@@ -2924,7 +2974,7 @@ namespace hgl::devil
         if(!io::ReadBytes(data,offset,&magic,sizeof(magic))
             || !io::ReadBytes(data,offset,&version,sizeof(version)))
             return fail("truncated header");
-        if(magic!=0x53434244 || version!=1)
+        if(magic!=0x53434244 || version!=2)
             return fail("bad magic/version");
         if(!io::ReadBytes(data,offset,&fingerprint,sizeof(fingerprint)))
             return fail("truncated fingerprint");
@@ -3001,8 +3051,67 @@ namespace hgl::devil
         std::string saved_error;
         if(!io::ReadString(data,offset,saved_error))
             return fail("bad error field");
+
+        // [7] struct heap：解析到临时记录（全部成功才提交）。
+        struct HeapRec
+        {
+            uint32_t index=0,generation=0,type_id=0,refcount=0;
+            int32_t field_count=0;
+            std::vector<AstValue> fields;
+        };
+        std::vector<HeapRec> heap_recs;
+        uint32_t heap_count=0;
+        if(!io::ReadBytes(data,offset,&heap_count,sizeof(heap_count)))
+            return fail("truncated heap count");
+        heap_recs.reserve(heap_count);
+        std::vector<uint8_t> seen_index;   // 槽索引唯一性校验（防损坏重复槽）
+        ankerl::unordered_dense::set<uint64_t> valid_handles;
+        for(uint32_t i=0;i<heap_count;++i)
+        {
+            HeapRec r;
+            if(!io::ReadBytes(data,offset,&r.index,sizeof(r.index))
+                || !io::ReadBytes(data,offset,&r.generation,sizeof(r.generation))
+                || !io::ReadBytes(data,offset,&r.type_id,sizeof(r.type_id))
+                || !io::ReadBytes(data,offset,&r.refcount,sizeof(r.refcount))
+                || !io::ReadBytes(data,offset,&r.field_count,sizeof(r.field_count)))
+                return fail("truncated heap slot");
+            if(r.generation==0 || r.field_count<0)
+                return fail("bad heap slot header");
+            if(r.index>=seen_index.size())seen_index.resize(static_cast<size_t>(r.index)+1,0);
+            if(seen_index[r.index])return fail("duplicate heap slot index");
+            seen_index[r.index]=1;
+            r.fields.resize(static_cast<size_t>(r.field_count));
+            for(int32_t f=0;f<r.field_count;++f)
+                if(!io::ReadValue(data,offset,r.fields[static_cast<size_t>(f)]))
+                    return fail("bad heap field");
+            valid_handles.insert((static_cast<uint64_t>(r.generation)<<32)|r.index);
+            heap_recs.push_back(std::move(r));
+        }
+
+        // 完整性：所有非 null struct 句柄（栈/全局/结果/嵌套字段）必须指向已记录的 live managed 槽。
+        auto handle_valid=[&](const AstValue &v)->bool
+        {
+            if(v.type!=TokenType::Struct)return true;
+            const uint64_t h=v.ToStructHandle();
+            return h==0 || valid_handles.find(h)!=valid_handles.end();
+        };
+        for(const AstValue &v:new_stack)if(!handle_valid(v))return fail("dangling struct handle in stack");
+        for(const AstValue &v:new_globals)if(!handle_valid(v))return fail("dangling struct handle in globals");
+        if(!handle_valid(new_result))return fail("dangling struct handle in result");
+        for(const HeapRec &r:heap_recs)
+            for(const AstValue &v:r.fields)
+                if(!handle_valid(v))return fail("dangling struct handle in heap field");
+
         if(offset!=data.size())   // 尾部多余字节视为损坏
             return fail("trailing bytes");
+
+        // 提交：先精确重建堆（句柄保持不变），再移交栈/帧/全局/结果。
+        struct_heap.ClearForRestore();
+        for(const HeapRec &r:heap_recs)
+            if(!struct_heap.RestoreManaged(r.index,r.generation,r.type_id,r.refcount,
+                                           r.field_count,r.fields.data()))
+                return fail("heap restore failed");
+        struct_heap.FinishRestore();
 
         value_stack=std::move(new_stack);
         callstack=std::move(new_callstack);

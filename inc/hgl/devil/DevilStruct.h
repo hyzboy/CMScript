@@ -83,6 +83,18 @@ namespace hgl::devil
         Slot *Resolve(uint64_t handle);    // 校验 index+generation；null/越界/stale→nullptr
         AstValue *GetFields(uint64_t handle);   // managed 字段数组；非 managed/stale→nullptr
 
+        // S6：状态保存/恢复支持。
+        const Slot *PeekSlot(uint32_t index) const{return index<slots.size()?&slots[index]:nullptr;}
+        // 清空堆（销毁所有存活实例，复位槽表/空闲表/计数），供 LoadState 重建前调用。
+        void ClearForRestore();
+        // 按保存的 index/generation 精确重建一个 managed 槽（句柄保持不变，无需重映射）。
+        // fields 为 field_count 个已解码字段值（按值深拷贝；句柄为普通整数拷贝，不 retain——
+        // 各槽 refcount 由记录单独恢复）。须先 ClearForRestore；index 槽须为空。失败返回 false。
+        bool RestoreManaged(uint32_t index,uint32_t generation,uint32_t type_id,uint32_t refcount,
+                            int32_t field_count,const AstValue *fields);
+        // 重建空闲表（所有非存活槽），供恢复后继续分配复用。
+        void FinishRestore();
+
         // 预留 tracing GC 钩子（本轮不实现）：未来 Mark/Sweep/EnumerateRoots/TraceSlot
         // 将复用 Slot.mark 与槽表遍历；当前回收完全由 Retain/Release 引用计数驱动。
     };

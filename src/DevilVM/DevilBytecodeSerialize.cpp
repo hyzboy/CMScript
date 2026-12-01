@@ -111,7 +111,8 @@ namespace hgl::devil
                 case TokenType::Struct:
                 {
                     // 结构体句柄（u64）。DBCM 常量/全局仅允许 null 结构体（句柄 0）；
-                    // 运行期实例句柄由 DBCS 状态序列化（S6）单独处理并重映射。
+                    // 运行期实例句柄由 DBCS v2 状态序列化（S6）：heap 段按原 index/generation
+                    // 精确重建槽表，句柄保持不变（无需重映射）。
                     const uint64_t h=value.ToStructHandle();
                     WriteBytes(out,&h,sizeof(h));
                     return true;
