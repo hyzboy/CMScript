@@ -22,6 +22,21 @@ namespace hgl::devil
         } data{0};
         std::string s;
 
+        // 默认构造产生 Void（与 MakeVoid 一致）。
+        AstValue()=default;
+
+        // 隐式转换构造：允许 ctx->Call("pkg::fn",{1,2}) 这类原生字面量直接传参，
+        // 也支持 AstValue v=5; 等写法。各类型精确匹配，避免歧义。
+        AstValue(bool v)        {type=TokenType::Bool;   data.b=v;}
+        AstValue(int32_t v)     {type=TokenType::Int;    data.i=v;}
+        AstValue(uint32_t v)    {type=TokenType::UInt;   data.u=v;}
+        AstValue(int64_t v)     {type=TokenType::Int64;  data.i64=v;}
+        AstValue(uint64_t v)    {type=TokenType::UInt64; data.u64=v;}
+        AstValue(float v)       {type=TokenType::Float;  data.f=v;}
+        AstValue(double v)      {type=TokenType::Double; data.d=v;}
+        AstValue(const char *v) {type=TokenType::String; s=v?v:"";}
+        AstValue(const std::string &v){type=TokenType::String; s=v;}
+
         static AstValue MakeVoid();
         static AstValue MakeBool(bool v);
         static AstValue MakeInt(int32_t v);

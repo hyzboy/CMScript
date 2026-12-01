@@ -221,15 +221,13 @@ std::string err;
 vm.VerifyBindings(err);      // 可选：检查 native 绑定完整性
 
 hgl::devil::Context *ctx = vm.CreateContext();   // 调用方接管所有权
-hgl::devil::AstValue r = ctx->Call("game.ai::add", {
-    hgl::devil::AstValue::MakeInt(1),
-    hgl::devil::AstValue::MakeInt(2),
-});
+hgl::devil::AstValue r = ctx->Call("game.ai::add", {1, 2});  // 原生字面量自动转 AstValue
 delete ctx;
 ```
 
 - `VM` 持有独立的 `BytecodeModule` 副本；不可拷贝。
 - 函数名一律用**限定名** `pkg::name`。
+- **传参自动转换**：`Call` 的 `{...}` 可直接写原生字面量/变量——`AstValue` 提供 `bool`/`int`/`uint`/`int64`/`uint64`/`float`/`double`/`const char*`/`std::string` 隐式转换构造，故 `{1, 2}`、`{1, 2.5, "x"}` 均可，混合类型列表也支持；`Make*` 工厂等价可用。
 
 ### 4.3 执行控制与状态（`DevilContext.h`）
 
@@ -320,7 +318,7 @@ MSVC x64 下 `MicrosoftCallX64.asm` 由 ml64 自动汇编（native 调用 thunk�
 
 双配置（Debug + Release）门禁：
 
-- `DevilCompilerTests`：170 通过 / 0 失败。
+- `DevilCompilerTests`：180 通过 / 0 失败。
 - `DevilParserTests`：86 通过 / 0 失败。
 - 四个逐行基线一致：`DevilVM_Hello` / `DevilVM_Goto` / `DevilSyntaxTests` / `DevilBytecodeTests`。
 - 分离证明：`devilc` 编译样例 → `.dbc`；`DevilVMOnlyLoad`（仅链 `devil_vm`）加载运行返回正确结果。

@@ -88,10 +88,7 @@ compiler.BuildProgram(program);
 hgl::devil::VM vm;
 vm.Load(program);
 hgl::devil::Context *ctx = vm.CreateContext();
-auto r = ctx->Call("game::add", {
-    hgl::devil::AstValue::MakeInt(1),
-    hgl::devil::AstValue::MakeInt(2),
-});
+auto r = ctx->Call("game::add", {1, 2});  // 原生字面量自动转 AstValue
 delete ctx;
 ```
 

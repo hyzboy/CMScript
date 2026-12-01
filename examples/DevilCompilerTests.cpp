@@ -1057,6 +1057,38 @@ int main()
         }
     }
 
+    // ── 隐式转换传参：ctx->Call("pkg::fn",{1,2}) 原生字面量自动转 AstValue ──
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package app;"
+            "public int add(int a,int b){ return a+b; }"
+            "public double combo(int a,double b){ return a+b; }"
+            "public double half(double x){ return x*0.5; }"
+            "public float ff(float x){ return x; }"
+            "public uint uid(uint x){ return x; }"
+            "public int pick(bool b){ if(b){ return 1; } return 0; }"
+            "public int64 add64(int64 a,int64 b){ return a+b; }"
+            "public string cat(string a,string b){ return a+b; }")
+            && c.BuildProgram(p);
+        Report(built,"args","build implicit-arg program");
+        if(built)
+        {
+            VM vm; vm.Load(p);
+            Context *ctx=vm.CreateContext();
+            Report(ctx->Call("app::add",{1,2}).ToInt()==3,"args","int braced {1,2}");
+            Report(ctx->Call("app::combo",{1,2.5}).ToDouble()==3.5,"args","mixed braced {int,double}");
+            Report(ctx->Call("app::half",{3.0}).ToDouble()==1.5,"args","double braced {3.0}");
+            Report(ctx->Call("app::ff",{1.5f}).ToFloat()==1.5f,"args","float braced {1.5f}");
+            Report(ctx->Call("app::uid",{7u}).ToUInt()==7u,"args","uint braced {7u}");
+            Report(ctx->Call("app::pick",{true}).ToInt()==1,"args","bool braced {true}");
+            Report(ctx->Call("app::pick",{false}).ToInt()==0,"args","bool braced {false}");
+            Report(ctx->Call("app::add64",{4000000000LL,2LL}).ToInt64()==4000000002LL,"args","int64 braced");
+            Report(ctx->Call("app::cat",{"foo","bar"}).ToString()=="foobar","args","string braced");
+            delete ctx;
+        }
+    }
+
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;
     return g_fail==0?0:1;
 }
