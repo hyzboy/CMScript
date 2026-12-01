@@ -322,7 +322,7 @@ namespace hgl::devil
 
     bool ArrayData::Push(AstValue v)
     {
-        if(!Grow(count+1))return false;
+        if(!Grow(count+1)){ReleaseElem(v);return false;}   // 失败亦释放已取得的入参句柄引用
         new(&data[count])AstValue(std::move(v));   // 转移入参句柄引用
         ++count;
         return true;
@@ -339,8 +339,8 @@ namespace hgl::devil
 
     bool ArrayData::Insert(size_t i,AstValue v)
     {
-        if(i>count)return false;
-        if(!Grow(count+1))return false;
+        if(i>count){ReleaseElem(v);return false;}
+        if(!Grow(count+1)){ReleaseElem(v);return false;}
         if(i==count)
             new(&data[count])AstValue(std::move(v));
         else

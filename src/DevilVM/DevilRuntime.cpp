@@ -32,6 +32,7 @@ namespace hgl::devil
         module_.GetGlobals()=prog.bytecode.GetGlobals();
         module_.GetEnums()=prog.bytecode.GetEnums();
         module_.GetStructs()=prog.bytecode.GetStructs();   // S1：结构体注册表（struct_id=下标），缺失会使 Verify 因悬空 struct_id 失败
+        module_.GetContainerTypes()=prog.bytecode.GetContainerTypes();   // C1/C4：容器注册表（container_id=下标），缺失会使 Verify 因悬空 container_id 失败
 
         std::string error;
         if(!module_.Verify(error))

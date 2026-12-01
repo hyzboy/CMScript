@@ -2731,6 +2731,216 @@ int main()
             {"package p; public int main(){ array<int> a=array<int>{\"x\"}; return 0; }"},false,"array element type mismatch");
     }
 
+    // ═══ C4：array<T> VM 执行 + 引用计数 + 宿主 DevilArrayRef（运行级）═══
+    {
+        // push / length / 索引读写端到端。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a; a.push(10); a.push(20); a[0]=99; return a[0]+a.length(); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==101,"c4","array push/length/index rw executes",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"c4","array locals freed on frame pop");
+    }
+    {
+        // pop 转移末尾元素所有权。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a; a.push(7); a.push(8); int x=a.pop(); return x*10+a.length(); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==81,"c4","array pop transfers last element",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"c4","pop element freed");
+    }
+    {
+        // 空数组 pop → Void（语句丢弃），length 仍 0。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a; a.pop(); return a.length(); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==0,"c4","array pop empty yields void",vm.GetError().c_str());
+    }
+    {
+        // insert / remove。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a; a.push(1); a.push(3); a.insert(1,2); a.remove(0); return a[0]*10+a[1]; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==23,"c4","array insert/remove executes",vm.GetError().c_str());
+    }
+    {
+        // resize 扩容补零。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a; a.resize(3); return a.length()*10+a[2]; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==30,"c4","array resize zero-fills",vm.GetError().c_str());
+    }
+    {
+        // 聚合构造。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a=array<int>{4,5,6}; return a[0]+a[1]+a[2]; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==15,"c4","array aggregate construction executes",vm.GetError().c_str());
+    }
+    {
+        // 定长零初始化构造。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a=array<int>(4); return a.length()*10+a[3]; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==40,"c4","array sized zero-init executes",vm.GetError().c_str());
+    }
+    {
+        // clear。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a; a.push(1); a.clear(); return a.length(); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==0,"c4","array clear empties",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"c4","cleared array freed");
+    }
+    {
+        // 越界读 → 受控错误。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a; a.push(1); return a[5]; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(!ran && vm.GetError().find("index out of range")!=std::string::npos,
+               "c4","array out-of-range get controlled error",vm.GetError().c_str());
+    }
+    {
+        // 负索引读 → 受控错误。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a; a.push(1); return a[-1]; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(!ran && vm.GetError().find("index out of range")!=std::string::npos,
+               "c4","array negative index controlled error",vm.GetError().c_str());
+    }
+    {
+        // insert 越界返回 false（不插入）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a; a.push(1); if(a.insert(9,2)){ return 1; } return a.length(); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==1,"c4","array insert out-of-range returns false",vm.GetError().c_str());
+    }
+    {
+        // remove 越界返回 false。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a; a.push(1); if(a.remove(5)){ return 1; } return 0; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==0,"c4","array remove out-of-range returns false",vm.GetError().c_str());
+    }
+    {
+        // struct 元素：句柄入数组，取出读字段；帧弹出全部回收。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; struct V{ int x; int y; }"
+            "public int main(){ array<V> a; a.push(V(3,4)); V v=a[0]; return v.x+v.y; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==7,"c4","array of struct element round-trip",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"c4","struct elements freed on frame pop");
+    }
+    {
+        // 嵌套 array<array<int>>。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<array<int>> n; n.push(array<int>{7,8}); return n[0][1]; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==8,"c4","nested array indexing executes",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"c4","nested arrays freed on frame pop");
+    }
+    {
+        // 引用传参：函数内遍历求和。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; int sum(array<int> a){ int s=0; for(int i=0;i<a.length();i=i+1){ s=s+a[i]; } return s; }"
+            "public int main(){ array<int> a=array<int>{1,2,3}; return sum(a); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==6,"c4","array by-ref arg sum executes",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"c4","by-ref array freed");
+    }
+    {
+        // 容器签名禁 fast 路径。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a; return 0; }") && c.BuildProgram(p);
+        const BytecodeFunction *f=built?p.bytecode.GetFunction("p::main"):nullptr;
+        Report(f && f->struct_signature && !f->fast_int && !f->fast_float,"c4","array local disables fast path");
+    }
+    {
+        // 全局 array 槽：赋值持有（live=1）；重复 Execute 覆盖释放旧值（仍 live=1）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; array<int> g; public int main(){ g=array<int>{1,2}; return g.length(); }") && c.BuildProgram(p);
+        if(built)
+        {
+            BytecodeVM vm(&p.bytecode);
+            const bool r1=vm.Execute("p::main",{});
+            Report(r1 && vm.GetLastResult().ToInt()==2 && vm.GetStructHeap().GetLiveCount()==1,
+                   "c4","global array store retains",vm.GetError().c_str());
+            const bool r2=vm.Execute("p::main",{});
+            Report(r2 && vm.GetStructHeap().GetLiveCount()==1,"c4","global array overwrite releases old");
+        }
+        else
+            Report(false,"c4","global array decl builds");
+    }
+    {
+        // 槽位上限：cap=1 时第二个同时存活的 NewArray 失败 → 受控错误。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a; array<int> b; return 0; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        vm.GetStructHeap().SetCapSlots(1);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(!ran && vm.GetError().find("array allocation failed")!=std::string::npos,
+               "c4","array cap-slots exhaustion controlled error",vm.GetError().c_str());
+    }
+    {
+        // 宿主返回 array + DevilArrayRef 按句柄读取。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public array<int> make3(int a,int b,int c){ return array<int>{a,b,c}; }") && c.BuildProgram(p);
+        if(built)
+        {
+            BytecodeVM vm(&p.bytecode);
+            const bool ran=vm.Execute("p::make3",{AstValue::MakeInt(4),AstValue::MakeInt(5),AstValue::MakeInt(6)});
+            const AstValue r=vm.GetLastResult();
+            DevilArrayRef ref(r.ToContainerHandle(),&vm.GetStructHeap());
+            Report(ran && r.type==TokenType::Array && ref.IsValid() && ref.Length()==3
+                   && ref.Data()->Get(1)->ToInt()==5,
+                   "c4","host DevilArrayRef reads returned array",vm.GetError().c_str());
+        }
+        else
+            Report(false,"c4","array return func builds");
+    }
+    {
+        // VM.Load(Program) 必须复制容器注册表，否则 Verify 因悬空 container_id 失败。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a; a.push(1); return a.length(); }") && c.BuildProgram(p);
+        VM vm;
+        const bool loaded=built && vm.Load(p);
+        Report(loaded,"c4","VM.Load(Program) copies container registry");
+    }
+
     // ═══ S2：StructHeap 句柄槽表 + 引用计数 + 宿主分配器 ═══
     {
         StructHeap heap;

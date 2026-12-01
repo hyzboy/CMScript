@@ -38,6 +38,19 @@ namespace hgl::devil
             return v;
         }
 
+        // C4：运行期索引/尺寸须为整数标签（与编译期 IsIntegerType 一致）。
+        bool IsIntegerTag(TokenType t)
+        {
+            switch(t)
+            {
+                case TokenType::Int: case TokenType::UInt:
+                case TokenType::Int8: case TokenType::UInt8:
+                case TokenType::Int16: case TokenType::UInt16:
+                case TokenType::Int64: case TokenType::UInt64: return true;
+                default: return false;
+            }
+        }
+
         AstValue CastToType(const AstValue &value,TokenType type)
         {
             switch(type)
@@ -57,6 +70,10 @@ namespace hgl::devil
                 case TokenType::String: return AstValue::MakeString(value.ToString());
                 // S4：struct 为引用语义，按声明类型存取时原样保留句柄（不做值转换）。
                 case TokenType::Struct: return value;
+                // C4：容器同为引用语义，原样保留句柄（容器全局/局部按声明类型存取）。
+                case TokenType::Array:
+                case TokenType::Map:
+                case TokenType::Set:    return value;
                 case TokenType::Void:   return AstValue::MakeVoid();
                 default:                return AstValue::MakeVoid();
             }
@@ -2230,6 +2247,174 @@ namespace hgl::devil
                     ReleaseVal(hv);
                     return true;
                 }
+            }
+
+            // ═══ C4：array<T> 运行时 ═══
+            // 所有权契约（镜像 C2 ArrayData）：Push/Insert/Set 转移入参句柄引用（失败由容器释放）；
+            // Pop 转移末尾元素所有权出栈（不 Release）；Get 借用（PushVal retain）；Remove/Clear/Resize 内部 Release。
+            // 弹出的对象句柄引用在指令末尾 ReleaseVal；标量结果直接入栈。
+            case OpCode::NewArray:
+            {
+                if(!module){error="bytecode module not set";return false;}
+                const ContainerTypeDef *cd=module->GetContainerTypeById(ins.a);
+                if(!cd){error="bytecode new array unknown type id";return false;}
+                if(cd->kind!=ContainerKind::Array){error="bytecode new array on non-array type";return false;}
+                const uint64_t handle=struct_heap.AllocArray(ins.a);
+                if(handle==0){error="bytecode array allocation failed";return false;}
+                value_stack.push_back(AstValue::MakeArray(handle));   // AllocArray 已置 refcount=1
+                return true;
+            }
+
+            case OpCode::ArrayLen:
+            {
+                bool ok=false;
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){error="bytecode array length underflow";return false;}
+                ArrayData *ad=struct_heap.GetArray(hv.ToContainerHandle());
+                if(!ad){ReleaseVal(hv);error="bytecode array length invalid handle";return false;}
+                value_stack.push_back(AstValue::MakeInt(static_cast<int32_t>(ad->count)));
+                ReleaseVal(hv);
+                return true;
+            }
+
+            case OpCode::ArrayGet:
+            {
+                bool ok=false;
+                AstValue iv=PopValue(value_stack,ok);
+                if(!ok){error="bytecode array get index underflow";return false;}
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){ReleaseVal(iv);error="bytecode array get handle underflow";return false;}
+                ArrayData *ad=struct_heap.GetArray(hv.ToContainerHandle());
+                if(!ad){ReleaseVal(iv);ReleaseVal(hv);error="bytecode array get invalid handle";return false;}
+                if(!IsIntegerTag(iv.type)){ReleaseVal(iv);ReleaseVal(hv);error="bytecode array index must be an integer";return false;}
+                const int64_t idx=iv.ToInt64();
+                if(idx<0||idx>=static_cast<int64_t>(ad->count)){ReleaseVal(iv);ReleaseVal(hv);error="bytecode array index out of range";return false;}
+                PushVal(*ad->Get(static_cast<size_t>(idx)));   // 借用元素入栈 retain
+                ReleaseVal(hv);
+                return true;
+            }
+
+            case OpCode::ArraySet:
+            {
+                bool ok=false;
+                AstValue v=PopValue(value_stack,ok);
+                if(!ok){error="bytecode array set value underflow";return false;}
+                AstValue iv=PopValue(value_stack,ok);
+                if(!ok){ReleaseVal(v);error="bytecode array set index underflow";return false;}
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){ReleaseVal(v);ReleaseVal(iv);error="bytecode array set handle underflow";return false;}
+                ArrayData *ad=struct_heap.GetArray(hv.ToContainerHandle());
+                if(!ad){ReleaseVal(v);ReleaseVal(iv);ReleaseVal(hv);error="bytecode array set invalid handle";return false;}
+                if(!IsIntegerTag(iv.type)){ReleaseVal(v);ReleaseVal(iv);ReleaseVal(hv);error="bytecode array index must be an integer";return false;}
+                const int64_t idx=iv.ToInt64();
+                if(idx<0||idx>=static_cast<int64_t>(ad->count)){ReleaseVal(v);ReleaseVal(iv);ReleaseVal(hv);error="bytecode array index out of range";return false;}
+                PushVal(v);                                    // 结果留栈（retain 借用）
+                ad->Set(static_cast<size_t>(idx),std::move(v));   // 转移原引用入数组（Release 旧元素）
+                ReleaseVal(hv);
+                return true;
+            }
+
+            case OpCode::ArrayPush:
+            {
+                bool ok=false;
+                AstValue v=PopValue(value_stack,ok);
+                if(!ok){error="bytecode array push value underflow";return false;}
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){ReleaseVal(v);error="bytecode array push handle underflow";return false;}
+                ArrayData *ad=struct_heap.GetArray(hv.ToContainerHandle());
+                if(!ad){ReleaseVal(v);ReleaseVal(hv);error="bytecode array push invalid handle";return false;}
+                if(!ad->Push(std::move(v))){ReleaseVal(hv);error="bytecode array push failed";return false;}   // 失败时 Push 已释放 v
+                value_stack.push_back(AstValue::MakeInt(static_cast<int32_t>(ad->count)));
+                ReleaseVal(hv);
+                return true;
+            }
+
+            case OpCode::ArrayPop:
+            {
+                bool ok=false;
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){error="bytecode array pop underflow";return false;}
+                ArrayData *ad=struct_heap.GetArray(hv.ToContainerHandle());
+                if(!ad){ReleaseVal(hv);error="bytecode array pop invalid handle";return false;}
+                AstValue out;
+                if(ad->Pop(out))
+                    value_stack.push_back(std::move(out));   // 转移末尾元素所有权出栈（不 retain）
+                else
+                    value_stack.push_back(AstValue::MakeVoid());   // 空数组 → Void
+                ReleaseVal(hv);
+                return true;
+            }
+
+            case OpCode::ArrayInsert:
+            {
+                bool ok=false;
+                AstValue v=PopValue(value_stack,ok);
+                if(!ok){error="bytecode array insert value underflow";return false;}
+                AstValue iv=PopValue(value_stack,ok);
+                if(!ok){ReleaseVal(v);error="bytecode array insert index underflow";return false;}
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){ReleaseVal(v);ReleaseVal(iv);error="bytecode array insert handle underflow";return false;}
+                ArrayData *ad=struct_heap.GetArray(hv.ToContainerHandle());
+                if(!ad){ReleaseVal(v);ReleaseVal(iv);ReleaseVal(hv);error="bytecode array insert invalid handle";return false;}
+                if(!IsIntegerTag(iv.type)){ReleaseVal(v);ReleaseVal(iv);ReleaseVal(hv);error="bytecode array index must be an integer";return false;}
+                const int64_t idx=iv.ToInt64();
+                const bool in_range=(idx>=0&&idx<=static_cast<int64_t>(ad->count));
+                bool done=false;
+                if(in_range)
+                    done=ad->Insert(static_cast<size_t>(idx),std::move(v));   // 转移 v（失败由 Insert 释放）
+                else
+                    ReleaseVal(v);                                            // 越界不插入，释放弹出值引用
+                value_stack.push_back(AstValue::MakeBool(done));
+                ReleaseVal(hv);
+                return true;
+            }
+
+            case OpCode::ArrayRemove:
+            {
+                bool ok=false;
+                AstValue iv=PopValue(value_stack,ok);
+                if(!ok){error="bytecode array remove index underflow";return false;}
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){ReleaseVal(iv);error="bytecode array remove handle underflow";return false;}
+                ArrayData *ad=struct_heap.GetArray(hv.ToContainerHandle());
+                if(!ad){ReleaseVal(iv);ReleaseVal(hv);error="bytecode array remove invalid handle";return false;}
+                if(!IsIntegerTag(iv.type)){ReleaseVal(iv);ReleaseVal(hv);error="bytecode array index must be an integer";return false;}
+                const int64_t idx=iv.ToInt64();
+                const bool done=(idx>=0&&idx<static_cast<int64_t>(ad->count)&&ad->Remove(static_cast<size_t>(idx)));
+                value_stack.push_back(AstValue::MakeBool(done));
+                ReleaseVal(hv);
+                return true;
+            }
+
+            case OpCode::ArrayResize:
+            {
+                bool ok=false;
+                AstValue nv=PopValue(value_stack,ok);
+                if(!ok){error="bytecode array resize size underflow";return false;}
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){ReleaseVal(nv);error="bytecode array resize handle underflow";return false;}
+                ArrayData *ad=struct_heap.GetArray(hv.ToContainerHandle());
+                if(!ad){ReleaseVal(nv);ReleaseVal(hv);error="bytecode array resize invalid handle";return false;}
+                if(!IsIntegerTag(nv.type)){ReleaseVal(nv);ReleaseVal(hv);error="bytecode array size must be an integer";return false;}
+                const int64_t n=nv.ToInt64();
+                if(n<0){ReleaseVal(nv);ReleaseVal(hv);error="bytecode array resize negative size";return false;}
+                ad->Resize(static_cast<size_t>(n));
+                value_stack.push_back(AstValue::MakeBool(true));
+                ReleaseVal(hv);
+                return true;
+            }
+
+            case OpCode::ArrayClear:
+            {
+                bool ok=false;
+                AstValue hv=PopValue(value_stack,ok);
+                if(!ok){error="bytecode array clear underflow";return false;}
+                ArrayData *ad=struct_heap.GetArray(hv.ToContainerHandle());
+                if(!ad){ReleaseVal(hv);error="bytecode array clear invalid handle";return false;}
+                ad->Clear();
+                value_stack.push_back(AstValue::MakeVoid());
+                ReleaseVal(hv);
+                return true;
             }
 
             case OpCode::AddLocalConst:
