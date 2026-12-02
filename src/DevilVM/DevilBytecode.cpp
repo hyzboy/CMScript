@@ -3453,7 +3453,7 @@ namespace hgl::devil
     }
 
     // ── 阶段10：执行状态保存/恢复 ─────────────────────────────────────────
-    // DBCS v3 布局（独立于模块格式 DBCM v5；向后兼容读取 v2）：
+    // DBCS v3 布局（独立于模块格式 DBCM v6；向后兼容读取 v2）：
     //   header: magic(u32 'DBCS') + version(u32=3) + program fingerprint(u64)
     //   [1] value_stack:  count(u32) + WriteValue*
     //   [2] callstack:    count(u32) + {函数限定名(string), pc(u64), base(u64)}*
@@ -3465,7 +3465,7 @@ namespace hgl::devil
     //       v3 再写 kind(u32)（SlotKind），按 kind 分支载荷：
     //         Managed(0): field_count(i32) + WriteValue*
     //         Array(2):   count(u32) + WriteValue*（元素）
-    //         Map(3):     count(u32) + {WriteKey, WriteValue}*（占用桶，顺序无关）
+    //         Map(3):     count(u32) + {WriteKey, WriteValue}*（沿插入序链；载入同序重插）
     //         Set(4):     count(u32) + WriteKey*
     //       v2 记录无 kind 字段，恒按 Managed 旧布局解析（field_count(i32)+WriteValue*）。
     //       仅 live 槽；按原 index/generation 精确重建，句柄无需重映射。struct/容器值在 [1]/[3]/[4]

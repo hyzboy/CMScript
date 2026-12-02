@@ -65,7 +65,7 @@ namespace hgl::devil
         const Symbol *FindStruct(const std::string &name) const;
     };
 
-    // 编译产物（内存态）。DBCM v4 段布局：包/符号/native 导入/全局/枚举/函数表/结构体类型表。
+    // 编译产物（内存态）。当前 DBCM v6 段布局：包/符号/native 导入/全局/枚举/函数表/结构体类型表/容器类型表。
     class Program
     {
     public:
@@ -76,7 +76,7 @@ namespace hgl::devil
         const Symbol *FindSymbol(const std::string &pkg,const std::string &name) const;
         void Clear();
 
-        // DBCM v4 制品读写（段表 + 函数表 + 结构体类型表）。Deserialize 后运行期信息在 bytecode。
+        // DBCM v6 制品读写（段表 + 结构体类型表 + 容器类型表）。Deserialize 后运行期信息在 bytecode。
         bool Serialize(std::vector<uint8_t> &out) const;
         bool Deserialize(const std::vector<uint8_t> &data);
     };

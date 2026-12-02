@@ -35,7 +35,7 @@ namespace hgl::devil
         VM &operator=(const VM &)=delete;
 
         bool Load(const Program &prog);                                      ///<复制编译产物的字节码与段表（native 绑定为空，惰性绑定）
-        bool Load(const std::vector<uint8_t> &bytes);                        ///<反序列化 DBCM v4 制品（兼容 v3）
+        bool Load(const std::vector<uint8_t> &bytes);                        ///<反序列化 DBCM v6 制品（兼容 v3/v4/v5）
 
         template<typename R,typename... Args>
         bool BindNative(const char *qualified_name,R (*fn)(Args...))

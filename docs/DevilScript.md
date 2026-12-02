@@ -10,6 +10,7 @@ VM 分离的现代化改造后，当前形态如下：
 - **VM 状态保存/恢复**：`SaveState`/`LoadState`（DBCS v3），支持暂停/续跑、跨进程存档。
 - **struct 类型**：脚本 managed 与宿主 native 结构体统一登记，实例一律经 C++ 分配器/实例堆管理（引用计数即时回收，为 tracing GC 打地基）。
 - **原生容器**：`array<T>` / `map<K,V>` / `set<T>` 由 VM 原生实现（类型擦除的单套存储），与 struct 共用同一实例堆 + 引用计数 + 分配器契约（见 §1.11、§4.6）。
+- **容器批量字面量与范围 for**：`map<int,int> m = {{1,10},{2,20}};` 声明处直接填充；`for(k,v:m)` / `for(e:s)` / `for(i,x:a)` 原生迭代（游标在 VM 内，无脚本层迭代器对象），map/set 按**插入序**遍历（见 §1.11、§2）。
 
 > 本文档描述已落地的实现。早期目标基线见 `DevilScript_Goals_Constraints.md`（已被本设计取代）。
 
@@ -198,30 +199,36 @@ public int demo() {
     a[1] = 99;                    // 索引写
     int n = a.length();           // 长度
 
-    map<string,int> m;            // map 仅空构造 + 方法（无字面量）
-    m.set("alice", 90);           // 插入/覆盖
+    map<string,int> m = {{"alice",90},{"bob",70}};  // 批量字面量（插入序，见下）
+    m.set("carol", 60);           // 插入/覆盖
     int s = m.get("alice");       // 取值（缺键 → 受控错误）
     int d = m.get("nobody", -1);  // 取值带默认（缺键返回默认）
     bool h = m.has("alice");      // 存在性
     m.remove("alice");            // 删除
 
-    set<int> st;                  // set 仅空构造 + 方法（无字面量）
+    set<int> st = {7, 3, 11};     // 批量字面量（插入序）
     st.add(7);                    // 插入（重复 → 拒绝，返回 false）
     bool p = st.has(7);           // 存在性
     st.remove(7);                 // 删除
+
+    for(int i = 0; i < a.length(); i = i + 1) { n = n + a[i]; }  // 经典三段式 for
+    for(x : st) { n = n + x; }    // 范围 for / foreach
+    for(k, v : m) { n = n + v; }  // 双变量：键 + 值
     return n;
 }
 ```
 
-**array<T> 三种构造形式**：
+**构造形式**：
 
 ```c
 array<int> a;                     // 空
-array<int> b = array<int>{1,2,3}; // 类型化花括号字面量
-array<int> c = array<int>(5);     // 定长零初始化（length=5）
+array<int> b = array<int>{1,2,3}; // 类型化花括号字面量（表达式，v5 起）
+array<int> c = array<int>(5);     // 定长零初始化（length=5，仅 array 有）
+array<int> e = {1,2,3};           // 裸花括号批量初始化（声明位，v6 新增）
 ```
 
-> 注意：字面量是 `array<T>{...}`（**带类型名**），不是裸 `[...]`。map/set **无字面量**，只能空构造后经方法填充。
+> 注意：裸花括号 `{...}` 只在**局部声明的初始化位**生效（v6 新增，见下）；类型化形式 `array<T>{...}`
+> 仍是普通表达式。map/set 的批量字面量同样是 v6 新增（v5 及以前只能空构造后经方法填充）。
 
 **方法一览**（JS 风格，经构建器脱糖为容器操作码）：
 
@@ -231,17 +238,67 @@ array<int> c = array<int>(5);     // 定长零初始化（length=5）
 | `map<K,V>` | `set(k,v)` `get(k)` `get(k,default)` `has(k)` `remove(k)` `clear()` `length()` `keys()` |
 | `set<T>` | `add(v)` `has(v)` `remove(v)` `clear()` `length()` `keys()` |
 
+**批量字面量（v6 新增）**：声明处可用裸花括号一次性填充容器，免去逐项 `push/set/add`。
+
+```c
+array<int>   a = {4, 5, 6};                  // 元素表
+set<int>     s = {7, 3, 7, 11};              // 元素表（重复项去重 → 长度 3）
+map<int,int> m = {{1,10},{2,20},{3,30}};     // 每项恰为 {键,值}
+for(map<int,int> q = {{4,40}}; q.length() > 0; ) { q.clear(); }  // for 的 init 声明位同样支持
+```
+
+- 项按**书写顺序**插入，故迭代顺序可预期；`map` 重复键**覆盖值但不移动插入位置**，`set` 重复元素只保留首次。
+- 定类型形式（`array<T>{...}` / `map<K,V>{{...}}` / `set<T>{...}`）仍是普通表达式，可用于赋值、实参、返回值：
+  `m = map<string,int>{{"a",1},{"b",2}};`、`cnt(map<int,int>{{1,2}})`、`return set<int>{7};`。
+- 裸 `{...}` **不能**用于全局声明、也不能用于非容器类型 → 构建期受控错误
+  （`brace initializer is only supported for ...` / `... not supported for global`）。
+- 项的类型须与登记的元素/键/值类型一致，否则构建期错误（`map key type mismatch`、
+  `map value type mismatch`、`set element type mismatch`）；元数也校验：`map` 写单项、
+  `array`/`set` 写 `{k,v}` 形项均报错（`map<K,V> initializer requires ...`、
+  `takes single values, not {key,value} pairs`）。
+- **不支持裸花括号嵌套**：`array<array<int>> g = {{1,2}};` 报错，内层请用定类型字面量或已声明变量。
+- 不支持尾逗号；`map`/`set` 没有 `(n)` 定长构造形式（语法层即拒绝）。
+
+**范围 for / foreach（v6 新增）**：直接遍历容器，无需手写索引或 `keys()` 快照。
+
+```c
+for(x : a) { }         // array：元素
+for(i, x : a) { }      // array：下标 + 元素（首元须为 Int）
+for(e : s) { }         // set：元素（只能一元）
+for(k, v : m) { }      // map：键 + 值（必须二元）
+for(x : mk()) { }      // 可遍历对象是表达式（只求值一次）
+```
+
+- **复用 `for` 关键字**，按形状区分：`for(ID : expr)` 与 `for(ID, ID : expr)` 为范围 for；
+  `for(init; cond; post)`（含 `for(;;)`）仍是经典三段式 for。不引入新关键字，向后兼容既有脚本。
+- **顺序**：array 按下标升序；map/set 按**插入序**（与 `keys()`、宿主 `First()/Next()` 完全一致）。
+- **循环变量是函数作用域的局部**（与 `VarDecl` 同级，非块作用域），编译器为其登记槽位：
+  兄弟循环同名复用同一槽位；类型不一致 → `foreach variable type conflict: X`；
+  遮蔽形参 → `foreach variable shadows parameter: X`。
+  循环体内对循环变量的写入**不会写回容器**。
+- **元数约束**：map 必须二元（否则 `map foreach needs two variables: for(k,v:m)`）；
+  set 必须一元（否则 `set foreach needs one variable: for(v:s)`）；array 一元或二元皆可。
+  容器类型信息缺失（如仅由宿主登记的容器）时按未知类型宽松处理，二元形式默认取键。
+- **遍历源必须是容器**：对 `int` / `string` / struct 等使用 → 构建期错误
+  `foreach iterable is not a container: X`（不会静默产生零次迭代）。
+- **迭代期改写容器**：array 游标即下标，中途 `push` 会访问到新元素；map/set 删除当前条目属未定义行为，
+  但保证安全收尾（序链断开即结束迭代，不崩溃、不死循环、不泄漏）。
+- **`break` / `continue` / `return` 均可用**：`continue` 跳回游标推进点（故游标不会漏步）；
+  从循环体内 `return` 由帧弹出规则释放隐藏局部与容器引用。
+- 实现：脱糖为两个隐藏局部（`$forit_N` 容器句柄、`$forcur_N` 的 `Int32` 游标，初值 `-1`）
+  + `IterNext` / `IterKey` 指令（见 §2）。反例：`for(x : 1)`、`for(k,v : s)`（set 二元）均构建期拒绝。
+
 **语义要点**：
 
 - **引用共享**：`array<int> b = a;` 后 `b.push(...)` 反映到 `a`；身份比较 `a == b` 比句柄。
 - **map 缺键**：`m[k]` / `m.get(k)` 缺键 → 受控运行时错误（不崩溃）；用 `has(k)` 预判或 `get(k,default)` 兜底。
 - **set 去重**：`add` 已存在元素返回 `false`（不重复插入）。
 - **键类型**：map/set 键为标量或 string（按值哈希/相等）；**不支持 struct/容器句柄作键**。
-- **`keys()` 快照**：返回 `array<K>`（map）或 `array<T>`（set）的新数组快照，配合既有 for-index 循环遍历。
-  **顺序为哈希桶序，非插入序**——遍历请保持顺序无关（求和/计数等），不要依赖特定次序。
+- **`keys()` 快照**：返回 `array<K>`（map）或 `array<T>`（set）的新数组快照，**按插入序**排列，
+  与范围 for / `First()`/`Next()` 遍历次序一致；也可直接用 `for(k,v:m)` / `for(e:s)` 免拷贝遍历。
 - **嵌套容器**：`array<array<int>>`、`map<int,V>`（V 为 struct）等合法；元素/值持句柄，引用图随实例堆管理。
-- **全局容器**：`array<int> g;` 运行期首次访问惰性分配空实例（map/set 无字面量，必须如此）；
-  与 struct 全局（null-until-assigned）不同，容器全局自动就绪。
+- **全局容器**：`array<int> g;` 运行期首次访问惰性分配空实例（全局声明处不支持裸花括号批量字面量，
+  须在函数内 `push/set/add` 填充）；与 struct 全局（null-until-assigned）不同，容器全局自动就绪。
 
 **编译期/运行期限制**：
 
@@ -255,9 +312,10 @@ array<int> c = array<int>(5);     // 定长零初始化（length=5）
 
 ---
 
-## 2. 字节码格式 DBCM v5
+## 2. 字节码格式 DBCM v6
 
-编译产物 `Program` 可序列化为版本化二进制制品（magic `DBCM` = `0x4D434244`，version **5**）。
+编译产物 `Program` 可序列化为版本化二进制制品（magic `DBCM` = `0x4D434244`，version **6**）。
+v6 不新增段，只在函数指令流中引入两条迭代操作码（`IterNext` / `IterKey`，供范围 for 使用）。
 
 段布局：
 
@@ -278,7 +336,7 @@ v4 为 `kind+struct_id`（无 container_id）；v3 仅 `kind`。
 
 加载校验（`Deserialize` 自动 `Verify`）：
 
-- 接受 version **3 / 4 / 5**（v3 标量、v4 结构体制品仍可加载），拒绝其它版本、尾随字节、重复符号、空程序。
+- 接受 version **3 / 4 / 5 / 6**（v3 标量、v4 结构体、v5 容器制品仍可加载），拒绝其它版本、尾随字节、重复符号、空程序。
 - `LoadGlobal` / `StoreGlobal` 索引越界检查；struct 字段下标 / `struct_id` / `container_id` 越界检查。
 - 类型引用互斥校验：Struct 不带 container_id，容器不带 struct_id，标量两者皆 -1。
 - 重算 fast-path 标志（`fast_int` / `fast_float`）；**含 struct/容器签名（参数/返回）的函数禁走 fast 路径**。
@@ -299,6 +357,18 @@ v4 为 `kind+struct_id`（无 container_id）；v3 仅 `kind`。
 | `ArrayLen` / `ArrayPush` / `ArrayPop` / `ArrayGet` / `ArraySet` / `ArrayInsert` / `ArrayRemove` / `ArrayResize` / `ArrayClear` | array 长度/增删/索引读写/定长/清空 |
 | `MapLen` / `MapGet` / `MapGetDefault` / `MapSet` / `MapHas` / `MapRemove` / `MapClear` / `MapKeys` | map 长度/取值(带默认)/插入/存在/删除/清空/键快照 |
 | `SetLen` / `SetAdd` / `SetHas` / `SetRemove` / `SetClear` / `SetKeys` | set 长度/去重插入/存在/删除/清空/键快照 |
+
+迭代操作码（v6 新增，范围 for 专用；操作数一律是**局部变量下标**，`b` 为隐藏 `Int32` 游标，初值 `-1`）：
+
+|  opcode | 操作数 | 语义 |
+|------|------|------|
+| `IterNext` | a=容器局部, b=游标局部, c=值局部 | 游标前进一位；命中则把该条目**值**写入局部 `c`（array=`arr[i]`、map=value、set=key）并压入 `true`，否则压入 `false` 且游标不动（净 +1） |
+| `IterKey` | a=容器局部, b=游标局部 | 把游标当前条目的**键**压栈（array=下标、map=key、set=元素），供双变量 foreach（净 +1） |
+
+- array 的游标就是下标（`next = cur + 1`）；map/set 经 `HashData::FirstIndex()` / `NextIndex(cur)`
+  沿**插入序**链推进，故迭代次序 = 插入次序，与 `keys()`、宿主 `First()/Next()` 一致。
+- 容错：局部 `a` 不是容器 / 句柄为空 / 条目已失效 → 一律压 `false`（值压 `Void`），**不报运行时错误**，
+  因此迭代期内删除当前条目也能安全收尾。仅局部下标越界才置 `error`。
 
 算术语义要点：
 
@@ -338,7 +408,7 @@ v4 为 `kind+struct_id`（无 container_id）；v3 仅 `kind`。
    - **Map**：`count(u32) + {键, 值}×count`；
    - **Set**：`count(u32) + 键×count`。
    键编码：`tag(u32)` + 字符串 / 标量原始 8 字节（非浮点按 u64 原始位，与哈希/相等一致，往返位精确）。
-   map/set 按占用桶写出，**顺序无关**（恢复按哈希重建）。
+   map/set 沿**插入序链**写出，载入按同序重插，故插入次序跨存档保持（计数与序链不一致视为内部损坏 → 拒绝）。
 
 关键不变量：
 
@@ -375,7 +445,7 @@ if (!compiler.BuildProgram(program)) {           // 阶段二：链接 + 发射
 }
 
 std::vector<uint8_t> bytes;
-program.Serialize(bytes);                        // DBCM v5
+program.Serialize(bytes);                        // DBCM v6
 // program.Deserialize(bytes);                   // 反向加载
 ```
 
@@ -505,6 +575,9 @@ if (ref.IsValid()) {
 （`SetStructAllocator`）与槽位上限（`SetStructCapSlots`）完全一致（见 §4.5）。槽 `kind` 区分
 Managed / Native / Array / Map / Set；容器存储为类型擦除的 `ArrayData`（连续元素）与 `HashData`
 （开放寻址哈希桶，map/set 共用，`has_value` 区分）。
+`HashData` 的条目存放在**分页数组**里（`Entry**pages`，页大小 16），条目一经分配永不搬移：
+桶链用 `hash_next`，另有一条**插入序链** `order_prev/order_next` 供 `FirstIndex()/NextIndex()`、
+`FirstEntry()/NextEntry()` 顺序遍历；重复键覆盖值**不移动**插入位置，删除后重插落到尾部。
 
 **宿主按句柄访问容器**（与 `DevilStructRef` 并列）：
 
@@ -516,12 +589,18 @@ if (ar.IsValid()) {
 }
 hgl::devil::DevilMapRef mr(handle, &heap);     // map（HashData，has_value=true）
 hgl::devil::DevilSetRef sr(handle, &heap);     // set（HashData，has_value=false）
+
+// 宿主按插入序遍历 map/set（与脚本 keys() / 范围 for 同序）
+for (const hgl::devil::HashData::Entry *e = mr.First(); e; e = mr.Next(e)) {
+    // e->key（DevilKey）、e->value（借用）；分页存储保证 e 指针在容器未改动期间稳定
+}
 ```
 
 - 容器元素/值若为 struct/容器句柄，插入**转移**引用、删除/清空**释放**；宿主直接改写须遵循同一所有权契约。
 - 键为标量/string（`DevilKey::FromValue`），按值哈希/相等；不支持句柄键。
-- `keys()` 快照顺序为哈希桶序（非插入序）。
-- 容器实例随 DBCS v3 heap 段保存/恢复（见 §3、§7）；native 槽不入档。
+- `keys()` 快照与宿主 `First()/Next()` 均为**插入序**（v6 起；v5 及以前为哈希桶序）。
+  `First()/Next()` 返回的条目指针仅在被遍历容器未被改动期间稳定（插入/删除可致重排链）。
+- 容器实例随 DBCS v3 heap 段保存/恢复（见 §3、§7），map/set 沿插入序链存档 → 插入次序跨存档保持；native 槽不入档。
 
 ---
 
@@ -592,12 +671,14 @@ native 调用 thunk 按平台**二选一**，两套 ABI 不可混用：
 
 双配置（Debug + Release）门禁：
 
-- `DevilCompilerTests`：1007 通过 / 0 失败。
+- `DevilCompilerTests`：1111 通过 / 0 失败。
 - `DevilParserTests`：86 通过 / 0 失败。
 - 四个逐行基线一致：`DevilVM_Hello` / `DevilVM_Goto` / `DevilSyntaxTests` / `DevilBytecodeTests`。
 - 分离证明：`devilc` 编译样例 → `.dbc`；`DevilVMOnlyLoad`（仅链 `devil_vm`）加载运行返回正确结果。
 - 结构体可运行范例：`DevilVM_Struct`（`examples/struct_devilvm.cpp`）——演示构造/引用语义/身份比较/嵌套句柄/引用传参，以及宿主自动转换 `Call` 与 `DevilStructRef` 字段读取。
 - 容器可运行范例：
   - `DevilVM_Array`（`examples/array_devilvm.cpp`）——空/字面量/定长构造、push/pop/insert/remove/resize、索引读写、引用共享、嵌套 `array<array<int>>`、宿主 `Call` 与 `DevilArrayRef`。
-  - `DevilVM_Map`（`examples/map_devilvm.cpp`）——set/get/get(默认)/has/remove/clear/length、缺键受控错误、`keys()` 快照遍历、struct 值、宿主 `DevilMapRef`。
-  - `DevilVM_Set`（`examples/set_devilvm.cpp`）——add 去重、has/remove/clear/length、`keys()` 快照遍历、宿主 `DevilSetRef`。
+  - `DevilVM_Map`（`examples/map_devilvm.cpp`）——set/get/get(默认)/has/remove/clear/length、缺键受控错误、`keys()` 插入序快照、struct 值、批量字面量、宿主 `DevilMapRef` 与 `First()/Next()` 顺序枚举。
+  - `DevilVM_Set`（`examples/set_devilvm.cpp`）——add 去重、has/remove/clear/length、`keys()` 插入序快照、批量字面量、宿主 `DevilSetRef`。
+- 迭代可运行范例：`DevilVM_Foreach`（`examples/foreach_devilvm.cpp`）——map/set/array 范围 for（单/双变量）、插入序、迭代期内改写、`break`/`continue`、循环变量复用与遮蔽规则、struct 字段容器、宿主 `DevilMapRef` 枚举，并断言结束时实例堆 `live = 0`（无泄漏）。
+- 迭代格式往返：`devilc` 编译含 foreach / 批量字面量的 `.ds` → `.dbc`（DBCM v6），仅链 `devil_vm` 的 `DevilVMOnlyLoad` 加载执行，结果与内联编译一致（阶段11 样例 `main` = 7；foreach 综合样例 = 178；批量字面量 + 四形态 foreach 样例 = 126）。
