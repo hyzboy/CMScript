@@ -463,27 +463,31 @@ namespace hgl { namespace devil {
     /// An auxiliary type to compute the largest semantic type.
     union union_type
     {
+      // brace_elem
+      // map_pair
+      char dummy1[sizeof (hgl::devil::BracePair)];
+
       // enum_value
-      char dummy1[sizeof (hgl::devil::EnumValueSpec)];
+      char dummy2[sizeof (hgl::devil::EnumValueSpec)];
 
       // params
       // param_list
-      char dummy2[sizeof (hgl::devil::ParamList)];
+      char dummy3[sizeof (hgl::devil::ParamList)];
 
       // top_stmt_seq
       // stmt_seq
-      char dummy3[sizeof (hgl::devil::StmtSeq)];
+      char dummy4[sizeof (hgl::devil::StmtSeq)];
 
       // type
       // array_type
       // map_type
       // set_type
       // ftype
-      char dummy4[sizeof (hgl::devil::TypeSpec)];
+      char dummy5[sizeof (hgl::devil::TypeSpec)];
 
       // "character constant"
       // enum_utype
-      char dummy5[sizeof (int)];
+      char dummy6[sizeof (int)];
 
       // "identifier"
       // "enum type name"
@@ -499,16 +503,16 @@ namespace hgl { namespace devil {
       // dotted_name
       // ident_like
       // struct_name
-      char dummy6[sizeof (std::string)];
+      char dummy7[sizeof (std::string)];
 
       // case_clause
-      char dummy7[sizeof (std::unique_ptr<SwitchCase>)];
+      char dummy8[sizeof (std::unique_ptr<SwitchCase>)];
 
       // top_block
       // block
       // default_clause
       // case_body
-      char dummy8[sizeof (std::unique_ptr<hgl::devil::BlockStmt>)];
+      char dummy9[sizeof (std::unique_ptr<hgl::devil::BlockStmt>)];
 
       // opt_init
       // for_cond
@@ -517,7 +521,7 @@ namespace hgl { namespace devil {
       // postfix_expr
       // unary_expr
       // primary
-      char dummy9[sizeof (std::unique_ptr<hgl::devil::Expr>)];
+      char dummy10[sizeof (std::unique_ptr<hgl::devil::Expr>)];
 
       // enum_decl
       // struct_decl
@@ -537,14 +541,20 @@ namespace hgl { namespace devil {
       // goto_stmt
       // break_stmt
       // continue_stmt
-      char dummy10[sizeof (std::unique_ptr<hgl::devil::Stmt>)];
+      char dummy11[sizeof (std::unique_ptr<hgl::devil::Stmt>)];
 
       // case_seq
-      char dummy11[sizeof (std::unique_ptr<hgl::devil::SwitchData>)];
+      char dummy12[sizeof (std::unique_ptr<hgl::devil::SwitchData>)];
+
+      // brace_init
+      // brace_elems
+      // brace_elem_list
+      // map_pairs
+      char dummy13[sizeof (std::vector<hgl::devil::BracePair>)];
 
       // args
       // arg_list
-      char dummy12[sizeof (std::vector<std::unique_ptr<hgl::devil::Expr>>)];
+      char dummy14[sizeof (std::vector<std::unique_ptr<hgl::devil::Expr>>)];
     };
 
     /// The size of the largest semantic type.
@@ -875,42 +885,48 @@ namespace hgl { namespace devil {
         S_stmt_common = 147,                     // stmt_common
         S_var_decl = 148,                        // var_decl
         S_opt_init = 149,                        // opt_init
-        S_expr_stmt = 150,                       // expr_stmt
-        S_if_stmt = 151,                         // if_stmt
-        S_while_stmt = 152,                      // while_stmt
-        S_do_stmt = 153,                         // do_stmt
-        S_for_stmt = 154,                        // for_stmt
-        S_for_init = 155,                        // for_init
-        S_for_cond = 156,                        // for_cond
-        S_for_post = 157,                        // for_post
-        S_switch_stmt = 158,                     // switch_stmt
-        S_case_seq = 159,                        // case_seq
-        S_case_clause = 160,                     // case_clause
-        S_default_clause = 161,                  // default_clause
-        S_case_body = 162,                       // case_body
-        S_return_stmt = 163,                     // return_stmt
-        S_goto_stmt = 164,                       // goto_stmt
-        S_break_stmt = 165,                      // break_stmt
-        S_continue_stmt = 166,                   // continue_stmt
-        S_opt_semi = 167,                        // opt_semi
-        S_type = 168,                            // type
-        S_array_type = 169,                      // array_type
-        S_170_6 = 170,                           // $@6
-        S_map_type = 171,                        // map_type
-        S_172_7 = 172,                           // $@7
-        S_set_type = 173,                        // set_type
-        S_174_8 = 174,                           // $@8
-        S_ftype = 175,                           // ftype
-        S_params = 176,                          // params
-        S_param_list = 177,                      // param_list
-        S_ident_like = 178,                      // ident_like
-        S_struct_name = 179,                     // struct_name
-        S_expr = 180,                            // expr
-        S_postfix_expr = 181,                    // postfix_expr
-        S_unary_expr = 182,                      // unary_expr
-        S_primary = 183,                         // primary
-        S_args = 184,                            // args
-        S_arg_list = 185                         // arg_list
+        S_brace_init = 150,                      // brace_init
+        S_brace_elems = 151,                     // brace_elems
+        S_brace_elem_list = 152,                 // brace_elem_list
+        S_brace_elem = 153,                      // brace_elem
+        S_map_pair = 154,                        // map_pair
+        S_map_pairs = 155,                       // map_pairs
+        S_expr_stmt = 156,                       // expr_stmt
+        S_if_stmt = 157,                         // if_stmt
+        S_while_stmt = 158,                      // while_stmt
+        S_do_stmt = 159,                         // do_stmt
+        S_for_stmt = 160,                        // for_stmt
+        S_for_init = 161,                        // for_init
+        S_for_cond = 162,                        // for_cond
+        S_for_post = 163,                        // for_post
+        S_switch_stmt = 164,                     // switch_stmt
+        S_case_seq = 165,                        // case_seq
+        S_case_clause = 166,                     // case_clause
+        S_default_clause = 167,                  // default_clause
+        S_case_body = 168,                       // case_body
+        S_return_stmt = 169,                     // return_stmt
+        S_goto_stmt = 170,                       // goto_stmt
+        S_break_stmt = 171,                      // break_stmt
+        S_continue_stmt = 172,                   // continue_stmt
+        S_opt_semi = 173,                        // opt_semi
+        S_type = 174,                            // type
+        S_array_type = 175,                      // array_type
+        S_176_6 = 176,                           // $@6
+        S_map_type = 177,                        // map_type
+        S_178_7 = 178,                           // $@7
+        S_set_type = 179,                        // set_type
+        S_180_8 = 180,                           // $@8
+        S_ftype = 181,                           // ftype
+        S_params = 182,                          // params
+        S_param_list = 183,                      // param_list
+        S_ident_like = 184,                      // ident_like
+        S_struct_name = 185,                     // struct_name
+        S_expr = 186,                            // expr
+        S_postfix_expr = 187,                    // postfix_expr
+        S_unary_expr = 188,                      // unary_expr
+        S_primary = 189,                         // primary
+        S_args = 190,                            // args
+        S_arg_list = 191                         // arg_list
       };
     };
 
@@ -947,6 +963,11 @@ namespace hgl { namespace devil {
       {
         switch (this->kind ())
     {
+      case symbol_kind::S_brace_elem: // brace_elem
+      case symbol_kind::S_map_pair: // map_pair
+        value.move< hgl::devil::BracePair > (std::move (that.value));
+        break;
+
       case symbol_kind::S_enum_value: // enum_value
         value.move< hgl::devil::EnumValueSpec > (std::move (that.value));
         break;
@@ -1037,6 +1058,13 @@ namespace hgl { namespace devil {
         value.move< std::unique_ptr<hgl::devil::SwitchData> > (std::move (that.value));
         break;
 
+      case symbol_kind::S_brace_init: // brace_init
+      case symbol_kind::S_brace_elems: // brace_elems
+      case symbol_kind::S_brace_elem_list: // brace_elem_list
+      case symbol_kind::S_map_pairs: // map_pairs
+        value.move< std::vector<hgl::devil::BracePair> > (std::move (that.value));
+        break;
+
       case symbol_kind::S_args: // args
       case symbol_kind::S_arg_list: // arg_list
         value.move< std::vector<std::unique_ptr<hgl::devil::Expr>> > (std::move (that.value));
@@ -1061,6 +1089,20 @@ namespace hgl { namespace devil {
 #else
       basic_symbol (typename Base::kind_type t, const location_type& l)
         : Base (t)
+        , location (l)
+      {}
+#endif
+
+#if 201103L <= YY_CPLUSPLUS
+      basic_symbol (typename Base::kind_type t, hgl::devil::BracePair&& v, location_type&& l)
+        : Base (t)
+        , value (std::move (v))
+        , location (std::move (l))
+      {}
+#else
+      basic_symbol (typename Base::kind_type t, const hgl::devil::BracePair& v, const location_type& l)
+        : Base (t)
+        , value (v)
         , location (l)
       {}
 #endif
@@ -1220,6 +1262,20 @@ namespace hgl { namespace devil {
 #endif
 
 #if 201103L <= YY_CPLUSPLUS
+      basic_symbol (typename Base::kind_type t, std::vector<hgl::devil::BracePair>&& v, location_type&& l)
+        : Base (t)
+        , value (std::move (v))
+        , location (std::move (l))
+      {}
+#else
+      basic_symbol (typename Base::kind_type t, const std::vector<hgl::devil::BracePair>& v, const location_type& l)
+        : Base (t)
+        , value (v)
+        , location (l)
+      {}
+#endif
+
+#if 201103L <= YY_CPLUSPLUS
       basic_symbol (typename Base::kind_type t, std::vector<std::unique_ptr<hgl::devil::Expr>>&& v, location_type&& l)
         : Base (t)
         , value (std::move (v))
@@ -1257,6 +1313,11 @@ namespace hgl { namespace devil {
         // Value type destructor.
 switch (yykind)
     {
+      case symbol_kind::S_brace_elem: // brace_elem
+      case symbol_kind::S_map_pair: // map_pair
+        value.template destroy< hgl::devil::BracePair > ();
+        break;
+
       case symbol_kind::S_enum_value: // enum_value
         value.template destroy< hgl::devil::EnumValueSpec > ();
         break;
@@ -1345,6 +1406,13 @@ switch (yykind)
 
       case symbol_kind::S_case_seq: // case_seq
         value.template destroy< std::unique_ptr<hgl::devil::SwitchData> > ();
+        break;
+
+      case symbol_kind::S_brace_init: // brace_init
+      case symbol_kind::S_brace_elems: // brace_elems
+      case symbol_kind::S_brace_elem_list: // brace_elem_list
+      case symbol_kind::S_map_pairs: // map_pairs
+        value.template destroy< std::vector<hgl::devil::BracePair> > ();
         break;
 
       case symbol_kind::S_args: // args
@@ -3551,8 +3619,8 @@ switch (yykind)
     /// Constants.
     enum
     {
-      yylast_ = 1254,     ///< Last index in yytable_.
-      yynnts_ = 73,  ///< Number of nonterminal symbols.
+      yylast_ = 1508,     ///< Last index in yytable_.
+      yynnts_ = 79,  ///< Number of nonterminal symbols.
       yyfinal_ = 8 ///< Termination state number.
     };
 
@@ -3631,6 +3699,11 @@ switch (yykind)
   {
     switch (this->kind ())
     {
+      case symbol_kind::S_brace_elem: // brace_elem
+      case symbol_kind::S_map_pair: // map_pair
+        value.copy< hgl::devil::BracePair > (YY_MOVE (that.value));
+        break;
+
       case symbol_kind::S_enum_value: // enum_value
         value.copy< hgl::devil::EnumValueSpec > (YY_MOVE (that.value));
         break;
@@ -3721,6 +3794,13 @@ switch (yykind)
         value.copy< std::unique_ptr<hgl::devil::SwitchData> > (YY_MOVE (that.value));
         break;
 
+      case symbol_kind::S_brace_init: // brace_init
+      case symbol_kind::S_brace_elems: // brace_elems
+      case symbol_kind::S_brace_elem_list: // brace_elem_list
+      case symbol_kind::S_map_pairs: // map_pairs
+        value.copy< std::vector<hgl::devil::BracePair> > (YY_MOVE (that.value));
+        break;
+
       case symbol_kind::S_args: // args
       case symbol_kind::S_arg_list: // arg_list
         value.copy< std::vector<std::unique_ptr<hgl::devil::Expr>> > (YY_MOVE (that.value));
@@ -3757,6 +3837,11 @@ switch (yykind)
     super_type::move (s);
     switch (this->kind ())
     {
+      case symbol_kind::S_brace_elem: // brace_elem
+      case symbol_kind::S_map_pair: // map_pair
+        value.move< hgl::devil::BracePair > (YY_MOVE (s.value));
+        break;
+
       case symbol_kind::S_enum_value: // enum_value
         value.move< hgl::devil::EnumValueSpec > (YY_MOVE (s.value));
         break;
@@ -3847,6 +3932,13 @@ switch (yykind)
         value.move< std::unique_ptr<hgl::devil::SwitchData> > (YY_MOVE (s.value));
         break;
 
+      case symbol_kind::S_brace_init: // brace_init
+      case symbol_kind::S_brace_elems: // brace_elems
+      case symbol_kind::S_brace_elem_list: // brace_elem_list
+      case symbol_kind::S_map_pairs: // map_pairs
+        value.move< std::vector<hgl::devil::BracePair> > (YY_MOVE (s.value));
+        break;
+
       case symbol_kind::S_args: // args
       case symbol_kind::S_arg_list: // arg_list
         value.move< std::vector<std::unique_ptr<hgl::devil::Expr>> > (YY_MOVE (s.value));
@@ -3919,7 +4011,7 @@ switch (yykind)
 
 #line 19 "DevilParser.y"
 } } // hgl::devil
-#line 3923 "generated/DevilParser.hpp"
+#line 4015 "generated/DevilParser.hpp"
 
 
 

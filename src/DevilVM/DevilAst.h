@@ -188,9 +188,30 @@ namespace hgl::devil
         const std::vector<std::unique_ptr<Expr>> &GetArgs() const{return args;}
     };
 
-    // C3：容器构造 array<T>(n) 定长零初始化 / array<T>{…} 聚合。
+    // F1：裸花括号批量初始化的单项。b 为空 → 单项 `{expr}`；b 非空 → 配对 `{a,b}`。
+    struct BracePair
+    {
+        std::unique_ptr<Expr> a;
+        std::unique_ptr<Expr> b;
+    };
+
+    // F1：裸花括号批量初始化 `map<K,V> m = {{1,2},{3,4}};`。仅在声明初始化位产生，
+    // MakeVarDecl 依声明类型将其转换为 ContainerInitExpr（map→交错 args、array/set→
+    // 单项 args），因此构建器与链接期永远见不到本节点。
+    class BraceInitExpr final:public Expr
+    {
+        std::vector<BracePair> elems;
+
+    public:
+        explicit BraceInitExpr(std::vector<BracePair> e):elems(std::move(e)){}
+        std::vector<BracePair> TakeElems(){return std::move(elems);}
+    };
+
+    // C3：容器构造 array<T>(n) 定长零初始化 / array<T>{…} 聚合；F1 扩展到
+    // map<K,V>{…}（args 为交错的 k,v,k,v…）与 set<T>{…}（args 为元素列表）。
     // container_type 携带局部 container_id（构建期重映射为全局 id）。
-    // aggregate=false 时 args 恰为 [n]（长度表达式）；aggregate=true 时 args 为元素列表。
+    // aggregate=false 时 args 恰为 [n]（长度表达式，仅 array）；aggregate=true 时
+    // array/set 的 args 为元素列表，map 的 args 为交错的键值序列 [k0,v0,k1,v1,…]。
     // 空构造（array<T> a; / map<K,V> m; / set<T> s;）不经此节点，由 VarDecl 零初始化发射 New*。
     class ContainerInitExpr final:public Expr
     {

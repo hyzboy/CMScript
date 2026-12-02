@@ -4379,6 +4379,141 @@ int main()
         }
     }
 
+    // ═══ F1：容器批量字面量（map/set/array 的花括号初始化，编译级 + 运行级）═══
+    auto f1_count_op=[](const BytecodeFunction *f,OpCode op)->int
+    { int n=0; if(f) for(const auto &i:f->code) if(i.op==op) ++n; return n; };
+    {
+        // 裸花括号 map 初始化：map<K,V> m={{k,v},…}（前端按声明类型转换为容器构造）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m={{1,2},{3,4},{5,6}}; return m.length()*100+m.get(1)*10+m.get(5); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==326,"f1","bare map initializer executes",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"f1","map initializer temp freed on frame pop");
+    }
+    {
+        // 定类型 primary 字面量 map<K,V>{{k,v},…}；重复键覆盖；赋值给已有变量。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<string,int> m; m=map<string,int>{{\"a\",1},{\"b\",2},{\"a\",3}};"
+            "return m.length()*100+m.get(\"a\")*10+m.get(\"b\"); }") && c.BuildProgram(p);
+        const BytecodeFunction *f=built?p.bytecode.GetFunction("p::main"):nullptr;
+        Report(built && f1_count_op(f,OpCode::NewMap)==2 && f1_count_op(f,OpCode::MapSet)==3
+            && f1_count_op(f,OpCode::Pop)>=3,"f1","map literal emits NewMap/MapSet/Pop");
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==232,"f1","map literal duplicate key overwrites",vm.GetError().c_str());
+    }
+    {
+        // 裸花括号 set 初始化（重复元素运行时去重）+ 定类型 set<T>{…}。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ set<int> s={1,2,2,3}; set<string> t=set<string>{\"x\"};"
+            "int h=0; if(s.has(2)){h=1;} int k=0; if(t.has(\"y\")){k=1;} return s.length()*100+t.length()*10+h+k; }") && c.BuildProgram(p);
+        const BytecodeFunction *f=built?p.bytecode.GetFunction("p::main"):nullptr;
+        Report(built && f1_count_op(f,OpCode::NewSet)==2 && f1_count_op(f,OpCode::SetAdd)==5,"f1","set literal emits NewSet/SetAdd");
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==311,"f1","set initializer dedups elements",vm.GetError().c_str());
+    }
+    {
+        // 裸花括号 array 初始化（原先只支持 array<T>{…} 定类型形式）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a={7,8,9}; return a.length()*100+a[0]+a[2]*10; }") && c.BuildProgram(p);
+        const BytecodeFunction *f=built?p.bytecode.GetFunction("p::main"):nullptr;
+        Report(built && f1_count_op(f,OpCode::NewArray)==1 && f1_count_op(f,OpCode::ArrayPush)==3,"f1","bare array initializer emits ArrayPush");
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==397,"f1","bare array initializer executes",vm.GetError().c_str());
+    }
+    {
+        // 空花括号 {} → 空容器；三种类型一致。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m={}; set<int> s={}; array<int> a={};"
+            "a.push(1); return m.length()+s.length()+a.length(); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==1,"f1","empty brace initializer yields empty container",vm.GetError().c_str());
+    }
+    {
+        // 嵌套：元素用定类型字面量（裸花括号不嵌套，见下方负例）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> t={1,2,3}; map<string,array<int>> mm={{\"x\",t}};"
+            "array<int> back=mm.get(\"x\"); return back.length()*10+mm.length(); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==31,"f1","nested container initializer executes",vm.GetError().c_str());
+    }
+    {
+        // for_init 声明位同样支持裸花括号。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ int r=0; for(map<int,int> q={{4,40}}; r<1; ){ r=q.get(4); } return r; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==40,"f1","for_init brace declaration",vm.GetError().c_str());
+    }
+    {
+        // 相同容器类型只注册一次（ResolveType 在转换中被调用两次须幂等）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> a={{1,1}}; map<int,int> b={{2,2},{3,3}};"
+            "return a.get(1)+b.get(2)+b.get(3); }") && c.BuildProgram(p);
+        int maps=0;
+        for(const auto &ct:p.bytecode.GetContainerTypes())
+            if(ct.kind==ContainerKind::Map && ct.key==TypeRef(TokenType::Int) && ct.value==TypeRef(TokenType::Int)) ++maps;
+        Report(built && maps==1,"f1","duplicate container type interned once");
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==6,"f1","two brace-initialized maps coexist",vm.GetError().c_str());
+    }
+    {
+        // 定类型字面量直接作 return 实参：临时容器把引用移交给调用方，不提前回收。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public map<int,int> mk(){ return map<int,int>{{1,10},{2,20}}; }"
+            "public int main(){ map<int,int> q=mk(); return q.get(2)+q.length(); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==22,"f1","typed literal returned from function",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"f1","returned literal freed by caller scope");
+    }
+    {
+        // 定类型字面量直接作函数实参。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int cnt(map<int,int> m){ return m.length(); }"
+            "public int main(){ return cnt(map<int,int>{{1,2},{3,4}}); }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==2,"f1","typed literal as call argument",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"f1","argument literal released by callee frame");
+    }
+    ExpectBuild("f1: non-container brace init",{"package p; public int main(){ int x={1}; return x; }"},false,
+                "brace initializer is only supported for");
+    ExpectBuild("f1: brace init on global rejected",{"package p; map<int,int> g={{1,2}}; public int main(){ return 0; }"},false,
+                "not supported for global");
+    ExpectBuild("f1: single values into map rejected",{"package p; public int main(){ map<int,int> m={1,2,3}; return 0; }"},false,
+                "map<K,V> initializer requires");
+    ExpectBuild("f1: pairs into array rejected",{"package p; public int main(){ array<int> a={{1,2}}; return 0; }"},false,
+                "takes single values, not {key,value} pairs");
+    ExpectBuild("f1: pairs into set rejected",{"package p; public int main(){ set<int> s={{1,2}}; return 0; }"},false,
+                "takes single values, not {key,value} pairs");
+    ExpectBuild("f1: map value type mismatch",{"package p; public int main(){ map<int,string> m={{1,2}}; return 0; }"},false,
+                "map value type mismatch");
+    ExpectBuild("f1: map key type mismatch",{"package p; public int main(){ map<string,int> m={{1,2}}; return 0; }"},false,
+                "map key type mismatch");
+    ExpectBuild("f1: set element type mismatch",{"package p; public int main(){ set<int> s={\"a\"}; return 0; }"},false,
+                "set element type mismatch");
+    // 语法层不存在 map/set 的圆括号定长形式（无 map_type LPAREN 规则）→ 直接语法错误；
+    // 前端 MakeContainerInitExpr 内的 sized 守卫是防御性的（未来若加语法才生效）。
+    ExpectBuild("f1: map/set size constructor rejected",{"package p; public int main(){ map<int,int> m(3); return 0; }"},false,
+                "syntax error");
+
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;
     return g_fail==0?0:1;
 }

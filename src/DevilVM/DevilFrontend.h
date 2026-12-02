@@ -139,8 +139,14 @@ namespace hgl::devil
         std::unique_ptr<Expr> MakeMemberExpr(const location_type &loc,const std::string &base,const std::string &member);
         std::unique_ptr<Expr> MakeFieldAssignExpr(const location_type &loc,const std::string &path,std::unique_ptr<Expr> value);
         std::unique_ptr<Expr> MakeStructInitExpr(const location_type &loc,const std::string &name,bool aggregate,std::vector<std::unique_ptr<Expr>> args);
-        // C3：容器构造/下标。MakeContainerInitExpr 仅 array（sized/aggregate）；map/set 仅空构造。
+        // C3：容器构造/下标。MakeContainerInitExpr 支持 array（sized/aggregate）、
+        // map/set 的 aggregate 花括号形式（F1）；map/set 仍不接受圆括号 sized 形式。
         std::unique_ptr<Expr> MakeContainerInitExpr(const location_type &loc,const TypeSpec &spec,bool aggregate,std::vector<std::unique_ptr<Expr>> args);
+        // F1：裸花括号批量初始化 `{…}` / `{{k,v},…}`。仅在声明初始化位出现（opt_init），
+        // 先原样包成 BraceInitExpr，再由 MakeVarDecl 依声明类型转成 ContainerInitExpr。
+        std::unique_ptr<Expr> MakeBraceInit(const location_type &loc,std::vector<BracePair> elems);
+        // F1：把 BraceInitExpr 按声明类型转换为容器构造表达式；失败已记错误并返回 nullptr。
+        std::unique_ptr<Expr> ConvertBraceInit(const location_type &loc,const TypeSpec &spec,BraceInitExpr &bi);
         std::unique_ptr<Expr> MakeIndexExpr(const location_type &loc,std::unique_ptr<Expr> base,std::unique_ptr<Expr> index);
         std::unique_ptr<Expr> MakeIndexAssignExpr(const location_type &loc,std::unique_ptr<Expr> base,std::unique_ptr<Expr> index,std::unique_ptr<Expr> value);
         std::unique_ptr<Expr> MakePathExpr(const location_type &loc,const std::string &path);

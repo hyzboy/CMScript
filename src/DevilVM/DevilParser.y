@@ -162,6 +162,10 @@
 
 %type <std::unique_ptr<hgl::devil::Expr>> expr unary_expr primary postfix_expr
 %type <std::vector<std::unique_ptr<hgl::devil::Expr>>> args arg_list
+/* F1：裸花括号批量初始化。brace_elem 既可是单表达式（array/set 项）也可是 {k,v} 配对
+   （map 项）；map_pairs 只收配对，供定类型 map<K,V>{...} 字面量使用。 */
+%type <std::vector<hgl::devil::BracePair>> brace_init brace_elems brace_elem_list map_pairs
+%type <hgl::devil::BracePair> brace_elem map_pair
 %type <std::unique_ptr<hgl::devil::Stmt>> stmt stmt_common top_stmt
 %type <std::unique_ptr<hgl::devil::Stmt>> enum_decl var_decl expr_stmt struct_decl
 %type <std::unique_ptr<hgl::devil::Stmt>> if_stmt while_stmt do_stmt for_stmt switch_stmt
@@ -486,6 +490,65 @@ var_decl
 opt_init
     : %empty        { $$ = nullptr; }
     | ASSIGN expr   { $$ = std::move($2); }
+    /* F1：`type name = {…};` 裸花括号形式。ASSIGN 后的 LBRACE 不可能是语句块起始，
+       且 expr 永不以 LBRACE 开头，故与 `ASSIGN expr` 无冲突。转换在 MakeVarDecl 完成。 */
+    | ASSIGN brace_init { $$ = drv->MakeBraceInit(@$, std::move($2)); }
+    ;
+
+/* ── F1：批量初始化列表 ─────────────────────────────────────────────────
+   brace_init 只出现在声明初始化位（opt_init），依声明类型在语义层校验形状：
+     map<K,V> → 每项必须是 {k,v}；array<T>/set<T> → 每项必须是单个表达式。
+   注意：不支持嵌套裸初始化（如 map<int,map<int,int>> 里的 {{1,{2,3}}}），
+   内层请写完整形式 map<int,int>{{2,3}}。 */
+brace_init
+    : LBRACE brace_elems RBRACE   { $$ = std::move($2); }
+    ;
+
+brace_elems
+    : %empty          { $$ = std::vector<hgl::devil::BracePair>(); }
+    | brace_elem_list { $$ = std::move($1); }
+    ;
+
+brace_elem_list
+    : brace_elem
+      {
+          $$ = std::vector<hgl::devil::BracePair>();
+          $$.push_back(std::move($1));
+      }
+    | brace_elem_list COMMA brace_elem
+      {
+          $1.push_back(std::move($3));
+          $$ = std::move($1);
+      }
+    ;
+
+brace_elem
+    : expr      { hgl::devil::BracePair p; p.a=std::move($1); $$ = std::move(p); }
+    | map_pair  { $$ = std::move($1); }
+    ;
+
+/* 配对项 {k,v}：LBRACE ∉ first(expr)，故与 brace_elem : expr 分道明确 */
+map_pair
+    : LBRACE expr COMMA expr RBRACE
+      {
+          hgl::devil::BracePair p;
+          p.a=std::move($2);
+          p.b=std::move($4);
+          $$ = std::move(p);
+      }
+    ;
+
+map_pairs
+    : map_pair
+      {
+          $$ = std::vector<hgl::devil::BracePair>();
+          $$.push_back(std::move($1));
+      }
+    | map_pairs COMMA map_pair
+      {
+          $1.push_back(std::move($3));
+          $$ = std::move($1);
+      }
     ;
 
 expr_stmt
@@ -829,6 +892,24 @@ primary
     | array_type LBRACE args RBRACE
       {
           /* C3：聚合构造 array<T>{a,b,c}。 */
+          $$ = drv->MakeContainerInitExpr(@$, std::move($1), true, std::move($3));
+      }
+    | map_type LBRACE map_pairs RBRACE
+      {
+          /* F1：定类型 map 字面量 map<K,V>{{k,v},...}。摊平成交错 args[k0,v0,k1,v1,...]
+             以复用 ContainerInitExpr，构建器无需新增节点类型。 */
+          std::vector<std::unique_ptr<hgl::devil::Expr>> flat;
+          flat.reserve($3.size()*2);
+          for(auto &p:$3)
+          {
+              flat.push_back(std::move(p.a));
+              flat.push_back(std::move(p.b));
+          }
+          $$ = drv->MakeContainerInitExpr(@$, std::move($1), true, std::move(flat));
+      }
+    | set_type LBRACE args RBRACE
+      {
+          /* F1：定类型 set 字面量 set<T>{a,b,c}。 */
           $$ = drv->MakeContainerInitExpr(@$, std::move($1), true, std::move($3));
       }
     | dotted_name SCOPE ident_like LPAREN args RPAREN

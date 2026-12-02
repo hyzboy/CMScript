@@ -475,6 +475,14 @@ namespace hgl::devil
             return false;
         }
 
+        if(init&&dynamic_cast<BraceInitExpr*>(init.get()))
+        {
+            // F1：裸花括号批量初始化只支持局部变量声明。容器全局由 EnsureGlobals 自动
+            // 初始化为空容器（结构体全局同理只允许 null 句柄），无法在解析期构造实例。
+            Error(loc,"brace initializer is not supported for global variables: "+name);
+            return false;
+        }
+
         Module::GlobalDecl decl;
         decl.name=name;
         decl.type=resolved;
@@ -765,6 +773,10 @@ namespace hgl::devil
     std::unique_ptr<Stmt> DevilParseDriver::MakeVarDecl(const location_type &loc,const TypeSpec &type,const std::string &name,std::unique_ptr<Expr> init)
     {
         TypeRef resolved=ResolveType(type,loc);
+        // F1：裸花括号批量初始化依声明类型转成容器构造表达式。转换失败时 ConvertBraceInit
+        // 已记录错误（has_error 会中止编译），此处退化为无初始化以保证 AST 结构完整。
+        if(auto *bi=dynamic_cast<BraceInitExpr*>(init.get()))
+            init=ConvertBraceInit(loc,type,*bi);
         return std::make_unique<VarDeclStmt>(resolved,name,std::move(init));
     }
 
@@ -998,20 +1010,79 @@ namespace hgl::devil
 
     std::unique_ptr<Expr> DevilParseDriver::MakeContainerInitExpr(const location_type &loc,const TypeSpec &spec,bool aggregate,std::vector<std::unique_ptr<Expr>> args)
     {
-        if(spec.raw!=TokenType::Array)
-        {
-            Error(loc,"only array supports construction expressions; use empty declaration for map/set");
-            return nullptr;
-        }
         const TypeRef ct=ResolveType(spec,loc);
         if(!ct.IsContainer())
             return nullptr;
-        if(!aggregate&&args.size()!=1)
+        if(!aggregate)
         {
-            Error(loc,"array<T>(n) expects exactly one size argument");
+            // 圆括号 sized 形式仍是 array<T>(n) 专属：map/set 的圆括号易与
+            // map(k,v) 之类的误写混淆，统一要求花括号。
+            if(spec.raw!=TokenType::Array)
+            {
+                Error(loc,"only array<T>(n) takes a size constructor; use braces for map/set initializers");
+                return nullptr;
+            }
+            if(args.size()!=1)
+            {
+                Error(loc,"array<T>(n) expects exactly one size argument");
+                return nullptr;
+            }
+        }
+        else if(spec.raw==TokenType::Map&&(args.size()%2)!=0)
+        {
+            // 语法 map_pairs 已保证成对，此处仅防御内部误用。
+            Error(loc,"map<K,V>{...} expects {key,value} pairs");
             return nullptr;
         }
         return std::make_unique<ContainerInitExpr>(ct,aggregate,std::move(args));
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::MakeBraceInit(const location_type &,std::vector<BracePair> elems)
+    {
+        return std::make_unique<BraceInitExpr>(std::move(elems));
+    }
+
+    std::unique_ptr<Expr> DevilParseDriver::ConvertBraceInit(const location_type &loc,const TypeSpec &spec,BraceInitExpr &bi)
+    {
+        const TypeRef ct=ResolveType(spec,loc);
+        if(!ct.IsContainer())
+        {
+            Error(loc,"brace initializer is only supported for array<T>/map<K,V>/set<T> declarations");
+            return nullptr;
+        }
+        const ContainerTypeDef *def=module?module->GetScriptContainer(ct.container_id):nullptr;
+        if(!def)
+        {
+            Error(loc,"unknown container type for brace initializer");
+            return nullptr;
+        }
+        std::vector<BracePair> elems=bi.TakeElems();
+        std::vector<std::unique_ptr<Expr>> args;
+        args.reserve(elems.size()*(def->kind==ContainerKind::Map?2:1));
+        for(auto &e:elems)
+        {
+            if(def->kind==ContainerKind::Map)
+            {
+                if(!e.a||!e.b)
+                {
+                    Error(loc,"map<K,V> initializer requires {key,value} pairs");
+                    return nullptr;
+                }
+                args.push_back(std::move(e.a));
+                args.push_back(std::move(e.b));
+            }
+            else
+            {
+                if(e.b)
+                {
+                    Error(loc,std::string(def->kind==ContainerKind::Set?"set<T>":"array<T>")+
+                              " initializer takes single values, not {key,value} pairs");
+                    return nullptr;
+                }
+                args.push_back(std::move(e.a));
+            }
+        }
+        return std::make_unique<ContainerInitExpr>(ct,true,std::move(args));
     }
 
     std::unique_ptr<Expr> DevilParseDriver::MakeIndexExpr(const location_type &,std::unique_ptr<Expr> base,std::unique_ptr<Expr> index)

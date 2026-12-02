@@ -1,6 +1,6 @@
 // Devil map<K,V> 范例：演示空构造 + set/get/has/remove/clear/length 方法、
 // 下标读写 m[k]/m[k]=v、get(k,default) 缺省回退、keys() 快照（array<K>，哈希桶序）、
-// struct 值，以及宿主侧 DevilMapRef 按句柄读取。
+// 批量字面量 map<K,V> m={{k,v},…}、struct 值，以及宿主侧 DevilMapRef 按句柄读取。
 // 所有实例一律经 C++ 分配器/统一实例堆管理（引用计数即时回收，为 tracing GC 打地基）。
 #include <iostream>
 #include <memory>
@@ -47,6 +47,10 @@ public void main()
     scores.set("alice", 90);
     scores.set("bob", 80);
     print("set/get   : alice = " + itos(scores.get("alice")) + ", len = " + itos(scores.length()));
+
+    // 1b) F1：批量字面量（声明初始化直接写 {key,value} 配对，无需逐项 set）
+    map<string,int> init = {{"x",1},{"y",2},{"z",3}};
+    print("literal   : y = " + itos(init.get("y")) + ", len = " + itos(init.length()));
 
     // 2) 下标读写 m[k] / m[k]=v
     scores["carol"] = 70;

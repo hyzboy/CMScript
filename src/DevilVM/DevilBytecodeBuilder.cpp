@@ -844,12 +844,12 @@ namespace hgl::devil
             const TypeRef ct=ci->GetContainerType();
             const ContainerTypeDef *def=host_module?host_module->GetScriptContainer(ct.container_id):nullptr;
             if(!def){error="unknown container type in construction";return false;}
-            if(def->kind!=ContainerKind::Array){error="only array supports construction expressions";return false;}
             const int32_t cid=MapContainerId(ct.container_id);
             const auto &args=ci->GetArgs();
             const int32_t tmp=AddLocal("$cinit_"+std::to_string(locals.size()));
             if(!ci->IsAggregate())
             {
+                if(def->kind!=ContainerKind::Array){error="only array<T>(n) takes a size constructor";return false;}
                 if(args.size()!=1){error="array<T>(n) expects exactly one size argument";return false;}
                 const TypeRef nt=InferType(args[0].get());
                 if(!IsUnknownType(nt)&&!IsIntegerType(nt)){error="array size must be an integer";return false;}
@@ -859,6 +859,44 @@ namespace hgl::devil
                 if(!BuildExpr(func,args[0].get())) return false;
                 Emit(func,OpCode::ArrayResize);
                 Emit(func,OpCode::Pop);   // 丢弃 resize 的 bool 结果，保留句柄
+                Emit(func,OpCode::LoadLocal,tmp);
+                return true;
+            }
+            if(def->kind==ContainerKind::Map)
+            {
+                // F1：args 为交错的 [k0,v0,k1,v1,…]（花括号配对在前端已摊平）。
+                if((args.size()%2)!=0){error="map<K,V> initializer requires {key,value} pairs";return false;}
+                Emit(func,OpCode::NewMap,cid);
+                Emit(func,OpCode::StoreLocal,tmp);
+                for(size_t i=0;i+1<args.size();i+=2)
+                {
+                    const TypeRef kt=InferType(args[i].get());
+                    if(!IsUnknownType(kt)&&!TypesCompatible(def->key,kt)){error="map key type mismatch";return false;}
+                    const TypeRef vt=InferType(args[i+1].get());
+                    if(!IsUnknownType(vt)&&!TypesCompatible(def->value,vt)){error="map value type mismatch";return false;}
+                    Emit(func,OpCode::LoadLocal,tmp);
+                    if(!BuildExpr(func,args[i].get())) return false;
+                    if(!BuildExpr(func,args[i+1].get())) return false;
+                    Emit(func,OpCode::MapSet);
+                    Emit(func,OpCode::Pop);   // 丢弃 set 返回的值，保留句柄
+                }
+                Emit(func,OpCode::LoadLocal,tmp);
+                return true;
+            }
+            if(def->kind==ContainerKind::Set)
+            {
+                // F1：set<T>{a,b,c} → 逐项 SetAdd（重复项由运行时静默去重）。
+                Emit(func,OpCode::NewSet,cid);
+                Emit(func,OpCode::StoreLocal,tmp);
+                for(size_t i=0;i<args.size();++i)
+                {
+                    const TypeRef et=InferType(args[i].get());
+                    if(!IsUnknownType(et)&&!TypesCompatible(def->elem,et)){error="set element type mismatch";return false;}
+                    Emit(func,OpCode::LoadLocal,tmp);
+                    if(!BuildExpr(func,args[i].get())) return false;
+                    Emit(func,OpCode::SetAdd);
+                    Emit(func,OpCode::Pop);   // 丢弃 add 的 bool 结果，保留句柄
+                }
                 Emit(func,OpCode::LoadLocal,tmp);
                 return true;
             }

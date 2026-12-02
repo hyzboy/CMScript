@@ -46,6 +46,11 @@ public void main()
     s.add(30);
     print("add/len   : len = " + itos(s.length()));
 
+    // 1b) F1：批量字面量（重复项由运行时自动去重）
+    set<int> lit = {7, 8, 8, 9};
+    print("literal   : len = " + itos(lit.length()));
+    if (lit.has(8)) { print("literal   : 8 present"); }
+
     // 2) add 去重：重复元素返回 false（非新插入）
     if (!s.add(20)) { print("dup add   : 20 rejected"); }
 
@@ -60,8 +65,8 @@ public void main()
     print("keys      : count = " + itos(ks.length()));
     print("sumkeys   : " + itos(sumkeys(s.keys())));
 
-    // 6) set<string>
-    set<string> tags;
+    // 6) set<string>：定类型字面量 set<T>{…} + 后续 add
+    set<string> tags = set<string>{"red","green","red"};
     tags.add("a");
     tags.add("b");
     print("str set   : len = " + itos(tags.length()));
