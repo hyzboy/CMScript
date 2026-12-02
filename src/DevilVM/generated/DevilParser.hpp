@@ -3342,7 +3342,7 @@ switch (yykind)
     static bool yy_table_value_is_error_ (int yyvalue) YY_NOEXCEPT;
 
     static const short yypact_ninf_;
-    static const signed char yytable_ninf_;
+    static const short yytable_ninf_;
 
     /// Convert a scanner token kind \a t to a symbol kind.
     /// In theory \a t should be a token_kind_type, but character literals
@@ -3619,7 +3619,7 @@ switch (yykind)
     /// Constants.
     enum
     {
-      yylast_ = 1508,     ///< Last index in yytable_.
+      yylast_ = 1735,     ///< Last index in yytable_.
       yynnts_ = 79,  ///< Number of nonterminal symbols.
       yyfinal_ = 8 ///< Termination state number.
     };

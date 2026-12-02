@@ -2761,6 +2761,97 @@ namespace hgl::devil
                 return true;
             }
 
+            // F3：范围 for 的迭代原语。游标是 Int32 局部（由 builder 初始化为 -1=尚未开始），
+            // 容器句柄从 a 局部槽"借用"（不 pop、不 retain，句柄由该局部随帧释放）。
+            // 容器种类由句柄槽自身判定，不依赖编译期 container_id；
+            // 迭代期间增删容器为未定义行为，但只能"提前结束"不得崩溃：
+            // 越界/失活条目、失效句柄一律返回 false（游标不前移）。
+            case OpCode::IterNext:
+            {
+                if(ins.a<0||ins.b<0||ins.c<0){error="bytecode iter next local out of range";return false;}
+                const size_t hi=frame.base+static_cast<size_t>(ins.a);
+                const size_t ci=frame.base+static_cast<size_t>(ins.b);
+                const size_t vi=frame.base+static_cast<size_t>(ins.c);
+                if(hi>=value_stack.size()||ci>=value_stack.size()||vi>=value_stack.size())
+                {error="bytecode iter next local out of range";return false;}
+                const AstValue hv=value_stack[hi];
+                const int32_t cur=value_stack[ci].ToInt();
+                AstValue out=AstValue::MakeVoid();
+                bool have=false;
+                int32_t next=cur;
+                if(hv.IsContainer()&&!hv.IsNullContainer())
+                {
+                    const uint64_t h=hv.ToContainerHandle();
+                    if(ArrayData *ad=struct_heap.GetArray(h))
+                    {
+                        const int64_t idx=static_cast<int64_t>(cur)+1;   // 数组游标即下标
+                        if(idx>=0&&idx<static_cast<int64_t>(ad->Length()))
+                        {
+                            if(const AstValue *ep=ad->Get(static_cast<size_t>(idx)))
+                            {out=*ep;RetainVal(out);have=true;next=static_cast<int32_t>(idx);}
+                        }
+                    }
+                    else
+                    {
+                        HashData *hd=struct_heap.GetMap(h);
+                        const bool is_map=(hd!=nullptr);
+                        if(!is_map)hd=struct_heap.GetSet(h);
+                        if(hd)
+                        {
+                            const size_t ni=(cur<0)?hd->FirstIndex():hd->NextIndex(static_cast<size_t>(cur));
+                            const HashData::Entry *e=(ni==HashData::NIL)?nullptr:hd->EntryAt(ni);
+                            if(e&&e->live)
+                            {
+                                out=is_map?e->value:KeyToValue(e->key);   // map 取值（借用需 retain），set 取键（新建）
+                                if(is_map)RetainVal(out);
+                                have=true;next=static_cast<int32_t>(ni);
+                            }
+                        }
+                    }
+                }
+                if(have)
+                {
+                    ReleaseVal(value_stack[ci]);
+                    value_stack[ci]=AstValue::MakeInt(next);
+                    ReleaseVal(value_stack[vi]);
+                    value_stack[vi]=std::move(out);
+                }
+                value_stack.push_back(AstValue::MakeBool(have));
+                return true;
+            }
+
+            case OpCode::IterKey:
+            {
+                if(ins.a<0||ins.b<0){error="bytecode iter key local out of range";return false;}
+                const size_t hi=frame.base+static_cast<size_t>(ins.a);
+                const size_t ci=frame.base+static_cast<size_t>(ins.b);
+                if(hi>=value_stack.size()||ci>=value_stack.size())
+                {error="bytecode iter key local out of range";return false;}
+                const AstValue hv=value_stack[hi];
+                const int32_t cur=value_stack[ci].ToInt();
+                AstValue out=AstValue::MakeVoid();
+                if(hv.IsContainer()&&!hv.IsNullContainer())
+                {
+                    const uint64_t h=hv.ToContainerHandle();
+                    if(ArrayData *ad=struct_heap.GetArray(h))
+                    {
+                        if(cur>=0&&static_cast<size_t>(cur)<ad->Length())out=AstValue::MakeInt(cur);
+                    }
+                    else if(HashData *hd=struct_heap.GetMap(h))
+                    {
+                        const HashData::Entry *e=(cur<0)?nullptr:hd->EntryAt(static_cast<size_t>(cur));
+                        if(e&&e->live)out=KeyToValue(e->key);
+                    }
+                    else if(HashData *sd=struct_heap.GetSet(h))
+                    {
+                        const HashData::Entry *e=(cur<0)?nullptr:sd->EntryAt(static_cast<size_t>(cur));
+                        if(e&&e->live)out=KeyToValue(e->key);
+                    }
+                }
+                value_stack.push_back(out);   // 游标失效时给 Void，不中断循环
+                return true;
+            }
+
             case OpCode::AddLocalConst:
             case OpCode::SubLocalConst:
             case OpCode::MulLocalConst:

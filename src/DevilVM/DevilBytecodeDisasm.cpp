@@ -100,6 +100,8 @@ namespace hgl::devil
             case OpCode::NewStruct: return "NewStruct";
             case OpCode::GetField: return "GetField";
             case OpCode::SetField: return "SetField";
+            case OpCode::IterNext: return "IterNext";
+            case OpCode::IterKey: return "IterKey";
             default: return "Unknown";
         }
     }

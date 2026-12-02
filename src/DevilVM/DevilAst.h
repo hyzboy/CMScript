@@ -373,6 +373,25 @@ namespace hgl::devil
         const BlockStmt *GetBody() const{return body.get();}
     };
 
+    // F3：范围 for —— for(v:容器){} / for(k,v:容器){}。var2 为空即单变量形式。
+    // 可遍历对象只求值一次；元素/键的取法与元数校验由 BytecodeBuilder 按容器类型脱糖
+    // （array: 1=元素 2=下标+元素；map: 必须 2=键+值；set: 必须 1=元素）。
+    class ForRangeStmt final:public Stmt
+    {
+        std::string var1;
+        std::string var2;
+        std::unique_ptr<Expr> iterable;
+        std::unique_ptr<BlockStmt> body;
+
+    public:
+        ForRangeStmt(std::string v1,std::string v2,std::unique_ptr<Expr> it,std::unique_ptr<BlockStmt> b)
+            : var1(std::move(v1)), var2(std::move(v2)), iterable(std::move(it)), body(std::move(b)){}
+        const std::string &GetVar1() const{return var1;}
+        const std::string &GetVar2() const{return var2;}
+        const Expr *GetIterable() const{return iterable.get();}
+        const BlockStmt *GetBody() const{return body.get();}
+    };
+
     struct SwitchCase
     {
         std::unique_ptr<Expr> expr;

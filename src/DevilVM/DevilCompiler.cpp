@@ -57,6 +57,15 @@ namespace hgl::devil
             if(auto w=dynamic_cast<WhileStmt *>(s)){ CollectRefs(const_cast<Expr *>(w->GetCond()),out); CollectRefs(const_cast<BlockStmt *>(w->GetBody()),out); return; }
             if(auto d=dynamic_cast<DoWhileStmt *>(s)){ CollectRefs(const_cast<BlockStmt *>(d->GetBody()),out); CollectRefs(const_cast<Expr *>(d->GetCond()),out); return; }
             if(auto f=dynamic_cast<ForStmt *>(s)){ CollectRefs(const_cast<Stmt *>(f->GetInit()),out); CollectRefs(const_cast<Expr *>(f->GetCond()),out); CollectRefs(const_cast<Expr *>(f->GetPost()),out); CollectRefs(const_cast<BlockStmt *>(f->GetBody()),out); return; }
+            // F3：范围 for（foreach）。循环变量视作本函数局部名（局部为函数作用域），迭代源与循环体均须参与引用解析。
+            if(auto fr=dynamic_cast<ForRangeStmt *>(s))
+            {
+                out.local_names.insert(fr->GetVar1());
+                if(!fr->GetVar2().empty()) out.local_names.insert(fr->GetVar2());
+                CollectRefs(const_cast<Expr *>(fr->GetIterable()),out);
+                CollectRefs(const_cast<BlockStmt *>(fr->GetBody()),out);
+                return;
+            }
             if(auto sw=dynamic_cast<SwitchStmt *>(s))
             {
                 CollectRefs(const_cast<Expr *>(sw->GetExpr()),out);

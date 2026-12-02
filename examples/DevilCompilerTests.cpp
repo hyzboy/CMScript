@@ -4806,6 +4806,293 @@ int main()
         Report(vm.GetStructHeap().GetLiveCount()==0,"f2","brace literal order program leaks nothing");
     }
 
+// ══════════════════════ F3：范围 for（for(v:c) / for(k,v:c)） ══════════════════════
+    {
+        // map 双变量：按插入序成对取出键与值。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m={{7,1},{3,2},{11,3},{1,4}};"
+            " int ks=0; int vs=0;"
+            " for(k,v:m){ ks=ks*10+k; vs=vs+v; }"
+            " return ks*10+vs; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==7411*10+10,"f3","map foreach yields (key,value) in insertion order",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"f3","map foreach leaks nothing");
+        if(built)
+        {
+            const BytecodeFunction *f=p.bytecode.GetFunction("p::main");
+            bool has_next=false,has_key=false;
+            if(f)for(const Instruction &ins:f->code)
+                {if(ins.op==OpCode::IterNext)has_next=true;if(ins.op==OpCode::IterKey)has_key=true;}
+            Report(has_next&&has_key,"f3","map foreach emits IterNext + IterKey");
+        }
+        else Report(false,"f3","map foreach emits IterNext + IterKey","not built");
+    }
+    {
+        // map 单变量属元数错误（键无处安放）。
+        ExpectBuild("map foreach rejects one variable",
+            {"package p; public int main(){ map<int,int> m={{1,2}}; int n=0; for(v:m){ n=n+1; } return n; }"},
+            false,"map foreach needs two variables");
+    }
+    {
+        // set 双变量属元数错误（set 无值）。
+        ExpectBuild("set foreach rejects two variables",
+            {"package p; public int main(){ set<int> s; s.add(1); int n=0; for(k,v:s){ n=n+1; } return n; }"},
+            false,"set foreach needs one variable");
+    }
+    {
+        // set 单变量：按首次插入序取元素（重复 add 不重复出现）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ set<int> s; s.add(7); s.add(3); s.add(7); s.add(11);"
+            " int acc=0; for(v:s){ acc=acc*10+v; } return acc; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==741,"f3","set foreach yields elements in insertion order",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"f3","set foreach leaks nothing");
+    }
+    {
+        // array 单变量：依次得到元素。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a; a.push(10); a.push(20); a.push(30);"
+            " int s=0; int n=0; for(x:a){ s=s+x; n=n+1; } return s+n; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==63,"f3","array foreach yields elements",vm.GetError().c_str());
+    }
+    {
+        // array 双变量：下标 + 元素（下标即游标，不走 IterKey）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<string> a; a.push(\"x\"); a.push(\"y\"); a.push(\"z\");"
+            " int idx=0; string j=\"\"; int last=0;"
+            " for(i,e:a){ idx=idx*10+i; j=j+e; last=i; }"
+            " if(idx==12 && j==\"xyz\" && last==2){ return 42; } return -1; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==42,"f3","array foreach yields (index,element)",vm.GetError().c_str());
+        if(built)
+        {
+            const BytecodeFunction *f=p.bytecode.GetFunction("p::main");
+            bool has_key=false;
+            if(f)for(const Instruction &ins:f->code) if(ins.op==OpCode::IterKey) has_key=true;
+            Report(!has_key,"f3","array foreach reuses cursor as index (no IterKey)");
+        }
+    }
+    {
+        // 空容器：循环体一次都不执行。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m; array<int> a; set<int> s; int n=0;"
+            " for(k,v:m){ n=n+1; } for(x:a){ n=n+1; } for(y:s){ n=n+1; }"
+            " if(n!=0){ return -1; } return 7; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==7,"f3","empty containers iterate zero times",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"f3","empty foreach leaks nothing");
+    }
+    {
+        // 单元素容器 + 循环变量在循环体外仍可读（函数作用域）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a; a.push(5); int x=0;"
+            " for(v:a){ x=v; } if(x!=5){ return -1; } return x*2; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==10,"f3","single element foreach",vm.GetError().c_str());
+    }
+    {
+        // break / continue：continue 回到 IterNext，break 跳到 end。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a; a.push(1); a.push(2); a.push(3); a.push(4); a.push(5);"
+            " int sum=0;"
+            " for(x:a){ if(x==2){ continue; } if(x==4){ break; } sum=sum+x; }"
+            " return sum; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==4,"f3","continue and break inside foreach",vm.GetError().c_str());
+    }
+    {
+        // 嵌套 foreach：外层元素本身是容器（array<array<int>>）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<array<int>> g;"
+            " array<int> r1; r1.push(1); r1.push(2); array<int> r2; r2.push(3); r2.push(4);"
+            " g.push(r1); g.push(r2);"
+            " int total=0; int rows=0;"
+            " for(row:g){ rows=rows+1; for(v:row){ total=total+v; } }"
+            " return total*10+rows; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==102,"f3","nested foreach over container of containers",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"f3","nested foreach leaks nothing");
+    }
+    {
+        // 兄弟作用域复用同名循环变量：局部是函数作用域的，类型一致则复用同一槽位。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> a={{1,2}}; map<int,int> b={{3,4}}; int sum=0;"
+            " for(k,v:a){ sum=sum+v; } for(k,v:b){ sum=sum+v; } return sum; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==6,"f3","sibling foreach may reuse loop variable names",vm.GetError().c_str());
+    }
+    {
+        // 同类型复用槽位时不得重复建局部（local 数不变）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a; a.push(1); array<int> b; b.push(2); int s=0;"
+            " for(x:a){ s=s+x; } for(x:b){ s=s+x; } return s; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==3,"f3","reusing loop var in second array foreach",vm.GetError().c_str());
+    }
+    {
+        // 反例：同名循环变量在两次迭代中类型不一致。
+        ExpectBuild("foreach rejects conflicting loop var type",
+            {"package p; public int main(){ map<int,int> a={{1,2}}; array<string> b; int n=0;"
+             " for(k,v:a){ n=n+1; } for(i,v:b){ n=n+1; } return n; }"},
+            false,"foreach variable type conflict");
+    }
+    {
+        // 反例：循环变量遮蔽形参。
+        ExpectBuild("foreach rejects shadowing a parameter",
+            {"package p; public int main(int m){ array<int> a; a.push(1); int n=0; for(m,v:a){ n=n+1; } return n+m; }"},
+            false,"shadows parameter");
+    }
+    {
+        // 关键回归：foreach 体内的引用必须参与链接期解析（CollectRefs 须覆盖 ForRangeStmt）。
+        // 否则体内裸名 itos 被发射为 "本包::itos"、同名函数调用也不补全限定名，
+        // 经 BytecodeVM 直跑侥幸无碍，但 VM.Load 的 Verify 会报 "call to undeclared target"。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int twice(int x){ return x*2; }"
+            " public int main(){ map<int,int> m={{1,10},{2,20}}; int s=0; string t=\"\";"
+            " for(k,v:m){ s=s+twice(k); t=t+itos(v)+\" \"; } return s; }") && c.BuildProgram(p);
+        std::string verr;
+        const bool verified=built && p.bytecode.Verify(verr);
+        Report(verified,"f3","foreach body references pass module Verify",verr.c_str());
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=verified && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==6,"f3","foreach body calls resolve and run",vm.GetError().c_str());
+    }
+    {
+        // string 键的 map：IterKey 产出 string（键值均为堆对象，须正确 retain/release）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<string,int> m; m.set(\"b\",2); m.set(\"a\",1); m.set(\"c\",3);"
+            " string ks=\"\"; int vs=0;"
+            " for(k,v:m){ ks=ks+k; vs=vs+v; }"
+            " if(ks==\"bac\" && vs==6){ return 99; } return -1; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==99,"f3","string-key foreach yields string keys",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"f3","string-key foreach leaks nothing");
+    }
+    {
+        // 可遍历对象只求值一次：函数调用形式（含副作用计数）只发生一次。
+        Compiler c; Program p;
+        c.AddSource("package p; int calls=0; public array<int> mk(){ calls=calls+1; array<int> a; a.push(4); a.push(5); return a; }"
+            " public int main(){ int s=0; for(x:mk()){ s=s+x; } return s*100+calls; }");
+        const bool built=c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==901,"f3","iterable expression evaluated once",vm.GetError().c_str());
+    }
+    {
+        // 迭代期删除当前条目属未定义行为，但必须安全终止且不泄漏（不得崩溃/死循环）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m; m.set(1,1); m.set(2,2); m.set(3,3);"
+            " int n=0;"
+            " for(k,v:m){ m.remove(k); n=n+1; if(n>10){ return -9; } }"
+            " if(n<1){ return -1; } return 100+n; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()>100,"f3","mutating during iteration terminates safely",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"f3","mutating foreach leaks nothing");
+    }
+    {
+        // 迭代期向 array 追加：不得越界崩溃（游标与 Length 同步）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a; a.push(1); a.push(2);"
+            " int n=0;"
+            " for(x:a){ n=n+1; if(a.length()<8){ a.push(x+n); } if(n>20){ return -9; } }"
+            " if(n>2){ return 1000+n; } return -1; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()>1000,"f3","growing array during iteration stays in range",vm.GetError().c_str());
+    }
+    {
+        // 遍历源为全局容器（跨函数共享句柄）。容器全局自动初始化为空，须在函数内填充。
+        Compiler c; Program p;
+        c.AddSource("package p; public map<int,int> gm; public int main(){ gm.set(5,1); gm.set(6,2);"
+            " int acc=0; for(k,v:gm){ acc=acc*10+k; } return acc; }");
+        const bool built=c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==56,"f3","foreach over global map",vm.GetError().c_str());
+    }
+    {
+        // 非容器表达式（int）作可遍历对象 → 构建期受控错误而非静默零次迭代。
+        ExpectBuild("foreach over non-container rejected",
+            {"package p; public int main(){ int x=1; int n=0; for(v:x){ n=n+1; } return n; }"},
+            false,"foreach iterable is not a container");
+        ExpectBuild("foreach over string rejected",
+            {"package p; public int main(){ string s=\"abc\"; int n=0; for(v:s){ n=n+1; } return n; }"},
+            false,"foreach iterable is not a container");
+    }
+    {
+        // DBCM v6 往返：含 foreach 的程序序列化后可反序列化并复现同一结果。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m={{7,1},{3,2}}; int ks=0;"
+            " for(k,v:m){ ks=ks*10+k; } return ks; }") && c.BuildProgram(p);
+        std::vector<uint8_t> bytes;
+        const bool ser=built && p.Serialize(bytes);
+        Program p2;
+        const bool de=ser && p2.Deserialize(bytes);
+        Report(de,"f3","DBCM v6 round-trip with foreach");
+        if(de)
+        {
+            BytecodeVM vm(&p2.bytecode);
+            const bool ran=vm.Execute("p::main",{});
+            Report(ran && vm.GetLastResult().ToInt()==73,"f3","deserialized foreach program runs",vm.GetError().c_str());
+            Report(vm.GetStructHeap().GetLiveCount()==0,"f3","deserialized foreach leaks nothing");
+        }
+        const uint32_t ver=de?static_cast<uint32_t>(bytes[4])|static_cast<uint32_t>(bytes[5])<<8
+            |static_cast<uint32_t>(bytes[6])<<16|static_cast<uint32_t>(bytes[7])<<24:0u;
+        Report(ver==6u,"f3","serialized DBCM version is 6");
+    }
+    {
+        // 反汇编含新操作码名（DevilBytecodeTests 基线不受影响，此处仅正向确认）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ set<int> s; s.add(1); int n=0; for(v:s){ n=n+1; } return n; }") && c.BuildProgram(p);
+        const BytecodeFunction *f=built?p.bytecode.GetFunction("p::main"):nullptr;
+        const std::string d=f?DisassembleFunction(*f):std::string();
+        Report(d.find("IterNext")!=std::string::npos,"f3","disasm names IterNext");
+    }
+    {
+        // 语法兼容：经典三段式 for 与 foreach 共存于同一函数。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ array<int> a; a.push(3); a.push(4);"
+            " int s=0;"
+            " for(int i=0;i<a.length();i=i+1){ s=s+a[i]; }"
+            " for(int j=0;j<2;j=j+1){ for(x:a){ s=s+x; } }"
+            " for(k,v:a){ s=s+k; }"
+            " return s; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        // 7 + (3+4)*2 + (0+1) = 22；内层 foreach 在外层经典 for 中被重复执行，游标须每次复位。
+        Report(ran && vm.GetLastResult().ToInt()==22,"f3","classic for and foreach coexist",vm.GetError().c_str());
+    }
+
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;
     return g_fail==0?0:1;
 }

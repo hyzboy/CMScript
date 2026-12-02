@@ -212,6 +212,29 @@ namespace hgl::devil
         return t;
     }
 
+    // F3：范围 for 的循环变量声明。局部是函数作用域的，同名变量复用既有槽位（新类型仅在旧类型未知时采纳），
+    // 类型冲突则报错；形参槽位不允许被循环变量覆盖。
+    bool BytecodeBuilder::DeclareLoopVar(const std::string &name,TypeRef type,int32_t &out_local)
+    {
+        const int32_t ex=GetLocal(name);
+        if(ex<0)
+        {
+            out_local=AddLocal(name,type);
+            return true;
+        }
+        if(ex<param_local_count){error="foreach variable shadows parameter: "+name;return false;}
+        const auto it=local_types.find(name);
+        const TypeRef old=(it!=local_types.end())?it->second:TypeRef();
+        if(!IsUnknownType(old)&&!IsUnknownType(type)&&!(old==type))
+        {
+            error="foreach variable type conflict: "+name;
+            return false;
+        }
+        if(IsUnknownType(old))local_types[name]=type;
+        out_local=ex;
+        return true;
+    }
+
     bool BytecodeBuilder::LookupContainerBase(const std::string &base,const std::string &pkg,
                                               OpCode &load_op,int32_t &load_arg,TypeRef &ct)
     {
@@ -1270,6 +1293,99 @@ namespace hgl::devil
             return true;
         }
 
+        // F3：范围 for 脱糖。可遍历对象只求值一次并存入隐藏局部；游标是 Int32 隐藏局部（-1=未开始），
+        // 由 IterNext 前移、IterKey 取键（帧 Ret 统一释放这些局部，无需手工回收）。
+        //   head: IterNext(it,cur,val) / JumpIfFalse end
+        //         [双变量: map→IterKey→StoreLocal k；array/未知→LoadLocal cur(下标)→StoreLocal k]
+        //         body / Jump head
+        //   end:  break→end，continue→head
+        // 元数规则：map 必须 2 变量（键,值）；set 必须 1 变量（元素）；array 1=元素、2=下标+元素。
+        if(const auto *fr=dynamic_cast<const ForRangeStmt *>(stmt))
+        {
+            const std::string &v1=fr->GetVar1();
+            const std::string &v2=fr->GetVar2();
+            const bool two=!v2.empty();
+            if(two&&v1==v2){error="duplicate loop variable: "+v1;return false;}
+
+            const TypeRef ct=InferType(fr->GetIterable());
+            // 类型可知却非容器 → 构建期报错（未知类型仍放行，由运行时按句柄种类处理）。
+            if(ct.kind!=TokenType::Void&&!ct.IsContainer())
+            {error="foreach iterable is not a container: "+v1;return false;}
+            const ContainerTypeDef *cd=(ct.IsContainer()&&host_module)
+                ?host_module->GetScriptContainer(ct.container_id):nullptr;
+            TypeRef t1,t2;   // Void=未知（类型不可推断时放宽校验，运行时按句柄种类取值）
+            if(cd)
+            {
+                if(cd->kind==ContainerKind::Map)
+                {
+                    if(!two){error="map foreach needs two variables: for(k,v:m)";return false;}
+                    t1=cd->key;t2=cd->value;
+                }
+                else if(cd->kind==ContainerKind::Set)
+                {
+                    if(two){error="set foreach needs one variable: for(v:s)";return false;}
+                    t1=cd->elem;
+                }
+                else
+                {
+                    if(two){t1=TypeRef(TokenType::Int);t2=cd->elem;}
+                    else t1=cd->elem;
+                }
+            }
+
+            int32_t l1=-1,l2=-1;
+            if(!DeclareLoopVar(v1,t1,l1))return false;
+            if(two&&!DeclareLoopVar(v2,t2,l2))return false;
+
+            const int32_t it_local=AddLocal("$forit_"+std::to_string(locals.size()));
+            const int32_t cur_local=AddLocal("$forcur_"+std::to_string(locals.size()));
+            if(!BuildExpr(func,fr->GetIterable()))return false;
+            Emit(func,OpCode::StoreLocal,it_local);
+            const int32_t neg=AddConst(func,AstValue::MakeInt(-1));
+            Emit(func,OpCode::PushConst,neg);
+            Emit(func,OpCode::StoreLocal,cur_local);
+
+            const size_t head=func.code.size();
+            Emit(func,OpCode::IterNext,it_local,cur_local,two?l2:l1);
+            const size_t jmp_out=Emit(func,OpCode::JumpIfFalse,-1);
+            if(two)
+            {
+                if(!cd||cd->kind==ContainerKind::Map)
+                {
+                    Emit(func,OpCode::IterKey,it_local,cur_local);
+                }
+                else
+                {
+                    Emit(func,OpCode::LoadLocal,cur_local);   // 数组的"键"就是下标，即游标本身
+                }
+                Emit(func,OpCode::StoreLocal,l1);
+            }
+
+            LoopContext loop_ctx;
+            loop_ctx.allow_continue=true;
+            loop_ctx.continue_target=static_cast<size_t>(head);
+            loop_stack.push_back(loop_ctx);
+
+            if(!BuildBlock(func,fr->GetBody()))
+            {
+                loop_stack.pop_back();
+                return false;
+            }
+
+            Emit(func,OpCode::Jump,static_cast<int32_t>(head));
+
+            const size_t end_index=func.code.size();
+            func.code[jmp_out].a=static_cast<int32_t>(end_index);
+
+            LoopContext &ctx=loop_stack.back();
+            for(const size_t idx:ctx.continues)
+                func.code[idx].a=static_cast<int32_t>(ctx.continue_target);
+            for(const size_t idx:ctx.breaks)
+                func.code[idx].a=static_cast<int32_t>(end_index);
+            loop_stack.pop_back();
+            return true;
+        }
+
         if(const auto *sw=dynamic_cast<const SwitchStmt *>(stmt))
         {
             if(!BuildExpr(func,sw->GetExpr()))
@@ -1370,6 +1486,7 @@ namespace hgl::devil
         local_types.clear();
         labels.clear();
         pending_gotos.clear();
+        param_local_count=0;
         error.clear();
 
         out_func=BytecodeFunction{};
@@ -1385,6 +1502,7 @@ namespace hgl::devil
             }
             AddLocal(param.name,param.type);
         }
+        param_local_count=static_cast<int32_t>(params.size());
 
         if(!BuildBlock(out_func,func->GetBody()))
             return false;

@@ -848,6 +848,11 @@ namespace hgl::devil
         return std::make_unique<ForStmt>(std::move(init),std::move(cond),std::move(post),std::move(body));
     }
 
+    std::unique_ptr<Stmt> DevilParseDriver::MakeForRangeStmt(const location_type &,std::string v1,std::string v2,std::unique_ptr<Expr> iterable,std::unique_ptr<BlockStmt> body)
+    {
+        return std::make_unique<ForRangeStmt>(std::move(v1),std::move(v2),std::move(iterable),std::move(body));
+    }
+
     std::unique_ptr<Stmt> DevilParseDriver::MakeSwitchStmt(const location_type &loc,std::unique_ptr<Expr> expr,std::unique_ptr<SwitchData> data)
     {
         // 对枚举值 switch 时，警告未覆盖的枚举项

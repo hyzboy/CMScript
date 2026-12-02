@@ -38,6 +38,7 @@ namespace hgl::devil
         };
 
         std::vector<LoopContext> loop_stack;
+        int32_t param_local_count=0;   // F3：本函数形参占用的局部槽数（循环变量不得遮蔽形参）
         bool switch_auto_break=false;
         bool qualify_calls=false;   // 编译器产物：调用操作数用限定名 pkg::name（默认旧引擎裸名）
         // 全程序 native 限定名集合（跨包 native 也走 CallNative）；为空时仅按宿主裸名判定。
@@ -63,6 +64,8 @@ namespace hgl::devil
         bool BuildContainerMethod(BytecodeFunction &func,OpCode load_op,int32_t load_arg,
                                   TypeRef ct,const ContainerTypeDef &def,const std::string &method,
                                   const std::vector<std::unique_ptr<Expr>> &args);
+        // F3：声明范围 for 的循环变量（局部是函数作用域，故同名复用既有槽位并做类型一致检查，禁止遮蔽形参）。
+        bool DeclareLoopVar(const std::string &name,TypeRef type,int32_t &out_local);
         // S3：解析成员基址（局部/全局 struct），输出加载操作码与操作数、全局 struct_id、字段下标；不发射指令。
         bool LookupMemberBase(const std::string &base,const std::string &member,const std::string &pkg,
                               OpCode &load_op,int32_t &load_arg,int32_t &sid,int32_t &fidx);

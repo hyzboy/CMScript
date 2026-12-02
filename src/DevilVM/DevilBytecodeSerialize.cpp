@@ -374,7 +374,7 @@ namespace hgl::devil
     {
         out_data.clear();
         const uint32_t magic=0x4D434244; // DBCM
-        const uint32_t version=5;        // C1：TypeRef(kind+struct_id+container_id) 编码 + 容器类型段
+        const uint32_t version=6;        // F3：新增 IterNext/IterKey 与范围 for（指令编码同 v5，仅版本标记）
         const uint32_t flags=native_imports.empty()?0u:1u; // bit0=含 native 导入
         WriteBytes(out_data,&magic,sizeof(magic));
         WriteBytes(out_data,&version,sizeof(version));
@@ -519,7 +519,7 @@ namespace hgl::devil
                 return false;
             if(!ReadBytes(data,offset,&version,sizeof(version)))
                 return false;
-            if(magic!=0x4D434244 || (version!=3 && version!=4 && version!=5))   // v3（标量）/v4（结构体）/v5（容器）；拒绝旧 v1/v2
+            if(magic!=0x4D434244 || (version<3 || version>6))   // v3（标量）/v4（结构体）/v5（容器）/v6（范围 for）；拒绝旧 v1/v2
                 return false;
             if(!ReadBytes(data,offset,&flags,sizeof(flags)))
                 return false;

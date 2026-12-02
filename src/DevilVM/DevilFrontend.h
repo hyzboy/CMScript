@@ -127,6 +127,8 @@ namespace hgl::devil
         std::unique_ptr<Stmt> MakeWhileStmt(const location_type &loc,std::unique_ptr<Expr> cond,std::unique_ptr<BlockStmt> body);
         std::unique_ptr<Stmt> MakeDoWhileStmt(const location_type &loc,std::unique_ptr<BlockStmt> body,std::unique_ptr<Expr> cond);
         std::unique_ptr<Stmt> MakeForStmt(const location_type &loc,std::unique_ptr<Stmt> init,std::unique_ptr<Expr> cond,std::unique_ptr<Expr> post,std::unique_ptr<BlockStmt> body);
+        // F3：范围 for。v2 为空串表示单变量形式 for(v:c)
+        std::unique_ptr<Stmt> MakeForRangeStmt(const location_type &loc,std::string v1,std::string v2,std::unique_ptr<Expr> iterable,std::unique_ptr<BlockStmt> body);
         std::unique_ptr<Stmt> MakeSwitchStmt(const location_type &loc,std::unique_ptr<Expr> expr,std::unique_ptr<SwitchData> data);
 
         // ── 表达式 ────────────────────────────────────────────────────

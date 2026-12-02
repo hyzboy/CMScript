@@ -586,10 +586,24 @@ do_stmt
       }
     ;
 
+// F3：范围 for。头形如 `IDENT COLON expr` / `IDENT COMMA IDENT COLON expr`。
+// 与经典三段式共享 FOR LPAREN 前缀：状态 {FOR LPAREN IDENT·} 同时含 primary: IDENT· 归约项，
+// 与后随 COLON/COMMA 构成 shift/reduce 冲突，默认 shift 即所需解（此位置的 COLON/COMMA
+// 只可能来自范围 for，三元/逗号表达式在 for 头不可能先行）；归约路径则服务 `for(i=0;...)`。
 for_stmt
     : FOR LPAREN for_init SEMI for_cond SEMI for_post RPAREN stmt
       {
           $$ = drv->MakeForStmt(@$, std::move($3), std::move($5), std::move($7),
+              drv->WrapInBlock(std::move($9), @9));
+      }
+    | FOR LPAREN IDENT COLON expr RPAREN stmt
+      {
+          $$ = drv->MakeForRangeStmt(@$, std::move($3), std::string(), std::move($5),
+              drv->WrapInBlock(std::move($7), @7));
+      }
+    | FOR LPAREN IDENT COMMA IDENT COLON expr RPAREN stmt
+      {
+          $$ = drv->MakeForRangeStmt(@$, std::move($3), std::move($5), std::move($7),
               drv->WrapInBlock(std::move($9), @9));
       }
     ;

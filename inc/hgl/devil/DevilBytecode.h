@@ -125,7 +125,10 @@ namespace hgl::devil
         SetHas,         // (h,k) → bool（净 -1）
         SetRemove,      // (h,k) → bool（净 -1）
         SetClear,       // (h) → Void
-        SetKeys         // a=array<T> container_id：(h) → array<T> 句柄（快照，净 0）
+        SetKeys,        // a=array<T> container_id：(h) → array<T> 句柄（快照，净 0）
+        // F3：范围 for（迭代游标保存在 Int64 局部；-1=未开始。容器不可序列化，游标随帧释放）
+        IterNext,       // a=容器局部 b=游标局部 c=值局部：游标推进到下一存活元素，值写入局部 c，push bool（净 +1）
+        IterKey         // a=容器局部 b=游标局部：push 游标处条目的键（array=下标 set=元素 map=键；净 +1）
     };
 
     struct Instruction
