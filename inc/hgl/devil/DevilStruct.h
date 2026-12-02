@@ -79,24 +79,42 @@ namespace hgl::devil
         bool Grow(size_t need);
     };
 
-    // ═══ C2：map<K,V>/set<T> 存储——分配器背书开放寻址哈希表（线性探测+墓碑）═══
+    // ═══ C2/F2：map<K,V>/set<T> 存储——分配器背书哈希 + 插入序链 ═══
     // 选手写而非 ankerl：完全掌控句柄 Retain/Release 站点、统一 IStructAllocator 契约
     // （计划明确许可的回退；键哈希/相等/增长/遍历可单测）。值所有权同 ArrayData。
+    // F2 重构（取代原"线性探测+墓碑"布局）：
+    //   ① 条目按页常驻，永不搬移；重哈希只重建稀疏桶索引（用缓存哈希），条目位置与游标保持稳定；
+    //   ② 存活条目串成插入序双向链，MapKeys/SetKeys/DBCS 存档按插入序输出（覆盖键不移动位置）；
+    //   ③ 删除的条目进空闲链复用，槽位回收由分配器统一管理，便于后续 GC。
     struct HashData
     {
-        struct Bucket
+        static constexpr size_t NIL=~static_cast<size_t>(0);   // 链尾/无链接标记
+        static constexpr size_t PageEntries=16;                // 每页条目数（2 的幂）
+        static constexpr size_t PageShift=4;
+
+        struct Entry
         {
-            uint8_t state=0;     // 0=空 1=占用 2=墓碑
             DevilKey key;
-            AstValue value;      // map 用；set 恒 Void
+            AstValue value;       // map 用；set 恒 Void
+            size_t hash=0;        // 缓存键哈希（重哈希与相等判定免重算）
+            size_t hash_next=NIL; // 同桶链（值为条目下标）
+            size_t order_prev=NIL;// 插入序双向链
+            size_t order_next=NIL;
+            size_t free_next=NIL; // 空闲槽单链
+            bool live=false;      // false=在空闲链上（或尚未使用）
         };
 
         IStructAllocator *alloc=nullptr;
         StructHeap *heap=nullptr;
-        Bucket *buckets=nullptr;
-        size_t capacity=0;       // 2 的幂
-        size_t count=0;          // 占用数
-        size_t used=0;           // 占用+墓碑（负载因子）
+        Entry **pages=nullptr;   // 条目页指针数组（数组本身可重分配；条目永不搬移）
+        size_t *buckets=nullptr; // 稀疏桶索引：0=空，否则 条目下标+1
+        size_t page_count=0;     // 已分配页数
+        size_t bucket_cap=0;     // 桶数（2 的幂）
+        size_t size=0;           // 已构造条目数（<= page_count*PageEntries）
+        size_t count=0;          // 存活条目数
+        size_t free_head=NIL;    // 空闲槽链头
+        size_t order_head=NIL;   // 插入序链头（最早插入）
+        size_t order_tail=NIL;   // 插入序链尾（最近插入）
         bool has_value=false;    // map=true set=false
 
         HashData()=default;
@@ -109,16 +127,30 @@ namespace hgl::devil
         bool Add(const DevilKey &k);              // set：去重插入；返回是否新增
         bool Has(const DevilKey &k) const;
         bool Get(const DevilKey &k,AstValue &out) const;   // 借用拷贝（不改计数）
-        bool Remove(const DevilKey &k);           // Release 值句柄（map），置墓碑
-        void Clear();                             // Release 全部值句柄，重置
+        bool Remove(const DevilKey &k);           // Release 值句柄（map），槽位进空闲链
+        void Clear();                             // Release 全部值句柄，条目全部回收进空闲链
         void Destroy(bool release_handles);
-        size_t BucketCount() const{return capacity;}
-        size_t Length() const{return count;}
-        const Bucket *GetBucket(size_t i) const{return (buckets&&i<capacity)?&buckets[i]:nullptr;}
+
+        size_t Length() const{return count;}               // 存活条目数
+        size_t BucketCount() const{return bucket_cap;}     // 稀疏桶数（>= 存活数）
+        size_t EntryCount() const{return size;}            // 条目槽数（含空闲链）
+
+        // F2：按插入序游标遍历（下标/指针只在遍历期间容器不被改写时有效；到链尾返回 nullptr/NIL）。
+        // 覆盖已有键不会移动其插入序位置（与 PHP/TS 的 Map 语义一致）。
+        const Entry *EntryAt(size_t i) const;
+        size_t FirstIndex() const{return order_head;}
+        size_t NextIndex(size_t i) const{const Entry *e=EntryAt(i);return e?e->order_next:NIL;}
+        const Entry *FirstEntry() const{return EntryAt(order_head);}
+        const Entry *NextEntry(const Entry *e) const;
 
     private:
-        bool FindSlot(const DevilKey &k,size_t &idx) const;
-        bool Rehash(size_t newcap);
+        Entry *Slot(size_t i);
+        const Entry *Slot(size_t i) const;
+        size_t Lookup(const DevilKey &k) const;    // 返回条目下标或 NIL
+        bool Acquire(size_t &idx);                 // 空闲链或新页取一个已构造条目槽
+        bool AddPage();
+        bool RebuildBuckets(size_t newcap);        // 只重建桶索引，条目不搬移
+        void Unlink(Entry *e,size_t idx);          // 摘双链 + Release 值 + 入空闲链
         void ReleaseValue(const AstValue &v);
     };
 
@@ -249,6 +281,9 @@ namespace hgl::devil
         bool IsValid() const{return heap && heap->GetMap(handle)!=nullptr;}
         HashData *Data() const{return heap?heap->GetMap(handle):nullptr;}
         size_t Length() const{HashData *d=Data();return d?d->count:0;}
+        // F2：宿主侧按插入序枚举（nullptr 表示结束；遍历期间不得改写容器）
+        const HashData::Entry *First() const{HashData *d=Data();return d?d->FirstEntry():nullptr;}
+        const HashData::Entry *Next(const HashData::Entry *e) const{HashData *d=Data();return d?d->NextEntry(e):nullptr;}
     };
 
     struct DevilSetRef
@@ -260,5 +295,8 @@ namespace hgl::devil
         bool IsValid() const{return heap && heap->GetSet(handle)!=nullptr;}
         HashData *Data() const{return heap?heap->GetSet(handle):nullptr;}
         size_t Length() const{HashData *d=Data();return d?d->count:0;}
+        // F2：宿主侧按插入序枚举（nullptr 表示结束；遍历期间不得改写容器）
+        const HashData::Entry *First() const{HashData *d=Data();return d?d->FirstEntry():nullptr;}
+        const HashData::Entry *Next(const HashData::Entry *e) const{HashData *d=Data();return d?d->NextEntry(e):nullptr;}
     };
 }

@@ -2630,19 +2630,17 @@ namespace hgl::devil
                 const uint64_t ah=struct_heap.AllocArray(ins.a);
                 if(ah==0){ReleaseVal(hv);error="bytecode map keys allocation failed";return false;}
                 ArrayData *ad=struct_heap.GetArray(ah);
-                const size_t cap=hd->BucketCount();
-                for(size_t i=0;i<cap;++i)
+                // F2：沿插入序链快照（覆盖键不移动位置；删除的槽位不在链上）
+                for(size_t i=hd->FirstIndex();i!=HashData::NIL;i=hd->NextIndex(i))
                 {
-                    const HashData::Bucket *b=hd->GetBucket(i);
-                    if(b&&b->state==1)
+                    const HashData::Entry *e=hd->EntryAt(i);
+                    if(!e)break;   // 内部损坏防御
+                    if(!ad->Push(KeyToValue(e->key)))   // 键为标量/string；失败仅 OOM（Push 已释放入参）
                     {
-                        if(!ad->Push(KeyToValue(b->key)))   // 键为标量/string；失败仅 OOM（Push 已释放入参）
-                        {
-                            struct_heap.Release(ah);        // 释放半成品快照（refcount 1→0）
-                            ReleaseVal(hv);
-                            error="bytecode map keys push failed";
-                            return false;
-                        }
+                        struct_heap.Release(ah);        // 释放半成品快照（refcount 1→0）
+                        ReleaseVal(hv);
+                        error="bytecode map keys push failed";
+                        return false;
                     }
                 }
                 value_stack.push_back(AstValue::MakeArray(ah));   // 快照数组 refcount=1，不 retain
@@ -2745,19 +2743,17 @@ namespace hgl::devil
                 const uint64_t ah=struct_heap.AllocArray(ins.a);
                 if(ah==0){ReleaseVal(hv);error="bytecode set keys allocation failed";return false;}
                 ArrayData *ad=struct_heap.GetArray(ah);
-                const size_t cap=hd->BucketCount();
-                for(size_t i=0;i<cap;++i)
+                // F2：沿插入序链快照（去重插入的元素按首次插入次序输出）
+                for(size_t i=hd->FirstIndex();i!=HashData::NIL;i=hd->NextIndex(i))
                 {
-                    const HashData::Bucket *b=hd->GetBucket(i);
-                    if(b&&b->state==1)
+                    const HashData::Entry *e=hd->EntryAt(i);
+                    if(!e)break;   // 内部损坏防御
+                    if(!ad->Push(KeyToValue(e->key)))   // 元素为标量/string；失败仅 OOM（Push 已释放入参）
                     {
-                        if(!ad->Push(KeyToValue(b->key)))   // 元素为标量/string；失败仅 OOM（Push 已释放入参）
-                        {
-                            struct_heap.Release(ah);        // 释放半成品快照（refcount 1→0）
-                            ReleaseVal(hv);
-                            error="bytecode set keys push failed";
-                            return false;
-                        }
+                        struct_heap.Release(ah);        // 释放半成品快照（refcount 1→0）
+                        ReleaseVal(hv);
+                        error="bytecode set keys push failed";
+                        return false;
                     }
                 }
                 value_stack.push_back(AstValue::MakeArray(ah));   // 快照数组 refcount=1，不 retain
@@ -3509,25 +3505,25 @@ namespace hgl::devil
                     if(!io::WriteValue(out_data,ad->data[e]))
                         return false;
             }
-            else   // Map / Set：遍历占用桶（state==1），写键（map 再写值）；顺序无关，重建按哈希。
+            else   // Map / Set：F2 沿插入序链写键（map 再写值）；载入按同序重插，插入序得以还原。
             {
                 const HashData *hd=static_cast<const HashData *>(s->container);
                 const uint32_t cnt=static_cast<uint32_t>(hd->count);
                 io::WriteBytes(out_data,&cnt,sizeof(cnt));
                 uint32_t written=0;
-                for(size_t b=0;b<hd->capacity && written<cnt;++b)
+                for(size_t i=hd->FirstIndex();i!=HashData::NIL && written<cnt;i=hd->NextIndex(i))
                 {
-                    const HashData::Bucket *bk=hd->GetBucket(b);
-                    if(!bk||bk->state!=1)continue;
-                    if(!WriteKey(out_data,bk->key))
+                    const HashData::Entry *e=hd->EntryAt(i);
+                    if(!e)break;
+                    if(!WriteKey(out_data,e->key))
                         return false;
                     if(s->kind==StructHeap::SlotKind::Map)
-                        if(!io::WriteValue(out_data,bk->value))
+                        if(!io::WriteValue(out_data,e->value))
                             return false;
                     ++written;
                 }
                 if(written!=cnt)
-                    return false;   // 计数与占用桶不一致 → 内部损坏
+                    return false;   // 计数与插入序链不一致 → 内部损坏
             }
         }
         return true;

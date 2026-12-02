@@ -3385,7 +3385,7 @@ int main()
         }
     }
     {
-        // map<int,int> 返回：键值往返（顺序无关，按哈希重建）。
+        // map<int,int> 返回：键值往返（F2：存档按插入序写键，载入重插后插入序保持）。
         Compiler c; Program p;
         const bool built=c.AddSource("package p; public map<int,int> main(){ map<int,int> m; m.set(1,10); m.set(2,20); return m; }") && c.BuildProgram(p);
         Report(built,"c7","build map program");
@@ -4513,6 +4513,298 @@ int main()
     // 前端 MakeContainerInitExpr 内的 sized 守卫是防御性的（未来若加语法才生效）。
     ExpectBuild("f1: map/set size constructor rejected",{"package p; public int main(){ map<int,int> m(3); return 0; }"},false,
                 "syntax error");
+
+    // ══════════════════════ F2：容器插入序（HashData 序链） ══════════════════════
+    {
+        // 单元：乱序插入按插入序枚举；覆盖不移动位置；删除后重插落到尾部。
+        StructHeap heap;
+        const uint64_t m=heap.AllocMap(0);
+        HashData *hd=heap.GetMap(m);
+        const DevilKey k7=DevilKey::FromValue(AstValue::MakeInt(7));
+        const DevilKey k3=DevilKey::FromValue(AstValue::MakeInt(3));
+        const DevilKey k11=DevilKey::FromValue(AstValue::MakeInt(11));
+        const DevilKey k1=DevilKey::FromValue(AstValue::MakeInt(1));
+        hd->Set(k7,AstValue::MakeInt(1));
+        hd->Set(k3,AstValue::MakeInt(2));
+        hd->Set(k11,AstValue::MakeInt(3));
+        hd->Set(k1,AstValue::MakeInt(4));
+        int seq[4]={-1,-1,-1,-1};
+        int n=0;
+        for(size_t i=hd->FirstIndex();i!=HashData::NIL && n<4;i=hd->NextIndex(i))
+        {
+            const HashData::Entry *e=hd->EntryAt(i);
+            if(!e)break;
+            seq[n++]=static_cast<int>(e->key.scalar.i64);
+        }
+        Report(n==4 && seq[0]==7 && seq[1]==3 && seq[2]==11 && seq[3]==1,"f2","index walk emits insertion order");
+        hd->Set(k3,AstValue::MakeInt(99));
+        n=0;
+        for(size_t i=hd->FirstIndex();i!=HashData::NIL && n<4;i=hd->NextIndex(i))
+        {
+            const HashData::Entry *e=hd->EntryAt(i);
+            if(!e)break;
+            seq[n++]=static_cast<int>(e->key.scalar.i64);
+        }
+        Report(n==4 && seq[1]==3,"f2","overwrite keeps insertion position");
+        AstValue ov;
+        Report(hd->Get(k3,ov) && ov.ToInt()==99,"f2","overwrite updates value");
+        Report(hd->Remove(k3),"f2","remove existing key");
+        n=0;
+        for(size_t i=hd->FirstIndex();i!=HashData::NIL && n<4;i=hd->NextIndex(i))
+        {
+            const HashData::Entry *e=hd->EntryAt(i);
+            if(!e)break;
+            seq[n++]=static_cast<int>(e->key.scalar.i64);
+        }
+        Report(n==3 && seq[0]==7 && seq[1]==11 && seq[2]==1,"f2","removed key leaves the order chain");
+        hd->Set(k3,AstValue::MakeInt(5));
+        const HashData::Entry *tail=hd->EntryAt(hd->order_tail);
+        Report(tail && tail->key.scalar.i64==3 && hd->Length()==4,"f2","reinserted key appended at tail");
+        heap.Release(m);
+    }
+    {
+        // 单元：删除槽位进空闲链并被复用（无墓碑堆积），Clear 后槽位整体检留。
+        StructHeap heap;
+        const uint64_t m=heap.AllocMap(0);
+        HashData *hd=heap.GetMap(m);
+        for(int i=0;i<5;++i)
+            hd->Set(DevilKey::FromValue(AstValue::MakeInt(i)),AstValue::MakeInt(i*2));
+        const size_t slots=hd->EntryCount();
+        Report(slots==5 && hd->Length()==5,"f2","slot count equals live count on first fill");
+        for(int i=0;i<3;++i)
+            hd->Remove(DevilKey::FromValue(AstValue::MakeInt(i)));
+        Report(hd->Length()==2 && hd->EntryCount()==slots,"f2","removed slots recycled without tombstone growth");
+        for(int i=0;i<3;++i)
+            hd->Set(DevilKey::FromValue(AstValue::MakeInt(100+i)),AstValue::MakeInt(i));
+        Report(hd->Length()==5 && hd->EntryCount()==slots,"f2","free list reuse avoids new slot allocation");
+        hd->Clear();
+        Report(hd->Length()==0 && hd->EntryCount()==slots && hd->FirstIndex()==HashData::NIL,"f2","clear releases all slots to free list");
+        hd->Set(DevilKey::FromValue(AstValue::MakeInt(1)),AstValue::MakeInt(1));
+        hd->Set(DevilKey::FromValue(AstValue::MakeInt(2)),AstValue::MakeInt(2));
+        const HashData::Entry *e0=hd->FirstEntry();
+        Report(hd->Length()==2 && e0 && e0->key.scalar.i64==1,"f2","refill after clear restarts order");
+        Report(e0 && hd->NextEntry(e0) && hd->NextEntry(e0)->key.scalar.i64==2 && hd->NextEntry(hd->NextEntry(e0))==nullptr,
+               "f2","pointer walk terminates at chain end");
+        heap.Release(m);
+    }
+    {
+        // 单元：跨重哈希保序（桶索引重建不搬移条目），部分删除后余序不变。
+        StructHeap heap;
+        const uint64_t m=heap.AllocMap(0);
+        HashData *hd=heap.GetMap(m);
+        for(int i=0;i<1000;++i)
+            hd->Set(DevilKey::FromValue(AstValue::MakeInt(i)),AstValue::MakeInt(i*10));
+        Report(hd->BucketCount()>1000,"f2","bucket index grew past load factor");
+        Report(hd->EntryCount()==1000,"f2","entries stay at 1000 across rehash");
+        int expect=0;
+        bool ok=true;
+        for(size_t i=hd->FirstIndex();i!=HashData::NIL;i=hd->NextIndex(i))
+        {
+            const HashData::Entry *e=hd->EntryAt(i);
+            if(!e)break;
+            if(e->key.scalar.i64!=expect)ok=false;
+            AstValue v;
+            if(!hd->Get(DevilKey::FromValue(AstValue::MakeInt(expect)),v) || v.ToInt()!=expect*10)ok=false;
+            ++expect;
+        }
+        Report(ok && expect==1000,"f2","1000-entry insertion order survives rehash");
+        for(int i=0;i<1000;i+=2)
+            hd->Remove(DevilKey::FromValue(AstValue::MakeInt(i)));
+        expect=1; ok=true;
+        for(size_t i=hd->FirstIndex();i!=HashData::NIL;i=hd->NextIndex(i))
+        {
+            const HashData::Entry *e=hd->EntryAt(i);
+            if(!e)break;
+            if(e->key.scalar.i64!=expect)ok=false;
+            expect+=2;
+        }
+        Report(ok && hd->Length()==500 && expect==1001,"f2","relative order kept after removing every other key");
+        heap.Release(m);
+    }
+    {
+        // 单元：宿主 First()/Next() 枚举（DevilMapRef / DevilSetRef）。
+        StructHeap heap;
+        const uint64_t s=heap.AllocSet(0);
+        HashData *sd=heap.GetSet(s);
+        sd->Add(DevilKey::FromValue(AstValue::MakeInt(30)));
+        sd->Add(DevilKey::FromValue(AstValue::MakeInt(10)));
+        sd->Add(DevilKey::FromValue(AstValue::MakeInt(20)));
+        DevilSetRef sref(s,&heap);
+        int cnt=0,first=-1,last=-1;
+        for(const HashData::Entry *e=sref.First();e;e=sref.Next(e))
+        {
+            if(cnt==0)first=static_cast<int>(e->key.scalar.i64);
+            last=static_cast<int>(e->key.scalar.i64);
+            ++cnt;
+        }
+        Report(sref.IsValid() && cnt==3 && first==30 && last==20,"f2","host set ref iterates in insertion order");
+        const uint64_t m=heap.AllocMap(0);
+        DevilMapRef mref(m,&heap);
+        mref.Data()->Set(DevilKey::FromValue(AstValue::MakeString("b")),AstValue::MakeInt(2));
+        mref.Data()->Set(DevilKey::FromValue(AstValue::MakeString("a")),AstValue::MakeInt(1));
+        int mcnt=0;
+        const HashData::Entry *me=mref.First();
+        Report(me && me->key.s=="b" && mref.Next(me) && mref.Next(me)->key.s=="a","f2","host map ref iterates string keys");
+        for(const HashData::Entry *e=mref.First();e;e=mref.Next(e))++mcnt;
+        Report(mcnt==2 && mref.Length()==2,"f2","host map ref count");
+        heap.Release(s);
+        heap.Release(m);
+    }
+    {
+        // 脚本层：map.keys() 按插入序返回（整数键的哈希桶序与之不同）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m;"
+            " m.set(7,1); m.set(3,2); m.set(11,3); m.set(1,4);"
+            " array<int> ks=m.keys();"
+            " if(ks.length()!=4){ return -1; }"
+            " if(ks[0]!=7){ return -2; }"
+            " if(ks[1]!=3){ return -3; }"
+            " if(ks[2]!=11){ return -4; }"
+            " if(ks[3]!=1){ return -5; }"
+            " return 7311; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==7311,"f2","map keys() returns insertion order",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"f2","map keys() program leaks nothing");
+    }
+    {
+        // 脚本层：覆盖不动位置，删除后重插落尾。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m;"
+            " m.set(1,1); m.set(2,2); m.set(3,3);"
+            " m.set(1,99);"
+            " array<int> a=m.keys();"
+            " if(a[0]!=1 || a[2]!=3 || m.get(1)!=99){ return -1; }"
+            " m.remove(2);"
+            " array<int> b=m.keys();"
+            " if(b.length()!=2 || b[0]!=1 || b[1]!=3){ return -2; }"
+            " m.set(2,20);"
+            " array<int> d=m.keys();"
+            " if(d[2]!=2){ return -3; }"
+            " return d[0]*100+d[1]*10+d[2]; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==132,"f2","overwrite keeps slot, reinsert moves to tail",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"f2","order mutation program leaks nothing");
+    }
+    {
+        // 脚本层：set.keys() 按插入序（去重元素按首次插入次序）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ set<int> s;"
+            " s.add(7); s.add(3); s.add(7); s.add(11); s.add(1);"
+            " array<int> ks=s.keys();"
+            " if(ks.length()!=4){ return -1; }"
+            " if(ks[0]!=7){ return -2; }"
+            " if(ks[1]!=3){ return -3; }"
+            " if(ks[2]!=11){ return -4; }"
+            " if(ks[3]!=1){ return -5; }"
+            " return 7311; }") && c.BuildProgram(p);
+        Report(built,"f2","build ordered set program");
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==7311,"f2","set keys() returns insertion order",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"f2","set keys() program leaks nothing");
+    }
+    {
+        // 脚本层：字符串键 + 批量字面量 + 增长后仍保序（哨兵值定位失败环节）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<string,int> m={{\"bbb\",1},{\"aaa\",2},{\"ccc\",3}};"
+            " array<string> ks=m.keys();"
+            " if(ks.length()!=3){ return -1; }"
+            " if(ks[0]!=\"bbb\"){ return -2; }"
+            " if(ks[1]!=\"aaa\"){ return -3; }"
+            " if(ks[2]!=\"ccc\"){ return -4; }"
+            " map<int,int> big;"
+            " for(int i=0;i<100;i=i+1){ big.set(i,i+1); }"
+            " array<int> bk=big.keys();"
+            " if(bk.length()!=100){ return -5; }"
+            " for(int j=0;j<100;j=j+1){ if(bk[j]!=j){ return -6; } }"
+            " return m.length()*1000+big.length(); }") && c.BuildProgram(p);
+        Report(built,"f2","build ordered string-key program");
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==3100,"f2","string keys ordered, 100 entries survive growth",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"f2","ordered growth program leaks nothing");
+    }
+    {
+        // DBCS 存档：按插入序写键，载入按同序重插 → 插入序跨进程往返保持。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public map<int,int> main(){ map<int,int> m;"
+            " m.set(7,1); m.set(3,2); m.set(11,3); m.set(1,4); m.set(3,5); return m; }") && c.BuildProgram(p);
+        Report(built,"f2","build order map program");
+        if(built)
+        {
+            BytecodeVM vm(&p.bytecode);
+            Report(vm.Execute("p::main",{}) && vm.GetStructHeap().GetLiveCount()==1,"f2","order map execute live=1");
+            std::vector<uint8_t> st;
+            Report(vm.SaveState(st),"f2","SaveState ordered map");
+            BytecodeVM vm2(&p.bytecode);
+            const bool loaded=vm2.LoadState(st);
+            Report(loaded,"f2","LoadState ordered map",loaded?nullptr:vm2.GetError().c_str());
+            const HashData *hd=loaded?vm2.GetStructHeap().GetMap(vm2.GetLastResult().ToContainerHandle()):nullptr;
+            int seq[4]={-1,-1,-1,-1};
+            int n=0;
+            if(hd)
+            {
+                for(size_t i=hd->FirstIndex();i!=HashData::NIL && n<4;i=hd->NextIndex(i))
+                {
+                    const HashData::Entry *e=hd->EntryAt(i);
+                    if(!e)break;
+                    seq[n++]=static_cast<int>(e->key.scalar.i64);
+                }
+            }
+            Report(hd && hd->Length()==4 && n==4 && seq[0]==7 && seq[1]==3 && seq[2]==11 && seq[3]==1,
+                   "f2","restored map keeps insertion order");
+            AstValue o;
+            Report(hd && hd->Get(DevilKey::FromValue(AstValue::MakeInt(3)),o) && o.ToInt()==5,"f2","restored map keeps overwritten value");
+            // set 同样往返保序
+            Compiler c2; Program p2;
+            const bool built2=c2.AddSource(
+                "package p; public set<string> main(){ set<string> s;"
+                " s.add(\"gamma\"); s.add(\"alpha\"); s.add(\"beta\"); return s; }") && c2.BuildProgram(p2);
+            Report(built2,"f2","build order set program");
+            if(built2)
+            {
+                BytecodeVM vm3(&p2.bytecode);
+                Report(vm3.Execute("p::main",{}),"f2","order set execute");
+                std::vector<uint8_t> st2;
+                Report(vm3.SaveState(st2),"f2","SaveState ordered set");
+                BytecodeVM vm4(&p2.bytecode);
+                const bool loaded2=vm4.LoadState(st2);
+                const HashData *sd=loaded2?vm4.GetStructHeap().GetSet(vm4.GetLastResult().ToContainerHandle()):nullptr;
+                int scnt=0;
+                const char *exp[3]={"gamma","alpha","beta"};
+                bool sok=sd!=nullptr;
+                if(sd)
+                {
+                    for(const HashData::Entry *e=sd->FirstEntry();e;e=sd->NextEntry(e))
+                    {
+                        if(scnt>=3 || e->key.s!=exp[scnt])sok=false;
+                        ++scnt;
+                    }
+                }
+                Report(loaded2 && sok && scnt==3 && sd && sd->Length()==3,"f2","restored set keeps insertion order",
+                       loaded2?nullptr:vm4.GetError().c_str());
+            }
+        }
+    }
+    {
+        // 批量字面量的顺序即书写顺序（F1×F2）：宿主/脚本双视图一致。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public int main(){ map<int,int> m={{9,1},{4,2},{6,3}};"
+            " array<int> ks=m.keys();"
+            " return ks[0]*100+ks[1]*10+ks[2]; }") && c.BuildProgram(p);
+        BytecodeVM vm(&p.bytecode);
+        const bool ran=built && vm.Execute("p::main",{});
+        Report(ran && vm.GetLastResult().ToInt()==946,"f2","brace literal preserves written order",vm.GetError().c_str());
+        Report(vm.GetStructHeap().GetLiveCount()==0,"f2","brace literal order program leaks nothing");
+    }
 
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;
     return g_fail==0?0:1;

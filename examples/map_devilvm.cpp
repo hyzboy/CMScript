@@ -1,6 +1,6 @@
 // Devil map<K,V> 范例：演示空构造 + set/get/has/remove/clear/length 方法、
-// 下标读写 m[k]/m[k]=v、get(k,default) 缺省回退、keys() 快照（array<K>，哈希桶序）、
-// 批量字面量 map<K,V> m={{k,v},…}、struct 值，以及宿主侧 DevilMapRef 按句柄读取。
+// 下标读写 m[k]/m[k]=v、get(k,default) 缺省回退、keys() 快照（array<K>，按插入序 F2）、
+// 批量字面量 map<K,V> m={{k,v},…}、struct 值，以及宿主侧 DevilMapRef 按句柄读取与插入序枚举。
 // 所有实例一律经 C++ 分配器/统一实例堆管理（引用计数即时回收，为 tracing GC 打地基）。
 #include <iostream>
 #include <memory>
@@ -67,9 +67,12 @@ public void main()
     scores.set("bob", 85);
     print("overwrite : bob = " + itos(scores.get("bob")));
 
-    // 6) keys() 快照（array<string>）——顺序为哈希桶序，不保证插入序
+    // 6) keys() 快照（array<string>）——F2：按插入序返回（覆盖不移动位置，删除后重插落到尾部）
     array<string> ks = scores.keys();
     print("keys      : count = " + itos(ks.length()));
+    string korder = "";
+    for (int i = 0; i < ks.length(); i = i + 1) { korder = korder + ks[i] + " "; }
+    print("keyorder  : " + korder);
 
     // 7) map<int,int> + keys 求和
     map<int,int> nums;
@@ -137,6 +140,14 @@ public void main()
         const bool found = ref.Data()->Get(hgl::devil::DevilKey::FromValue(hgl::devil::AstValue::MakeString("b")), out);
         std::cout << "host map    : makeScores.len = " << ref.Length()
                   << ", [b] = " << (found ? out.ToInt() : -1) << std::endl;
+    }
+    // F2：宿主侧按插入序枚举（First/Next 游标；遍历期间不得改写容器，游标即条目下标）。
+    if(ref.IsValid())
+    {
+        std::cout << "host order  :";
+        for(const hgl::devil::HashData::Entry *e = ref.First(); e != nullptr; e = ref.Next(e))
+            std::cout << " " << e->key.s << "=" << e->value.ToInt();
+        std::cout << std::endl;
     }
 
     return 0;

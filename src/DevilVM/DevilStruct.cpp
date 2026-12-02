@@ -413,7 +413,7 @@ namespace hgl::devil
         capacity=0;
     }
 
-    // ═══════════ C2：map<K,V>/set<T> 开放寻址存储 ═══════════
+    // ═══════════ C2/F2：map<K,V>/set<T> 哈希 + 插入序链存储 ═══════════
 
     HashData::~HashData(){Destroy(true);}
 
@@ -423,90 +423,131 @@ namespace hgl::devil
             heap->Release(v.data.u64);
     }
 
-    bool HashData::FindSlot(const DevilKey &k,size_t &idx) const
+    HashData::Entry *HashData::Slot(size_t i)
     {
-        if(capacity==0)return false;
-        const size_t mask=capacity-1;
-        size_t i=k.Hash()&mask;
-        for(size_t n=0;n<capacity;++n)
-        {
-            const Bucket &b=buckets[i];
-            if(b.state==0)return false;
-            if(b.state==1 && b.key==k){idx=i;return true;}
-            i=(i+1)&mask;
-        }
-        return false;
+        if(!pages||i>=size||i>=page_count*PageEntries)return nullptr;   // 含 NIL 防御
+        return pages[i>>PageShift]+(i&(PageEntries-1));
     }
 
-    bool HashData::Rehash(size_t newcap)
+    const HashData::Entry *HashData::Slot(size_t i) const
+    {
+        if(!pages||i>=size||i>=page_count*PageEntries)return nullptr;
+        return pages[i>>PageShift]+(i&(PageEntries-1));
+    }
+
+    const HashData::Entry *HashData::EntryAt(size_t i) const{return Slot(i);}
+
+    const HashData::Entry *HashData::NextEntry(const Entry *e) const{return e?Slot(e->order_next):nullptr;}
+
+    bool HashData::AddPage()
+    {
+        if(!alloc)return false;
+        void *pm=alloc->Alloc(sizeof(Entry)*PageEntries);
+        if(!pm)return false;
+        Entry *pe=new(pm)Entry[PageEntries];   // 全部默认构造（live=false，链字段=NIL）
+        void *pp=alloc->Alloc(sizeof(Entry*)*(page_count+1));
+        if(!pp)
+        {
+            for(size_t i=0;i<PageEntries;++i)pe[i].~Entry();
+            alloc->Free(pm);
+            return false;
+        }
+        Entry **np=static_cast<Entry **>(pp);
+        for(size_t i=0;i<page_count;++i)np[i]=pages[i];
+        np[page_count]=pe;
+        if(pages)alloc->Free(pages);
+        pages=np;
+        ++page_count;
+        return true;
+    }
+
+    bool HashData::Acquire(size_t &idx)
+    {
+        if(free_head!=NIL)
+        {
+            Entry *e=Slot(free_head);
+            if(!e)return false;                 // 内部损坏防御
+            idx=free_head;
+            free_head=e->free_next;             // 槽位已由 Unlink 复位
+            return true;
+        }
+        if(size>=page_count*PageEntries&&!AddPage())return false;
+        idx=size++;                             // 新页槽已构造且为初值
+        return true;
+    }
+
+    size_t HashData::Lookup(const DevilKey &k) const
+    {
+        if(bucket_cap==0)return NIL;
+        const size_t h=k.Hash();
+        size_t j=buckets[h&(bucket_cap-1)];
+        while(j!=0)
+        {
+            const Entry *e=Slot(j-1);
+            if(!e)return NIL;                   // 内部损坏防御
+            if(e->live&&e->hash==h&&e->key==k)return j-1;
+            j=e->hash_next;
+        }
+        return NIL;
+    }
+
+    bool HashData::RebuildBuckets(size_t newcap)
     {
         if(!alloc)return false;
         size_t nc=8;
         while(nc<newcap)nc*=2;
-        Bucket *nb=static_cast<Bucket *>(alloc->Alloc(sizeof(Bucket)*nc));
-        if(!nb)return false;
-        for(size_t i=0;i<nc;++i)new(&nb[i])Bucket();
-        const size_t mask=nc-1;
-        for(size_t i=0;i<capacity;++i)
+        void *bm=alloc->Alloc(sizeof(size_t)*nc);
+        if(!bm)return false;
+        size_t *nb=static_cast<size_t *>(bm);
+        for(size_t i=0;i<nc;++i)nb[i]=0;
+        // 条目永不搬移：沿插入序链重建桶索引，重哈希时顺带保持链内 hash_next 一致
+        for(size_t i=order_head;i!=NIL;)
         {
-            Bucket &ob=buckets[i];
-            if(ob.state!=1)continue;
-            size_t j=ob.key.Hash()&mask;
-            while(nb[j].state==1)j=(j+1)&mask;
-            nb[j].key=std::move(ob.key);
-            nb[j].value=std::move(ob.value);   // 转移句柄引用，不 Retain/Release
-            nb[j].state=1;
+            Entry *e=Slot(i);
+            if(!e)break;                        // 内部损坏防御
+            const size_t nxt=e->order_next;
+            const size_t b=e->hash&(nc-1);
+            e->hash_next=nb[b];
+            nb[b]=i+1;
+            i=nxt;
         }
-        if(buckets)
-        {
-            for(size_t i=0;i<capacity;++i)buckets[i].~Bucket();   // 已移空，不 Release
-            alloc->Free(buckets);
-        }
+        if(buckets)alloc->Free(buckets);
         buckets=nb;
-        capacity=nc;
-        used=count;   // 墓碑清零
+        bucket_cap=nc;
         return true;
     }
 
     bool HashData::Set(const DevilKey &k,AstValue v)
     {
-        if(capacity==0){if(!Rehash(8)){ReleaseValue(v);return false;}}          // 失败释放入参值引用
-        if((used+1)*10>=capacity*7){if(!Rehash(capacity*2)){ReleaseValue(v);return false;}}
-        const size_t mask=capacity-1;
-        size_t i=k.Hash()&mask;
-        size_t tomb=SIZE_MAX;
-        for(size_t n=0;n<capacity;++n)
+        const size_t h=k.Hash();
+        const size_t old=Lookup(k);
+        if(old!=NIL)
         {
-            Bucket &b=buckets[i];
-            if(b.state==1 && b.key==k)
-            {
-                ReleaseValue(b.value);     // 覆盖：Release 旧值句柄
-                b.value=std::move(v);      // 转移新值引用
-                return false;              // 非新增
-            }
-            if(b.state==2 && tomb==SIZE_MAX)tomb=i;
-            if(b.state==0)
-            {
-                const size_t pos=(tomb!=SIZE_MAX)?tomb:i;
-                Bucket &pb=buckets[pos];
-                const bool was_empty=(pb.state==0);
-                pb.key=k;
-                pb.value=std::move(v);
-                pb.state=1;
-                if(was_empty)++used;
-                ++count;
-                return true;
-            }
-            i=(i+1)&mask;
+            Entry *e=Slot(old);
+            ReleaseValue(e->value);   // 覆盖：Release 旧值句柄
+            e->value=std::move(v);    // 转移新值引用；插入序位置保持不变
+            return false;             // 非新增
         }
-        if(tomb!=SIZE_MAX)
-        {
-            Bucket &pb=buckets[tomb];
-            pb.key=k;pb.value=std::move(v);pb.state=1;++count;
-            return true;
-        }
-        ReleaseValue(v);   // 探测满且无墓碑（防御）：释放入参值引用
-        return false;
+        if(bucket_cap==0){if(!RebuildBuckets(8)){ReleaseValue(v);return false;}}       // 失败释放入参值引用
+        else if((count+1)*10>=bucket_cap*7){if(!RebuildBuckets(bucket_cap*2)){ReleaseValue(v);return false;}}
+        size_t at;
+        if(!Acquire(at)){ReleaseValue(v);return false;}
+        Entry *e=Slot(at);
+        if(!e){ReleaseValue(v);return false;}   // 防御
+        e->key=k;
+        e->value=std::move(v);
+        e->hash=h;
+        e->live=true;
+        e->free_next=NIL;
+        const size_t b=h&(bucket_cap-1);
+        e->hash_next=buckets[b];
+        buckets[b]=at+1;
+        e->order_prev=order_tail;
+        e->order_next=NIL;
+        if(order_tail!=NIL){Entry *t=Slot(order_tail);if(t)t->order_next=at;}else order_head=at;
+        order_tail=at;
+        ++count;
+        return true;
     }
 
     bool HashData::Add(const DevilKey &k)
@@ -516,60 +557,112 @@ namespace hgl::devil
 
     bool HashData::Has(const DevilKey &k) const
     {
-        size_t idx;
-        return FindSlot(k,idx);
+        return Lookup(k)!=NIL;
     }
 
     bool HashData::Get(const DevilKey &k,AstValue &out) const
     {
-        size_t idx;
-        if(!FindSlot(k,idx))return false;
-        out=buckets[idx].value;   // 借用拷贝（句柄不 retain，由调用方 PushVal 维护）
+        const Entry *e=Slot(Lookup(k));
+        if(!e)return false;
+        out=e->value;   // 借用拷贝（句柄不 retain，由调用方 PushVal 维护）
         return true;
+    }
+
+    void HashData::Unlink(Entry *e,size_t idx)
+    {
+        // 摘桶链（头插链，可能命中桶头，否则沿链找前驱）
+        const size_t b=e->hash&(bucket_cap-1);
+        if(buckets[b]==idx+1)buckets[b]=e->hash_next;
+        else
+        {
+            size_t j=buckets[b];
+            while(j!=0&&j-1!=idx){Entry *p=Slot(j-1);if(!p)break;j=p->hash_next;}
+            if(j!=0){Entry *p=Slot(j-1);if(p)p->hash_next=e->hash_next;}
+        }
+        // 摘插入序链
+        if(e->order_prev!=NIL){Entry *p=Slot(e->order_prev);if(p)p->order_next=e->order_next;}else order_head=e->order_next;
+        if(e->order_next!=NIL){Entry *n=Slot(e->order_next);if(n)n->order_prev=e->order_prev;}else order_tail=e->order_prev;
+        // 复位并入空闲链（值句柄已 Release）
+        ReleaseValue(e->value);
+        e->key=DevilKey{};
+        e->value=AstValue{};
+        e->hash=0;
+        e->hash_next=NIL;
+        e->order_prev=NIL;
+        e->order_next=NIL;
+        e->live=false;
+        e->free_next=free_head;
+        free_head=idx;
     }
 
     bool HashData::Remove(const DevilKey &k)
     {
-        size_t idx;
-        if(!FindSlot(k,idx))return false;
-        Bucket &b=buckets[idx];
-        ReleaseValue(b.value);
-        b.key=DevilKey{};
-        b.value=AstValue{};
-        b.state=2;   // 墓碑（used 不变）
+        const size_t idx=Lookup(k);
+        if(idx==NIL)return false;
+        Entry *e=Slot(idx);
+        if(!e)return false;   // 防御
+        Unlink(e,idx);
         --count;
         return true;
     }
 
     void HashData::Clear()
     {
-        for(size_t i=0;i<capacity;++i)
+        size_t i=order_head;
+        while(i!=NIL)
         {
-            Bucket &b=buckets[i];
-            if(b.state==1)ReleaseValue(b.value);
-            b.key=DevilKey{};
-            b.value=AstValue{};
-            b.state=0;
+            Entry *e=Slot(i);
+            if(!e)break;
+            const size_t nxt=e->order_next;
+            ReleaseValue(e->value);
+            e->key=DevilKey{};
+            e->value=AstValue{};
+            e->hash=0;
+            e->hash_next=NIL;
+            e->order_prev=NIL;
+            e->order_next=NIL;
+            e->live=false;
+            e->free_next=free_head;
+            free_head=i;
+            i=nxt;
         }
+        order_head=NIL;
+        order_tail=NIL;
         count=0;
-        used=0;
+        for(size_t b=0;b<bucket_cap;++b)buckets[b]=0;
     }
 
     void HashData::Destroy(bool release_handles)
     {
+        if(pages)
+        {
+            for(size_t p=0;p<page_count;++p)
+            {
+                Entry *pe=pages[p];
+                if(!pe)continue;
+                // 末段之后未使用的槽位也已构造（AddPage 整页构造），逐元素析构
+                for(size_t e=0;e<PageEntries;++e)
+                {
+                    if(release_handles && pe[e].live)ReleaseValue(pe[e].value);
+                    pe[e].~Entry();
+                }
+                if(alloc)alloc->Free(pe);
+            }
+            if(alloc)alloc->Free(pages);
+            pages=nullptr;
+        }
         if(buckets)
         {
-            for(size_t i=0;i<capacity;++i)
-            {
-                if(release_handles && buckets[i].state==1)ReleaseValue(buckets[i].value);
-                buckets[i].~Bucket();
-            }
             if(alloc)alloc->Free(buckets);
             buckets=nullptr;
         }
-        capacity=0;
+        page_count=0;
+        bucket_cap=0;
+        size=0;
         count=0;
-        used=0;
+        free_head=NIL;
+        order_head=NIL;
+        order_tail=NIL;
     }
 
     // ═══════════ C2：统一堆容器分配/访问/恢复 ═══════════

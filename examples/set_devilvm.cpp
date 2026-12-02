@@ -1,6 +1,6 @@
 // Devil set<T> 范例：演示空构造 + add/has/remove/clear/length 方法、
-// add 去重（返回是否新插入）、keys() 快照（array<T>，哈希桶序），
-// 以及宿主侧 DevilSetRef 按句柄读取。
+// add 去重（返回是否新插入）、keys() 快照（array<T>，按插入序 F2），
+// 以及宿主侧 DevilSetRef 按句柄读取与插入序枚举。
 // 所有实例一律经 C++ 分配器/统一实例堆管理（引用计数即时回收，为 tracing GC 打地基）。
 #include <iostream>
 #include <memory>
@@ -60,9 +60,12 @@ public void main()
     // 4) remove
     if (s.remove(10)) { print("remove    : 10 removed, len = " + itos(s.length())); }
 
-    // 5) keys() 快照（array<int>）——顺序为哈希桶序，不保证插入序
+    // 5) keys() 快照（array<int>）——F2：按插入序返回（去重元素保持首次插入位置）
     array<int> ks = s.keys();
     print("keys      : count = " + itos(ks.length()));
+    string korder = "";
+    for (int i = 0; i < ks.length(); i = i + 1) { korder = korder + itos(ks[i]) + " "; }
+    print("keyorder  : " + korder);
     print("sumkeys   : " + itos(sumkeys(s.keys())));
 
     // 6) set<string>：定类型字面量 set<T>{…} + 后续 add
@@ -123,6 +126,14 @@ public void main()
         const bool has20 = ref.Data()->Has(hgl::devil::DevilKey::FromValue(hgl::devil::AstValue::MakeInt(20)));
         std::cout << "host set    : makeSet.len = " << ref.Length()
                   << ", has20 = " << (has20 ? 1 : 0) << std::endl;
+    }
+    // F2：宿主侧按插入序枚举（游标为稳定条目下标，脚本 foreach 亦复用同一链）。
+    if(ref.IsValid())
+    {
+        std::cout << "host order  :";
+        for(const hgl::devil::HashData::Entry *e = ref.First(); e != nullptr; e = ref.Next(e))
+            std::cout << " " << e->key.scalar.i64;
+        std::cout << std::endl;
     }
 
     return 0;
