@@ -5048,6 +5048,167 @@ int main()
         }
     }
 
+    // ── t15：B5 迭代游标 / D7 载入边界 / D8-D9 Verify 强化 / D11 存档缓冲保全 ──
+    {
+        // B5：map 迭代期改写——安全收尾，不死循环/崩溃/泄漏（删除当前条目为 UB 但须终止）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p;"
+            "public int main(){ map<string,int> m; m[\"a\"]=1; m[\"b\"]=2; m[\"c\"]=3;"
+            " int n=0; for(k,v:m){ n=n+1; m.remove(k); } return n; }") && c.BuildProgram(p);
+        Report(built,"t15","B5 build map-remove-during-foreach");
+        if(built)
+        {
+            Context ctx(&p.bytecode);
+            const AstValue r=ctx.Call("p::main");
+            Report(r.ToInt()>=1 && r.ToInt()<=3 && ctx.GetStructLiveCount()==0,
+                   "t15","B5 foreach removal terminates safely, no leak");
+        }
+    }
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p;"
+            "public int main(){ set<int> s; s.add(1); s.add(2); s.add(3);"
+            " int n=0; for(e:s){ n=n+1; s.remove(e); } return n; }") && c.BuildProgram(p);
+        Report(built,"t15","B5 build set-remove-during-foreach");
+        if(built)
+        {
+            Context ctx(&p.bytecode);
+            const AstValue r=ctx.Call("p::main");
+            Report(r.ToInt()>=1 && r.ToInt()<=3 && ctx.GetStructLiveCount()==0,
+                   "t15","B5 set foreach removal terminates safely");
+        }
+    }
+    {
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p;"
+            "public int main(){ array<int> a; a.push(1);"
+            " int n=0; for(v:a){ n=n+1; if(n==1){ a.push(2); a.push(3); } } return n; }") && c.BuildProgram(p);
+        Report(built,"t15","B5 build array-push-during-foreach");
+        if(built)
+        {
+            Context ctx(&p.bytecode);
+            const AstValue r=ctx.Call("p::main");
+            // 文档 v6 语义：array 游标即下标，push 的新元素会被访问。
+            Report(r.ToInt()==3 && ctx.GetStructLiveCount()==0,
+                   "t15","B5 array push-while-foreach visits new elements");
+        }
+    }
+    {
+        // D7：伪造超大 callstack 计数——count_ok 上限须拒绝，不得巨额预留/崩溃。
+        Compiler c; Program p;
+        const bool built=c.AddSource("package p; public int main(){ return 1; }") && c.BuildProgram(p);
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            std::vector<uint8_t> kick;
+            auto put32=[&](uint32_t v){const uint8_t *b=reinterpret_cast<const uint8_t *>(&v);kick.insert(kick.end(),b,b+sizeof(v));};
+            auto put64=[&](uint64_t v){const uint8_t *b=reinterpret_cast<const uint8_t *>(&v);kick.insert(kick.end(),b,b+sizeof(v));};
+            put32(0x53434244); put32(3); put64(mod.ComputeFingerprint());
+            put32(0);          // value_stack count
+            put32(0xFFFFFFF0); // callstack count：越界
+            BytecodeVM vm(&mod);
+            std::vector<uint8_t> keep;
+            Report(!vm.LoadState(kick) && !vm.GetError().empty(),
+                   "t15","D7 huge callstack count rejected",vm.GetError().c_str());
+        }
+    }
+    {
+        // D11：SaveState 失败路径不得清空/改动调用方缓冲（先写临时缓冲，成功才交换）。
+        std::vector<uint8_t> keep(48,0xAB);
+        BytecodeVM vm_null(nullptr);
+        Report(!vm_null.SaveState(keep) && keep.size()==48 && keep[0]==0xAB,
+               "t15","D11 failed SaveState leaves buffer untouched");
+    }
+    {
+        // D8/D9：Verify 强化负例（在反序列化后的内存表上改写，重跑 Verify）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; public enum E:int{ A=1 } int g=1;"
+            "public int main(){ array<int> a; a.push(1);"
+            " map<string,int> m; m.set(\"x\",1); set<int> s; s.add(2); return m.length()+g; }") && c.BuildProgram(p);
+        Report(built,"t15","D9 build verify-hardening program");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            std::string verr;
+            {
+                BytecodeModule m; m.Deserialize(bytes);
+                Report(m.Verify(verr),"t15","D9 clean module verifies");
+            }
+            { // 非法标量类型 kind 冒充
+                BytecodeModule m; m.Deserialize(bytes);
+                bool hit=false;
+                for(SymbolEntry &s:m.GetSymbols()) if(s.index>=0){ s.result_type.kind=static_cast<hgl::devil::TokenType>(200); hit=true; break; }
+                Report(hit && !m.Verify(verr),"t15","D9 bogus scalar type kind rejected");
+            }
+            { // 符号 package_idx 越界
+                BytecodeModule m; m.Deserialize(bytes);
+                bool hit=false;
+                for(SymbolEntry &s:m.GetSymbols()) if(s.package_idx<0xFFFFFFFFu){ s.package_idx=0xFFFFF; hit=true; break; }
+                Report(hit && !m.Verify(verr),"t15","D9 symbol package_idx out of range rejected");
+            }
+            { // struct package_idx 越界
+                BytecodeModule m2; m2.Deserialize(bytes);
+                if(m2.GetStructs().empty()) m2.GetStructs().push_back(StructDef{});
+                m2.GetStructs()[0].package_idx=0xFFFFF;
+                Report(!m2.Verify(verr),"t15","D9 struct package_idx out of range rejected");
+            }
+            { // 枚举底层类型非 Int/UInt
+                BytecodeModule m; m.Deserialize(bytes);
+                const bool has=!m.GetEnums().empty();
+                Report(has || !m.GetSymbols().empty(),"t15","D9 enum table present");
+                if(has)
+                {
+                    m.GetEnums()[0].underlying=hgl::devil::TokenType::Float;
+                    Report(!m.Verify(verr),"t15","D9 invalid enum underlying rejected");
+                }
+            }
+            { // 符号 index 越界（各表均按 -1=合法哨兵放行，越界拒绝）
+                BytecodeModule m; m.Deserialize(bytes);
+                bool hit=false;
+                for(SymbolEntry &s:m.GetSymbols())
+                    if(s.kind==SymbolKind::Global){ s.index=0x7FFFF; hit=true; break; }
+                Report(!m.Verify(verr),"t15","D9 global symbol index out of range rejected",(hit?"":"(no global sym)"));
+            }
+            { // NewMap 操作数指向非 Map 容器 / 越界 id
+                BytecodeModule m; m.Deserialize(bytes);
+                bool hit=false;
+                for(auto &kv:m.GetFunctions())
+                    for(Instruction &ins:kv.second.code)
+                        if(ins.op==OpCode::NewMap){ ins.a=999999; hit=true; break; }
+                Report(hit && !m.Verify(verr),"t15","D8 NewMap container id out of range rejected");
+            }
+            { // NewMap 操作数种类错配（指向 array 容器）
+                BytecodeModule m; m.Deserialize(bytes);
+                int32_t arr_id=-1,map_id=-1;
+                for(auto &kv:m.GetFunctions())
+                    for(const Instruction &ins:kv.second.code)
+                    {
+                        if(ins.op==OpCode::NewArray && arr_id<0) arr_id=ins.a;
+                        if(ins.op==OpCode::NewMap && map_id<0) map_id=ins.a;
+                    }
+                bool hit=false;
+                if(arr_id>=0 && map_id>=0 && arr_id!=map_id)
+                    for(auto &kv:m.GetFunctions())
+                        for(Instruction &ins:kv.second.code)
+                            if(ins.op==OpCode::NewMap){ ins.a=static_cast<int32_t>(arr_id); hit=true; break; }
+                Report(!hit || !m.Verify(verr),"t15","D8 NewMap kind mismatch rejected");
+            }
+            { // IterNext 游标槽位越界
+                BytecodeModule m; m.Deserialize(bytes);
+                bool hit=false;
+                for(auto &kv:m.GetFunctions())
+                    for(Instruction &ins:kv.second.code)
+                        if(ins.op==OpCode::IterNext){ ins.c=0x7FFFF; hit=true; break; }
+                Report(!hit || !m.Verify(verr),"t15","D8 IterNext local slot out of range rejected");
+            }
+        }
+    }
+
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;
     return g_fail==0?0:1;
 }

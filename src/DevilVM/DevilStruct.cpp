@@ -56,6 +56,7 @@ namespace hgl::devil
                                     int32_t field_count,const AstValue *fields)
     {
         if(field_count<0||generation==0)return false;
+        if(refcount==0)return false;   // B6：refcount=0 的存档槽永不可再释放（敌意存档导致永久泄漏）
         if(index>=kMaxRestoreSlot)return false;   // D2：防恶意索引撑爆槽表
         if(live_count>=cap_slots)return false;
         if(index>=slots.size())slots.resize(static_cast<size_t>(index)+1);
@@ -285,7 +286,7 @@ namespace hgl::devil
             case TokenType::UInt:   k.scalar.u64=v.data.u;   break;
             case TokenType::Int64:  k.scalar.i64=v.data.i64; break;
             case TokenType::UInt64: k.scalar.u64=v.data.u64; break;
-            case TokenType::Float:  k.scalar.d=v.data.f;     break;   // 提升 double 统一哈希/相等
+            case TokenType::Float:  k.scalar.d=v.data.f;     break;   // B7：提升 double 使两者各自哈希/相等稳定；但 tag 参与判等，Float 与 Double 键互不相等（跨类型键需显式转换）
             case TokenType::Double: k.scalar.d=v.data.d;     break;
             case TokenType::String: k.s=v.s;                 break;
             default: break;   // 首版不支持的键类型（编译期已拒绝）→ Void 键
@@ -412,7 +413,7 @@ namespace hgl::devil
         return (i<count)?&data[i]:nullptr;
     }
 
-    void ArrayData::Resize(size_t n)
+    bool ArrayData::Resize(size_t n)   // A7：扩容 OOM 时返回 false（旧实现静默失败）
     {
         if(n<count)
         {
@@ -426,10 +427,11 @@ namespace hgl::devil
         }
         else if(n>count)
         {
-            if(!Grow(n))return;
+            if(!Grow(n))return false;
             for(size_t i=count;i<n;++i)new(&data[i])AstValue();   // 零初始化 Void
             count=n;
         }
+        return true;
     }
 
     void ArrayData::Clear()
@@ -482,6 +484,27 @@ namespace hgl::devil
     const HashData::Entry *HashData::EntryAt(size_t i) const{return Slot(i);}
 
     const HashData::Entry *HashData::NextEntry(const Entry *e) const{return e?Slot(e->order_next):nullptr;}
+
+    int64_t HashData::FirstCursor() const
+    {
+        const Entry *e=(order_head==NIL)?nullptr:Slot(order_head);
+        if(!e||!e->live)return -1;
+        return (static_cast<int64_t>(static_cast<uint64_t>(e->gen)<<32))|static_cast<int64_t>(static_cast<uint32_t>(order_head));
+    }
+
+    int64_t HashData::NextCursor(int64_t c) const
+    {
+        if(c<0)return -1;
+        const size_t i=static_cast<uint32_t>(static_cast<uint64_t>(c));
+        const uint32_t g=static_cast<uint32_t>(static_cast<uint64_t>(c)>>32);
+        const Entry *e=Slot(i);
+        if(!e||!e->live||e->gen!=g)return -1;   // B5：代际失配=槽已回收复用，游标失效
+        const size_t n=e->order_next;
+        if(n==NIL)return -1;
+        const Entry *ne=Slot(n);
+        if(!ne||!ne->live)return -1;
+        return (static_cast<int64_t>(static_cast<uint64_t>(ne->gen)<<32))|static_cast<int64_t>(static_cast<uint32_t>(n));
+    }
 
     bool HashData::AddPage()
     {
@@ -587,6 +610,7 @@ namespace hgl::devil
         e->value=std::move(v);
         e->hash=h;
         e->live=true;
+        ++e->gen;   // B5：启用即升代际，使指向本槽旧状态的游标全部失效
         e->free_next=NIL;
         const size_t b=h&(bucket_cap-1);
         e->hash_next=buckets[b];
@@ -807,6 +831,7 @@ namespace hgl::devil
     bool StructHeap::RestoreArray(uint32_t index,uint32_t generation,uint32_t type_id,uint32_t refcount,size_t count,const AstValue *elems)
     {
         if(generation==0)return false;
+        if(refcount==0)return false;   // B6
         if(index>=kMaxRestoreSlot)return false;   // D2
         if(live_count>=cap_slots)return false;
         if(index>=slots.size())slots.resize(static_cast<size_t>(index)+1);
@@ -836,6 +861,7 @@ namespace hgl::devil
     bool StructHeap::RestoreMap(uint32_t index,uint32_t generation,uint32_t type_id,uint32_t refcount,size_t n,const DevilKey *keys,const AstValue *vals)
     {
         if(generation==0)return false;
+        if(refcount==0)return false;   // B6
         if(index>=kMaxRestoreSlot)return false;   // D2
         if(live_count>=cap_slots)return false;
         if(index>=slots.size())slots.resize(static_cast<size_t>(index)+1);
@@ -845,7 +871,17 @@ namespace hgl::devil
         if(!mem)return false;
         HashData *hd=new(mem)HashData();
         hd->Init(Allocator(),this,true);
-        for(size_t i=0;i<n;++i)hd->Set(keys[i],vals?vals[i]:AstValue{});   // 转移整数句柄，不 retain
+        for(size_t i=0;i<n;++i)
+        {
+            if(!hd->Set(keys[i],vals?vals[i]:AstValue{}))   // 转移整数句柄，不 retain
+            {
+                // B6：OOM 半途不再返回 true。已插入条目持的是未 retain 的整数句柄，
+                // 必须用 Destroy(false)（不释放句柄），与 RestoreArray 失败路径一致
+                hd->Destroy(false);
+                Allocator()->Free(mem);
+                return false;
+            }
+        }
         s.type_id=type_id;s.kind=SlotKind::Map;s.generation=generation;s.refcount=refcount;
         s.field_count=0;s.mark=0;s.native_deleter=nullptr;s.container=hd;s.live=true;
         ++live_count;
@@ -855,6 +891,7 @@ namespace hgl::devil
     bool StructHeap::RestoreSet(uint32_t index,uint32_t generation,uint32_t type_id,uint32_t refcount,size_t n,const DevilKey *keys)
     {
         if(generation==0)return false;
+        if(refcount==0)return false;   // B6
         if(index>=kMaxRestoreSlot)return false;   // D2
         if(live_count>=cap_slots)return false;
         if(index>=slots.size())slots.resize(static_cast<size_t>(index)+1);
@@ -864,7 +901,15 @@ namespace hgl::devil
         if(!mem)return false;
         HashData *hd=new(mem)HashData();
         hd->Init(Allocator(),this,false);
-        for(size_t i=0;i<n;++i)hd->Add(keys[i]);
+        for(size_t i=0;i<n;++i)
+        {
+            if(!hd->Add(keys[i]))
+            {
+                hd->Destroy(false);   // B6：同 RestoreMap，半途失败返回 false
+                Allocator()->Free(mem);
+                return false;
+            }
+        }
         s.type_id=type_id;s.kind=SlotKind::Set;s.generation=generation;s.refcount=refcount;
         s.field_count=0;s.mark=0;s.native_deleter=nullptr;s.container=hd;s.live=true;
         ++live_count;

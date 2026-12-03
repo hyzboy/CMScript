@@ -230,7 +230,12 @@ namespace hgl::devil
             void *ret=nullptr;
             map->Call(call_args,param_size,&ret);
             if(!ctx || !ctx->heap || ctx->result_struct_id<0)
+            {
+                // A8：入堆失败时按宿主 deleter 释放 ret，否则每次失败都泄漏一块宿主内存；
+                //     未注册 deleter 的场景无法由 VM 释放，属宿主契约缺口（文档已注明）。
+                if(ret&&ctx&&ctx->result_deleter)ctx->result_deleter(ret);
                 return false;
+            }
             if(!ret)
             {
                 out_value=AstValue::MakeStruct(0);   // null 结构体
@@ -238,7 +243,10 @@ namespace hgl::devil
             }
             uint64_t h=ctx->heap->WrapNative(ctx->result_struct_id,ret,ctx->result_deleter);
             if(h==0)
+            {
+                if(ctx->result_deleter)ctx->result_deleter(ret);   // A8：WrapNative OOM 同样释放
                 return false;
+            }
             out_value=AstValue::MakeStruct(h);
             return true;
         }

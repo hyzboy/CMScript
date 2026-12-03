@@ -102,6 +102,7 @@ namespace hgl::devil
             case OpCode::SetField: return "SetField";
             case OpCode::IterNext: return "IterNext";
             case OpCode::IterKey: return "IterKey";
+            case OpCode::ArrayResize: return "ArrayResize";
             default: return "Unknown";
         }
     }

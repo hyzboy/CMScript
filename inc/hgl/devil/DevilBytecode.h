@@ -293,6 +293,7 @@ namespace hgl::devil
         BytecodeModule(const BytecodeModule &)=delete;
         BytecodeModule &operator=(const BytecodeModule &)=delete;
         ~BytecodeModule();
+        ankerl::unordered_dense::map<std::string,BytecodeFunction> &GetFunctions(){return functions;}
         const ankerl::unordered_dense::map<std::string,BytecodeFunction> &GetFunctions() const{return functions;}
 
         std::vector<PackageEntry> &GetPackages(){return packages;}
@@ -449,6 +450,9 @@ namespace hgl::devil
         // native 绑定与宿主全局由宿主另行重建。
         // v3 把 heap 段扩展为带 kind 的槽（Managed/Array/Map/Set）：容器按原 index/generation 重建，
         // map/set 沿插入序链写出并按同序重插（插入次序跨存档保持）；live native 槽仍拒绝保存。
+        // D11：SaveState 具备原子性——失败返回 false 时输出缓冲保持调用前原样，不会留下半截 blob。
+        // D7：帧 pc 允许等于 code.size（取完末条指令后的指令边界保存点），载入后可正常 Restore，
+        // 续跑该帧时由解释器 fetch 边界检查报错，不属于载入期拒绝。
         bool SaveState(std::vector<uint8_t> &) const;
         bool LoadState(const std::vector<uint8_t> &);
     };

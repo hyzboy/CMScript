@@ -2237,6 +2237,7 @@ namespace hgl::devil
                 }
                 if(hv.type!=TokenType::Struct)
                 {
+                    ReleaseVal(hv);   // A6：弹出值已接管栈所有权，错误路径必须释放（容器句柄会泄漏）
                     error="bytecode get field on non-struct";
                     return false;
                 }
@@ -2318,6 +2319,7 @@ namespace hgl::devil
                 if(hv.type!=TokenType::Struct)
                 {
                     ReleaseVal(value);
+                    ReleaseVal(hv);   // A6：错误路径释放句柄弹出值（容器句柄会泄漏）
                     error="bytecode set field on non-struct";
                     return false;
                 }
@@ -2534,8 +2536,9 @@ namespace hgl::devil
                 if(!IsIntegerTag(nv.type)){ReleaseVal(nv);ReleaseVal(hv);error="bytecode array size must be an integer";return false;}
                 const int64_t n=nv.ToInt64();
                 if(n<0){ReleaseVal(nv);ReleaseVal(hv);error="bytecode array resize negative size";return false;}
-                ad->Resize(static_cast<size_t>(n));
-                value_stack.push_back(AstValue::MakeBool(true));
+                const bool done=ad->Resize(static_cast<size_t>(n));   // A7：OOM 不再静默报成功
+                ReleaseVal(nv);
+                value_stack.push_back(AstValue::MakeBool(done));
                 ReleaseVal(hv);
                 return true;
             }
@@ -2825,7 +2828,8 @@ namespace hgl::devil
                 return true;
             }
 
-            // F3：范围 for 的迭代原语。游标是 Int32 局部（由 builder 初始化为 -1=尚未开始），
+            // F3：范围 for 的迭代原语。游标是 Int 局部（builder 初始化为 -1=尚未开始）：
+            // 数组游标=下标；哈希游标=B5 的 gen|index 打包值，槽复用后旧游标代际失配→提前结束。
             // 容器句柄从 a 局部槽"借用"（不 pop、不 retain，句柄由该局部随帧释放）。
             // 容器种类由句柄槽自身判定，不依赖编译期 container_id；
             // 迭代期间增删容器为未定义行为，但只能"提前结束"不得崩溃：
@@ -2839,20 +2843,20 @@ namespace hgl::devil
                 if(ins.a<0 || ins.b<0 || hi>=value_stack.size()||ci>=value_stack.size()||vi>=value_stack.size())
                 {error="bytecode iter next local out of range";return false;}
                 const AstValue hv=value_stack[hi];
-                const int32_t cur=value_stack[ci].ToInt();
+                const int64_t cur=value_stack[ci].ToInt64();
                 AstValue out=AstValue::MakeVoid();
                 bool have=false;
-                int32_t next=cur;
+                int64_t next=cur;
                 if(hv.IsContainer()&&!hv.IsNullContainer())
                 {
                     const uint64_t h=hv.ToContainerHandle();
                     if(ArrayData *ad=struct_heap.GetArray(h))
                     {
-                        const int64_t idx=static_cast<int64_t>(cur)+1;   // 数组游标即下标
+                        const int64_t idx=cur+1;   // 数组游标即下标
                         if(idx>=0&&idx<static_cast<int64_t>(ad->Length()))
                         {
                             if(const AstValue *ep=ad->Get(static_cast<size_t>(idx)))
-                            {out=*ep;RetainVal(out);have=true;next=static_cast<int32_t>(idx);}
+                            {out=*ep;RetainVal(out);have=true;next=idx;}
                         }
                     }
                     else
@@ -2862,13 +2866,13 @@ namespace hgl::devil
                         if(!is_map)hd=struct_heap.GetSet(h);
                         if(hd)
                         {
-                            const size_t ni=(cur<0)?hd->FirstIndex():hd->NextIndex(static_cast<size_t>(cur));
-                            const HashData::Entry *e=(ni==HashData::NIL)?nullptr:hd->EntryAt(ni);
+                            const int64_t ni=(cur<0)?hd->FirstCursor():hd->NextCursor(cur);   // B5：打包游标
+                            const HashData::Entry *e=(ni<0)?nullptr:hd->EntryAt(static_cast<uint32_t>(static_cast<uint64_t>(ni)));
                             if(e&&e->live)
                             {
                                 out=is_map?e->value:KeyToValue(e->key);   // map 取值（借用需 retain），set 取键（新建）
                                 if(is_map)RetainVal(out);
-                                have=true;next=static_cast<int32_t>(ni);
+                                have=true;next=ni;
                             }
                         }
                     }
@@ -2876,7 +2880,7 @@ namespace hgl::devil
                 if(have)
                 {
                     ReleaseVal(value_stack[ci]);
-                    value_stack[ci]=AstValue::MakeInt(next);
+                    value_stack[ci]=AstValue::MakeInt64(next);
                     ReleaseVal(value_stack[vi]);
                     value_stack[vi]=std::move(out);
                 }
@@ -2892,24 +2896,26 @@ namespace hgl::devil
                 if(ins.a<0 || ins.b<0 || hi>=value_stack.size()||ci>=value_stack.size())
                 {error="bytecode iter key local out of range";return false;}
                 const AstValue hv=value_stack[hi];
-                const int32_t cur=value_stack[ci].ToInt();
+                const int64_t cur=value_stack[ci].ToInt64();
                 AstValue out=AstValue::MakeVoid();
                 if(hv.IsContainer()&&!hv.IsNullContainer())
                 {
                     const uint64_t h=hv.ToContainerHandle();
                     if(ArrayData *ad=struct_heap.GetArray(h))
                     {
-                        if(cur>=0&&static_cast<size_t>(cur)<ad->Length())out=AstValue::MakeInt(cur);
+                        if(cur>=0&&static_cast<size_t>(cur)<ad->Length())out=AstValue::MakeInt(static_cast<int32_t>(cur));
                     }
-                    else if(HashData *hd=struct_heap.GetMap(h))
+                    else
                     {
-                        const HashData::Entry *e=(cur<0)?nullptr:hd->EntryAt(static_cast<size_t>(cur));
-                        if(e&&e->live)out=KeyToValue(e->key);
-                    }
-                    else if(HashData *sd=struct_heap.GetSet(h))
-                    {
-                        const HashData::Entry *e=(cur<0)?nullptr:sd->EntryAt(static_cast<size_t>(cur));
-                        if(e&&e->live)out=KeyToValue(e->key);
+                        // B5：解包 gen|index 游标并校验代际，失配给 Void（键读取失败不中断循环）
+                        HashData *hd=struct_heap.GetMap(h);
+                        if(!hd)hd=struct_heap.GetSet(h);
+                        if(hd&&cur>=0)
+                        {
+                            const uint32_t g=static_cast<uint32_t>(static_cast<uint64_t>(cur)>>32);
+                            const HashData::Entry *e=hd->EntryAt(static_cast<uint32_t>(static_cast<uint64_t>(cur)));
+                            if(e&&e->live&&e->gen==g)out=KeyToValue(e->key);
+                        }
                     }
                 }
                 value_stack.push_back(out);   // 游标失效时给 Void，不中断循环
@@ -3005,6 +3011,7 @@ namespace hgl::devil
                 {
                     out=BinaryNumeric(lhs,rhs,op);
                 }
+                ReleaseVal(value_stack[index]);   // A4：覆盖局部槽须释放旧值（与 StoreLocal 一致）
                 value_stack[index]=std::move(out);
                 return true;
             }
@@ -3155,6 +3162,7 @@ namespace hgl::devil
                 AstValue lhs=PopValue(value_stack,ok);
                 if(!ok)
                 {
+                    ReleaseVal(rhs);   // A5：错误路径释放已弹出的 rhs
                     error="bytecode binary op underflow";
                     return false;
                 }
@@ -3241,6 +3249,7 @@ namespace hgl::devil
                 AstValue lhs=PopValue(value_stack,ok);
                 if(!ok)
                 {
+                    ReleaseVal(rhs);   // A5：错误路径释放已弹出的 rhs
                     error="bytecode bit op underflow";
                     return false;
                 }
@@ -3270,6 +3279,7 @@ namespace hgl::devil
                 AstValue lhs=PopValue(value_stack,ok);
                 if(!ok)
                 {
+                    ReleaseVal(rhs);   // A5：错误路径释放已弹出的 rhs
                     error="bytecode compare underflow";
                     return false;
                 }
@@ -3295,6 +3305,7 @@ namespace hgl::devil
                 AstValue lhs=PopValue(value_stack,ok);
                 if(!ok)
                 {
+                    ReleaseVal(rhs);   // A5：错误路径释放已弹出的 rhs
                     error="bytecode logical op underflow";
                     return false;
                 }
@@ -3556,9 +3567,12 @@ namespace hgl::devil
     // S6/C7 限制：native 实例（宿主指针）不可序列化——存在任何 live native 槽时 SaveState 返回 false，
     // 宿主须在无 native 实例的保存点存档，LoadState 后重新绑定/重建 native 对象。
 
-    bool BytecodeVM::SaveState(std::vector<uint8_t> &out_data) const
+    bool BytecodeVM::SaveState(std::vector<uint8_t> &out) const
     {
         namespace io=bytecode_io;
+            // D11：先写入局部缓冲，全部成功后才一次性提交给 out；
+            // 任何中途失败 out 保持调用前原样，不会留下半截 blob 被误用
+            std::vector<uint8_t> out_data;
 
         if(!module)
             return false;
@@ -3698,6 +3712,7 @@ namespace hgl::devil
                     return false;   // 计数与插入序链不一致 → 内部损坏
             }
         }
+        out.swap(out_data);   // D11：全部写入成功后才原子提交给调用方缓冲
         return true;
     }
 
@@ -3787,7 +3802,9 @@ namespace hgl::devil
                 BytecodeFunction *func=module->GetFunction(name);   // 指针重解析
                 if(!func)
                     return fail("function not found: "+name);
-                if(pc>=func->code.size() || base>new_stack.size())
+                // D7：pc==code.size 是合法指令边界保存点（取完最后一条指令后 pc 越过末尾），
+                // 必须可载以保 Save/Load 往返；续跑时由 fetch 边界检查正常报错，而非载入拒绝
+                if(pc>func->code.size() || base>new_stack.size())
                     return fail("frame pc/base out of range: "+name);
                 // D12：帧局部区 [base, base+local_count) 必须完整落在恢复栈内，且与前一帧
                 // （调用序=保存序，base 单调不减）不重叠——否则 Resume 后局部写跨帧别名。

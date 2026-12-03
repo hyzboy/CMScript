@@ -585,6 +585,42 @@ namespace hgl::devil
         return true;
     }
 
+    // C10：函数作用域内 label 唯一性递归收集（嵌套块中的 label 同样会进入
+    // builder 的跳转表并被同名静默覆盖，必须一并查重）。发现重名返回 false，
+    // dup_name 输出重名标签。
+    static bool ScanStmtsForLabels(const Stmt *s,std::unordered_set<std::string> &seen,std::string &dup_name)
+    {
+        if(!s)return true;
+        if(const auto *lb=dynamic_cast<const LabelStmt*>(s))
+        {
+            if(!seen.insert(lb->GetLabel()).second){dup_name=lb->GetLabel();return false;}
+            return true;
+        }
+        if(const auto *b=dynamic_cast<const BlockStmt*>(s))
+        {
+            for(const auto &c:b->GetStatements())
+                if(!ScanStmtsForLabels(c.get(),seen,dup_name))return false;
+            return true;
+        }
+        if(const auto *i=dynamic_cast<const IfStmt*>(s))
+            return ScanStmtsForLabels(i->GetThen(),seen,dup_name)&&ScanStmtsForLabels(i->GetElse(),seen,dup_name);
+        if(const auto *w=dynamic_cast<const WhileStmt*>(s))
+            return ScanStmtsForLabels(w->GetBody(),seen,dup_name);
+        if(const auto *d=dynamic_cast<const DoWhileStmt*>(s))
+            return ScanStmtsForLabels(d->GetBody(),seen,dup_name);
+        if(const auto *f=dynamic_cast<const ForStmt*>(s))
+            return ScanStmtsForLabels(f->GetInit(),seen,dup_name)&&ScanStmtsForLabels(f->GetBody(),seen,dup_name);
+        if(const auto *fr=dynamic_cast<const ForRangeStmt*>(s))
+            return ScanStmtsForLabels(fr->GetBody(),seen,dup_name);
+        if(const auto *sw=dynamic_cast<const SwitchStmt*>(s))
+        {
+            for(const auto &c:sw->GetCases())
+                if(!ScanStmtsForLabels(c.block.get(),seen,dup_name))return false;
+            return ScanStmtsForLabels(sw->GetDefault(),seen,dup_name);
+        }
+        return true;
+    }
+
     bool DevilParseDriver::EndFunc(const location_type &loc,std::unique_ptr<BlockStmt> body)
     {
         if(!cur_func)
@@ -596,22 +632,24 @@ namespace hgl::devil
             return false;
         }
 
-        // 标签索引只收集函数体直接子级（VM 的 goto 仅支持顶层标签）
+        // C10：重复检查按整个函数递归（嵌套块同样查重）；
+        // 标签索引只收集函数体直接子级（VM 的 goto 跳转表仅索引顶层标签）
+        std::unordered_set<std::string> all_labels;
+        std::string dup_name;
+        for(const auto &sp:body->GetStatements())
+            if(!ScanStmtsForLabels(sp.get(),all_labels,dup_name))
+            {
+                Error(loc,"duplicate label: "+dup_name);
+                delete cur_func;
+                cur_func=nullptr;
+                return false;
+            }
         ankerl::unordered_dense::map<std::string,size_t> labels;
         const auto &stmts=body->GetStatements();
         for(size_t i=0;i<stmts.size();i++)
         {
             if(auto label=dynamic_cast<LabelStmt*>(stmts[i].get()))
-            {
-                if(labels.find(label->GetLabel())!=labels.end())
-                {
-                    Error(loc,"duplicate label: "+label->GetLabel());
-                    delete cur_func;
-                    cur_func=nullptr;
-                    return false;
-                }
-                labels.emplace(label->GetLabel(),i);
-            }
+                labels.emplace(label->GetLabel(),i);   // 函数级唯一性已由上一步保证
         }
 
         cur_func->SetBody(std::move(body),std::move(labels));

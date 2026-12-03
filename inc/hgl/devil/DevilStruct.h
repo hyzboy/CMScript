@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // Devil 统一实例堆（S2/C2）：句柄槽表 + 引用计数 + 宿主可注入 C++ 分配器。
 // struct 实例（脚本 managed / 宿主 native）与容器实例（array/map/set）一律经此分配/管理，为将来 tracing GC 打地基。
@@ -70,7 +70,7 @@ namespace hgl::devil
         bool Set(size_t i,AstValue v);
         const AstValue *Get(size_t i) const;
         size_t Length() const {return count;}
-        void Resize(size_t n);
+        bool Resize(size_t n);   // A7：false=扩容 OOM，数组保持不变
         void Clear();
         void Destroy(bool release_handles);
 
@@ -102,6 +102,7 @@ namespace hgl::devil
             size_t order_next=NIL;
             size_t free_next=NIL; // 空闲槽单链
             bool live=false;      // false=在空闲链上（或尚未使用）
+            uint32_t gen=0;       // B5：每次槽重新启用 +1，令旧的 foreach 游标代际失配
         };
 
         IStructAllocator *alloc=nullptr;
@@ -140,6 +141,11 @@ namespace hgl::devil
         const Entry *EntryAt(size_t i) const;
         size_t FirstIndex() const{return order_head;}
         size_t NextIndex(size_t i) const{const Entry *e=EntryAt(i);return e?e->order_next:NIL;}
+        // B5：foreach 对外游标改为 gen(高32)|index(低32) 打包的 int64（-1=结束/无效）。
+        // 槽位被回收后重新启用会 ++gen，持有旧游标的迭代会代际失配而"提前结束"，
+        // 不会再复活到复用的槽位上（旧实现可造成每轮插入的 for 循环永不终止）。
+        int64_t FirstCursor() const;
+        int64_t NextCursor(int64_t c) const;
         const Entry *FirstEntry() const{return EntryAt(order_head);}
         const Entry *NextEntry(const Entry *e) const;
 

@@ -873,9 +873,48 @@ namespace hgl::devil
         for(const PackageEntry &p:packages)
             if(p.symbol_begin>p.symbol_end || p.symbol_end>symbols.size())
                 return fail(p.name,"invalid symbol range");
+        // D9：package_idx 严格化——越界一律拒绝；packages 为空时仅放行默认包 0
+        //（宿主手工构造的空包模块），堵死"空包表+任意 idx"绕过。
+        auto pkg_ok=[&](uint32_t idx)->bool
+        {
+            return idx<packages.size() || (packages.empty() && idx==0);
+        };
+        // D9：SymbolEntry.index 须落在对应表内或为 -1（前向/无槽位，编译器 Enum=-1、
+        // Func/Global 未解析=-1 的合法情形）。
         for(const SymbolEntry &s:symbols)
-            if(s.package_idx>=packages.size() && !packages.empty())
+        {
+            if(!pkg_ok(s.package_idx))
                 return fail(s.qualified_name,"package_idx out of range");
+            const int32_t si=s.index;
+            switch(s.kind)
+            {
+                case SymbolKind::Func:
+                    if(si!=-1 && (si<0 || static_cast<size_t>(si)>=functions.size()))
+                        return fail(s.qualified_name,"func symbol index out of range");
+                    break;
+                case SymbolKind::Native:
+                    if(si!=-1 && (si<0 || static_cast<size_t>(si)>=native_imports.size()))
+                        return fail(s.qualified_name,"native symbol index out of range");
+                    break;
+                case SymbolKind::Global:
+                    if(si!=-1 && (si<0 || static_cast<size_t>(si)>=globals.size()))
+                        return fail(s.qualified_name,"global symbol index out of range");
+                    break;
+                case SymbolKind::Struct:
+                    if(si!=-1 && (si<0 || static_cast<size_t>(si)>=structs.size()))
+                        return fail(s.qualified_name,"struct symbol index out of range");
+                    break;
+                default:
+                    break;
+            }
+        }
+        for(const StructDef &sd:structs)
+            if(!pkg_ok(sd.package_idx))
+                return fail(sd.qualified_name,"struct package_idx out of range");
+        // D9：枚举底层类型限定 Int/UInt（语法 enum_utype 仅此两种，成员值按 MakeInt/MakeUInt 存储）。
+        for(const EnumDef &e:enums)
+            if(e.underlying!=TokenType::Int && e.underlying!=TokenType::UInt)
+                return fail(e.qualified_name,"invalid enum underlying type");
 
         // S1/C1：类型引用合法性——Struct 的 struct_id 落在结构体表内；Array/Map/Set 的 container_id
         // 落在容器表内；标量两者皆 -1。互斥：Struct 不带 container_id，容器不带 struct_id。
@@ -885,9 +924,26 @@ namespace hgl::devil
                 return t.struct_id>=0 && static_cast<size_t>(t.struct_id)<structs.size() && t.container_id<0;
             if(t.IsContainer())
                 return t.container_id>=0 && static_cast<size_t>(t.container_id)<containers.size() && t.struct_id<0;
-            return t.struct_id<0 && t.container_id<0;
+            // D9：标量种类显式白名单（与 Cast 白名单对齐），伪 kind 不得冒充标量。
+            switch(t.kind)
+            {
+                case TokenType::Bool: case TokenType::Int: case TokenType::Int8:
+                case TokenType::Int16: case TokenType::UInt: case TokenType::UInt8:
+                case TokenType::UInt16: case TokenType::Int64: case TokenType::UInt64:
+                case TokenType::Float: case TokenType::Double: case TokenType::String:
+                case TokenType::Void:
+                    return t.struct_id<0 && t.container_id<0;
+                default:
+                    return false;
+            }
         };
         auto struct_ok=[&](int32_t id)->bool{return id>=0 && static_cast<size_t>(id)<structs.size();};
+        // D8：容器类型 id 与种类校验（builder 以容器表下标作为操作数）。
+        auto container_kind_ok=[&](int32_t id,ContainerKind k)->bool
+        {
+            return id>=0 && static_cast<size_t>(id)<containers.size()
+                && containers[static_cast<size_t>(id)].kind==k;
+        };
         // C1：容器类型表合法性——elem/key/value 类型引用须有效（嵌套经全表逐项校验保证）。
         for(const ContainerTypeDef &cd:containers)
         {
@@ -1082,6 +1138,34 @@ namespace hgl::devil
                     case OpCode::NewStruct:
                         if(!struct_ok(ins.a))
                             return fail(f.name,"NewStruct struct_id out of range");
+                        break;
+                    // D8：容器构造/键快照——a=容器类型表下标，且种类须与操作匹配
+                    //（MapKeys/SetKeys 的 a 是结果 array<K>/array<T> 的类型 id，见 builder）。
+                    case OpCode::NewArray:
+                        if(!container_kind_ok(ins.a,ContainerKind::Array))
+                            return fail(f.name,"NewArray container type invalid");
+                        break;
+                    case OpCode::NewMap:
+                        if(!container_kind_ok(ins.a,ContainerKind::Map))
+                            return fail(f.name,"NewMap container type invalid");
+                        break;
+                    case OpCode::NewSet:
+                        if(!container_kind_ok(ins.a,ContainerKind::Set))
+                            return fail(f.name,"NewSet container type invalid");
+                        break;
+                    case OpCode::MapKeys:
+                    case OpCode::SetKeys:
+                        if(!container_kind_ok(ins.a,ContainerKind::Array))
+                            return fail(f.name,"keys result container type invalid");
+                        break;
+                    // D8：F3 范围 for——a/b/c 均为局部槽位。
+                    case OpCode::IterNext:
+                        if(!local_ok(ins.a) || !local_ok(ins.b) || !local_ok(ins.c))
+                            return fail(f.name,"IterNext local index out of range");
+                        break;
+                    case OpCode::IterKey:
+                        if(!local_ok(ins.a) || !local_ok(ins.b))
+                            return fail(f.name,"IterKey local index out of range");
                         break;
                     case OpCode::GetField:
                     case OpCode::SetField:
