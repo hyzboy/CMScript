@@ -4,6 +4,7 @@
 #include <new>       // placement new
 #include <functional>   // std::hash（DevilKey）
 #include <utility>      // std::move
+#include <vector>       // B4：延迟释放的暂存容器
 
 namespace hgl::devil
 {
@@ -387,18 +388,22 @@ namespace hgl::devil
     bool ArrayData::Remove(size_t i)
     {
         if(i>=count)return false;
-        ReleaseElem(data[i]);
+        const AstValue victim=data[i];   // B4：先拷出待删句柄（不 retain），存储定形后再释放
         for(size_t j=i;j+1<count;++j)data[j]=std::move(data[j+1]);
         data[count-1].~AstValue();
         --count;
+        // B4：若 victim 恰持本容器最后一个外部引用（宿主自引用场景），释放会销毁 this 并
+        // 归还 data 缓冲——必须放在所有存储改写之后，且此后不得再触碰任何成员（防 UAF）。
+        ReleaseElem(victim);
         return true;
     }
 
     bool ArrayData::Set(size_t i,AstValue v)
     {
         if(i>=count)return false;
-        ReleaseElem(data[i]);        // Release 旧句柄
-        data[i]=std::move(v);        // 转移新句柄引用
+        const AstValue old=data[i];      // B4：先覆盖旧槽，再 Release 旧句柄
+        data[i]=std::move(v);            // 转移新句柄引用
+        ReleaseElem(old);                // 同上：释放可能销毁 this，置于末尾且之后不触碰成员
         return true;
     }
 
@@ -411,8 +416,13 @@ namespace hgl::devil
     {
         if(n<count)
         {
-            for(size_t i=n;i<count;++i){ReleaseElem(data[i]);data[i].~AstValue();}
+            // B4：两段式——先把被截断元素全部移出并析构槽位、收敛 count，再统一释放句柄；
+            // 任一释放都可能因自引用最后一个外部引用而销毁 this，存储必须先定形。
+            std::vector<AstValue> victims;
+            victims.reserve(count-n);
+            for(size_t i=n;i<count;++i){victims.push_back(data[i]);data[i].~AstValue();}
             count=n;
+            for(const AstValue &v:victims)ReleaseElem(v);
         }
         else if(n>count)
         {
@@ -424,8 +434,11 @@ namespace hgl::devil
 
     void ArrayData::Clear()
     {
-        for(size_t i=0;i<count;++i){ReleaseElem(data[i]);data[i].~AstValue();}
+        std::vector<AstValue> victims;   // B4：同 Resize，先清空存储再统一释放
+        victims.reserve(count);
+        for(size_t i=0;i<count;++i){victims.push_back(data[i]);data[i].~AstValue();}
         count=0;
+        for(const AstValue &v:victims)ReleaseElem(v);
     }
 
     void ArrayData::Destroy(bool release_handles)
@@ -559,8 +572,9 @@ namespace hgl::devil
         if(old!=NIL)
         {
             Entry *e=Slot(old);
-            ReleaseValue(e->value);   // 覆盖：Release 旧值句柄
+            const AstValue previous=e->value;   // B4：覆盖路径先移旧、写新，最后释放旧句柄
             e->value=std::move(v);    // 转移新值引用；插入序位置保持不变
+            ReleaseValue(previous);   // 自引用末外部引用场景下释放可能销毁 this，置于末尾
             return false;             // 非新增
         }
         if(bucket_cap==0){if(!RebuildBuckets(8)){ReleaseValue(v);return false;}}       // 失败释放入参值引用
@@ -603,7 +617,7 @@ namespace hgl::devil
         return true;
     }
 
-    void HashData::Unlink(Entry *e,size_t idx)
+    void HashData::Unlink(Entry *e,size_t idx,AstValue &victim)
     {
         // 摘桶链（头插链，可能命中桶头，否则沿链找前驱）
         // B1：前驱判据必须是"节点->hash_next==idx+1"（指向目标），而非"节点==目标"。
@@ -628,8 +642,9 @@ namespace hgl::devil
         // 摘插入序链
         if(e->order_prev!=NIL){Entry *p=Slot(e->order_prev);if(p)p->order_next=e->order_next;}else order_head=e->order_next;
         if(e->order_next!=NIL){Entry *n=Slot(e->order_next);if(n)n->order_prev=e->order_prev;}else order_tail=e->order_prev;
-        // 复位并入空闲链（值句柄已 Release）
-        ReleaseValue(e->value);
+        // 复位并入空闲链。B4：值句柄移出交调用方——释放可能销毁容器自身（自引用末外部
+        // 句柄场景），必须等 Unlink 内部与调用方簿记（count-- 等）全部完成后统一释放。
+        victim=e->value;
         e->key=DevilKey{};
         e->value=AstValue{};
         e->hash=0;
@@ -647,20 +662,23 @@ namespace hgl::devil
         if(idx==NIL)return false;
         Entry *e=Slot(idx);
         if(!e)return false;   // 防御
-        Unlink(e,idx);
+        AstValue victim;
+        Unlink(e,idx,victim);
         --count;
+        ReleaseValue(victim);   // B4：存储簿记定形后再释放
         return true;
     }
 
     void HashData::Clear()
     {
+        std::vector<AstValue> victims;   // B4：先移出全部值句柄、存储定形，再统一释放
         size_t i=order_head;
         while(i!=NIL)
         {
             Entry *e=Slot(i);
             if(!e)break;
             const size_t nxt=e->order_next;
-            ReleaseValue(e->value);
+            victims.push_back(e->value);
             e->key=DevilKey{};
             e->value=AstValue{};
             e->hash=0;
@@ -676,6 +694,7 @@ namespace hgl::devil
         order_tail=NIL;
         count=0;
         for(size_t b=0;b<bucket_cap;++b)buckets[b]=0;
+        for(const AstValue &v:victims)ReleaseValue(v);
     }
 
     void HashData::Destroy(bool release_handles)

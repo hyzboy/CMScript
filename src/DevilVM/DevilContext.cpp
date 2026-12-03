@@ -24,7 +24,8 @@ namespace hgl::devil
         if(bytecode_vm.Execute(qualified_name,args))
         {
             State=dvsStop;
-            return bytecode_vm.GetLastResult();
+            // A2：移交结果所有权（句柄不再被下次执行释放，宿主经 ReleaseValue 归还）
+            return bytecode_vm.StealLastResult();
         }
 
         LogError("%s",("bytecode execute failed: "+bytecode_vm.GetError()).c_str());

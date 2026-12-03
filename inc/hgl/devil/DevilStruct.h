@@ -150,7 +150,7 @@ namespace hgl::devil
         bool Acquire(size_t &idx);                 // 空闲链或新页取一个已构造条目槽
         bool AddPage();
         bool RebuildBuckets(size_t newcap);        // 只重建桶索引，条目不搬移
-        void Unlink(Entry *e,size_t idx);          // 摘双链 + Release 值 + 入空闲链
+        void Unlink(Entry *e,size_t idx,AstValue &victim);  // 摘双链 + 值移出到 victim + 入空闲链（调用方存储定形后 Release）
         void ReleaseValue(const AstValue &v);
     };
 
@@ -270,8 +270,10 @@ namespace hgl::devil
         AstValue *Fields() const{return heap?heap->GetFields(handle):nullptr;}
     };
 
-    // C2：宿主侧容器访问器（句柄+堆）。写入句柄值元素须自行 Retain 新值 / Release 旧值
-    // （与 VM 容器指令所有权语义一致）；标量元素直接传入即可。
+    // C2：宿主侧容器访问器（句柄+堆）。写入句柄值元素须以"持有一个引用"的形态传入：
+    // 若自己还要保留新句柄，写入前须自行 Retain（Set/Insert/Push 内部不再 Retain，直接转移入参）；
+    // 被覆盖/删除的旧值容器内部已 Release，宿主**不得**再对旧值 Release（否则双重释放——
+    // 此处与 DevilStructRef 裸字段写入不同，字段数组写入无容器托管）。标量元素直接传入即可。
     struct DevilArrayRef
     {
         uint64_t handle=0;

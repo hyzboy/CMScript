@@ -50,7 +50,11 @@ namespace hgl::devil
         size_t GetStructLiveCount() const{return bytecode_vm.GetStructHeap().GetLiveCount();}
         StructHeap &GetStructHeap(){return bytecode_vm.GetStructHeap();}
 
+        // A2 所有权契约：Call 以 StealLastResult 移交结果——返回值若为 struct/容器句柄，
+        // 其引用归宿主所有，不再受后续 Execute/Resume 影响（修复此前悬垂问题）；
+        // 宿主用毕必须调用 ReleaseValue() 归还（对非句柄值调用为空操作，可无脑调用）。
         AstValue Call(const char *qualified_name,const std::vector<AstValue> &args={});
+        void ReleaseValue(const AstValue &v){bytecode_vm.ReleaseVal(v);}   ///<归还 Call 移交的句柄结果
 
         virtual bool Start(const char *qualified_entry);                     ///<开始运行虚拟机（同步执行至返回）
         virtual void Pause();                                                ///<暂停虚拟机，仅能从Run状态变为Pause，其它情况会失败

@@ -399,9 +399,8 @@ namespace hgl::devil
         void EnsureGlobals();
 
         // S4：struct 句柄引用计数显式管理点。PushVal=retain+压栈；RetainVal/ReleaseVal 仅对
-        // 非 null Struct 标签生效。PopValue 转移所有权（不 release），消费方丢弃旧值时 release。
-        void RetainVal(const AstValue &v);
-        void ReleaseVal(const AstValue &v);
+        // 非 null Struct 标签生效（容器同理）。PopValue 转移所有权（不 release），消费方丢弃旧值时 release。
+        // RetainVal/ReleaseVal 同时公开（见 public 段）：宿主配合 StealLastResult 对称管理结果句柄。
         void PushVal(const AstValue &v);
         void ReleaseValueState();   // 释放 value_stack/arg_buffer/last_result 的 struct 引用并清空
 
@@ -418,6 +417,16 @@ namespace hgl::devil
         void SetModule(BytecodeModule *m){module=m;globals_source=nullptr;}   //L1：换模块强制重建全局
         const std::string &GetError() const{return error;}
         const AstValue &GetLastResult() const{return last_result;}
+
+        // A2：取走上次执行结果：last_result 持有的 struct/容器引用所有权转移给调用方
+        // （不额外 retain），last_result 置 Void。此前经 GetLastResult 拷贝返回的宿主值会在
+        // 下一次 Execute/Resume/ReleaseValueState 释放 last_result 后悬垂。
+        // 返回句柄使用完毕后宿主必须调用 ReleaseVal 归还，否则引用泄漏（存活计数不归零）。
+        AstValue StealLastResult(){AstValue v=last_result;last_result=AstValue::MakeVoid();return v;}
+
+        // S4：引用计数公开管理点。对非句柄值（Void/标量/字符串）为空操作。
+        void RetainVal(const AstValue &v);
+        void ReleaseVal(const AstValue &v);
 
         StructHeap &GetStructHeap(){return struct_heap;}
         const StructHeap &GetStructHeap() const{return struct_heap;}

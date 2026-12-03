@@ -658,7 +658,7 @@ namespace hgl::devil
                             op_load_local:
                             {
                                 const size_t index=frame->base+static_cast<size_t>(ins.a);
-                                if(index>=istack.size())
+                                if(ins.a<0 || index>=istack.size())
                                 {
                                     error="bytecode fastint load local out of range";
                                     return false;
@@ -669,7 +669,7 @@ namespace hgl::devil
                             op_store_local:
                             {
                                 const size_t index=frame->base+static_cast<size_t>(ins.a);
-                                if(index>=istack.size())
+                                if(ins.a<0 || index>=istack.size())
                                 {
                                     error="bytecode fastint store local out of range";
                                     return false;
@@ -706,7 +706,7 @@ namespace hgl::devil
                             op_shr_local_local:
                             {
                                 const size_t index=frame->base+static_cast<size_t>(ins.a);
-                                if(index>=istack.size())
+                                if(ins.a<0 || index>=istack.size())
                                 {
                                     error="bytecode fastint add/sub local out of range";
                                     return false;
@@ -720,7 +720,7 @@ namespace hgl::devil
                                     || ins.op==OpCode::ShlLocalLocal || ins.op==OpCode::ShrLocalLocal)
                                 {
                                     const size_t other=frame->base+static_cast<size_t>(ins.b);
-                                    if(other>=istack.size())
+                                    if(ins.b<0 || other>=istack.size())
                                     {
                                         error="bytecode fastint local out of range";
                                         return false;
@@ -930,7 +930,7 @@ namespace hgl::devil
                             op_jump_if_local_ne_local:
                             {
                                 const size_t index=frame->base+static_cast<size_t>(ins.a);
-                                if(index>=istack.size())
+                                if(ins.a<0 || index>=istack.size())
                                 {
                                     error="bytecode fastint jump local out of range";
                                     return false;
@@ -948,7 +948,7 @@ namespace hgl::devil
                                     || ins.op==OpCode::JumpIfLocalEqLocal || ins.op==OpCode::JumpIfLocalNeLocal)
                                 {
                                     const size_t other=frame->base+static_cast<size_t>(ins.b);
-                                    if(other>=istack.size())
+                                    if(ins.b<0 || other>=istack.size())
                                     {
                                         error="bytecode fastint jump local out of range";
                                         return false;
@@ -1059,7 +1059,7 @@ namespace hgl::devil
                                 case OpCode::LoadLocal:
                                 {
                                     const size_t index=frame->base+static_cast<size_t>(ins.a);
-                                    if(index>=istack.size())
+                                    if(ins.a<0 || index>=istack.size())
                                     {
                                         error="bytecode fastint load local out of range";
                                         return false;
@@ -1070,7 +1070,7 @@ namespace hgl::devil
                                 case OpCode::StoreLocal:
                                 {
                                     const size_t index=frame->base+static_cast<size_t>(ins.a);
-                                    if(index>=istack.size())
+                                    if(ins.a<0 || index>=istack.size())
                                     {
                                         error="bytecode fastint store local out of range";
                                         return false;
@@ -1108,7 +1108,7 @@ namespace hgl::devil
                                 {
                                     const size_t index=frame->base+static_cast<size_t>(ins.a);
 #if HGL_BYTECODE_BOUNDS_CHECK
-                                    if(index>=istack.size())
+                                    if(ins.a<0 || index>=istack.size())
                                     {
                                         error="bytecode fastint local out of range";
                                         return false;
@@ -1123,7 +1123,7 @@ namespace hgl::devil
                                     {
                                         const size_t other=frame->base+static_cast<size_t>(ins.b);
 #if HGL_BYTECODE_BOUNDS_CHECK
-                                        if(other>=istack.size())
+                                        if(ins.b<0 || other>=istack.size())
                                         {
                                             error="bytecode fastint local out of range";
                                             return false;
@@ -1350,7 +1350,7 @@ namespace hgl::devil
                                 {
                                     const size_t index=frame->base+static_cast<size_t>(ins.a);
 #if HGL_BYTECODE_BOUNDS_CHECK
-                                    if(index>=istack.size())
+                                    if(ins.a<0 || index>=istack.size())
                                     {
                                         error="bytecode fastint jump local out of range";
                                         return false;
@@ -1369,7 +1369,7 @@ namespace hgl::devil
                                     {
                                         const size_t other=frame->base+static_cast<size_t>(ins.b);
 #if HGL_BYTECODE_BOUNDS_CHECK
-                                        if(other>=istack.size())
+                                        if(ins.b<0 || other>=istack.size())
                                         {
                                             error="bytecode fastint jump local out of range";
                                             return false;
@@ -1687,7 +1687,7 @@ namespace hgl::devil
                         {
                             const size_t index=frame.base+static_cast<size_t>(ins.a);
 #if HGL_BYTECODE_BOUNDS_CHECK
-                            if(index>=fstack.size())
+                            if(ins.a<0 || index>=fstack.size())
                             {
                                 error="bytecode fastfloat load local out of range";
                                 return false;
@@ -1700,7 +1700,7 @@ namespace hgl::devil
                         {
                             const size_t index=frame.base+static_cast<size_t>(ins.a);
 #if HGL_BYTECODE_BOUNDS_CHECK
-                            if(index>=fstack.size())
+                            if(ins.a<0 || index>=fstack.size())
                             {
                                 error="bytecode fastfloat store local out of range";
                                 return false;
@@ -1729,7 +1729,7 @@ namespace hgl::devil
                         {
                             const size_t index=frame.base+static_cast<size_t>(ins.a);
 #if HGL_BYTECODE_BOUNDS_CHECK
-                            if(index>=fstack.size())
+                            if(ins.a<0 || index>=fstack.size())
                             {
                                 error="bytecode fastfloat local out of range";
                                 return false;
@@ -1743,7 +1743,7 @@ namespace hgl::devil
                             {
                                 const size_t other=frame.base+static_cast<size_t>(ins.b);
 #if HGL_BYTECODE_BOUNDS_CHECK
-                                if(other>=fstack.size())
+                                if(ins.b<0 || other>=fstack.size())
                                 {
                                     error="bytecode fastfloat local out of range";
                                     return false;
@@ -1899,7 +1899,7 @@ namespace hgl::devil
                         {
                             const size_t index=frame.base+static_cast<size_t>(ins.a);
 #if HGL_BYTECODE_BOUNDS_CHECK
-                            if(index>=fstack.size())
+                            if(ins.a<0 || index>=fstack.size())
                             {
                                 error="bytecode fastfloat jump local out of range";
                                 return false;
@@ -1918,7 +1918,7 @@ namespace hgl::devil
                             {
                                 const size_t other=frame.base+static_cast<size_t>(ins.b);
 #if HGL_BYTECODE_BOUNDS_CHECK
-                                if(other>=fstack.size())
+                                if(ins.b<0 || other>=fstack.size())
                                 {
                                     error="bytecode fastfloat jump local out of range";
                                     return false;
@@ -2077,7 +2077,7 @@ namespace hgl::devil
             case OpCode::LoadLocal:
             {
                 const size_t index=frame.base+static_cast<size_t>(ins.a);
-                if(index>=value_stack.size())
+                if(ins.a<0 || index>=value_stack.size())
                 {
                     error="bytecode load local out of range";
                     return false;
@@ -2089,7 +2089,7 @@ namespace hgl::devil
             case OpCode::StoreLocal:
             {
                 const size_t index=frame.base+static_cast<size_t>(ins.a);
-                if(index>=value_stack.size())
+                if(ins.a<0 || index>=value_stack.size())
                 {
                     error="bytecode store local out of range";
                     return false;
@@ -2810,7 +2810,7 @@ namespace hgl::devil
                 const size_t hi=frame.base+static_cast<size_t>(ins.a);
                 const size_t ci=frame.base+static_cast<size_t>(ins.b);
                 const size_t vi=frame.base+static_cast<size_t>(ins.c);
-                if(hi>=value_stack.size()||ci>=value_stack.size()||vi>=value_stack.size())
+                if(ins.a<0 || ins.b<0 || hi>=value_stack.size()||ci>=value_stack.size()||vi>=value_stack.size())
                 {error="bytecode iter next local out of range";return false;}
                 const AstValue hv=value_stack[hi];
                 const int32_t cur=value_stack[ci].ToInt();
@@ -2863,7 +2863,7 @@ namespace hgl::devil
                 if(ins.a<0||ins.b<0){error="bytecode iter key local out of range";return false;}
                 const size_t hi=frame.base+static_cast<size_t>(ins.a);
                 const size_t ci=frame.base+static_cast<size_t>(ins.b);
-                if(hi>=value_stack.size()||ci>=value_stack.size())
+                if(ins.a<0 || ins.b<0 || hi>=value_stack.size()||ci>=value_stack.size())
                 {error="bytecode iter key local out of range";return false;}
                 const AstValue hv=value_stack[hi];
                 const int32_t cur=value_stack[ci].ToInt();
@@ -2912,7 +2912,7 @@ namespace hgl::devil
             case OpCode::ShrLocalLocal:
             {
                 const size_t index=frame.base+static_cast<size_t>(ins.a);
-                if(index>=value_stack.size())
+                if(ins.a<0 || index>=value_stack.size())
                 {
                     error="bytecode add/sub local out of range";
                     return false;
@@ -2928,7 +2928,7 @@ namespace hgl::devil
                     || ins.op==OpCode::ShlLocalLocal || ins.op==OpCode::ShrLocalLocal)
                 {
                     const size_t other=frame.base+static_cast<size_t>(ins.b);
-                    if(other>=value_stack.size())
+                    if(ins.b<0 || other>=value_stack.size())
                     {
                         error="bytecode local out of range";
                         return false;
@@ -2996,7 +2996,7 @@ namespace hgl::devil
             case OpCode::JumpIfLocalNeLocal:
             {
                 const size_t index=frame.base+static_cast<size_t>(ins.a);
-                if(index>=value_stack.size())
+                if(ins.a<0 || index>=value_stack.size())
                 {
                     error="bytecode jump local out of range";
                     return false;
@@ -3013,7 +3013,7 @@ namespace hgl::devil
                     || ins.op==OpCode::JumpIfLocalEqLocal || ins.op==OpCode::JumpIfLocalNeLocal)
                 {
                     const size_t other=frame.base+static_cast<size_t>(ins.b);
-                    if(other>=value_stack.size())
+                    if(ins.b<0 || other>=value_stack.size())
                     {
                         error="bytecode local out of range";
                         return false;

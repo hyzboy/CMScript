@@ -4992,6 +4992,54 @@ int main()
         Report(ran && vm.GetLastResult().ToInt()==22,"f3","classic for and foreach coexist",vm.GetError().c_str());
     }
 
+    // ═══ t13（A2/A3）：宿主契约加固与负局部索引 ══════════════════════════════
+
+    {
+        // A2：Context::Call 以 StealLastResult 移交结果所有权——
+        // 容器句柄不再因后续执行悬垂；宿主 ReleaseValue 归还后存活计数归零。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p;"
+            "public map<string, int> mk(){ map<string, int> m; m[\"a\"]=1; m[\"b\"]=2; return m; }"
+            "public int noise(){ int s=0; int i=0; while(i<3){ s=s+i; i=i+1; } return s; }") && c.BuildProgram(p);
+        Report(built,"t13","A2 build container-return program");
+        if(built)
+        {
+            std::vector<uint8_t> bytes; p.bytecode.Serialize(bytes);
+            BytecodeModule mod; mod.Deserialize(bytes);
+            Context ctx(&mod);
+            const AstValue m=ctx.Call("p::mk");
+            Report(m.IsContainer(),"t13","A2 Call returns map handle");
+            Report(ctx.GetStructLiveCount()==1,"t13","A2 handle live after steal");
+            Report(ctx.Call("p::noise").ToInt()==3,"t13","A2 second call unaffected");
+            HashData *hd=ctx.GetStructHeap().GetMap(m.data.u64);
+            Report(hd && hd->Length()==2,"t13","A2 first result survives later execution");
+            ctx.ReleaseValue(m);
+            Report(ctx.GetStructLiveCount()==0,"t13","A2 ReleaseValue returns live count to zero");
+        }
+    }
+
+    {
+        // A3：负局部索引一律拒绝——旧实现 int32 -1 回绕为 base-1，读写调用者帧槽位（跨帧泄漏）。
+        Compiler c; Program p;
+        const bool built=c.AddSource(
+            "package p; int g1=11; int g2=22;"
+            "public int callee(){ return g1+g2; }"
+            "public int main(){ int a=3; int b=4; callee(); return a+b; }") && c.BuildProgram(p);
+        Report(built,"t13","A3 build negative-index victim");
+        if(built)
+        {
+            BytecodeFunction *fn=p.bytecode.GetFunction("p::main");
+            bool found=false;
+            if(fn)
+                for(size_t i=0;i<fn->code.size();++i)
+                    if(fn->code[i].op==OpCode::LoadLocal){fn->code[i].a=-1;found=true;break;}
+            Report(found,"t13","A3 victim has LoadLocal");
+            BytecodeVM vm(&p.bytecode);
+            Report(!vm.Execute("p::main",{}),"t13","A3 Execute rejects negative local index",vm.GetError().c_str());
+        }
+    }
+
     std::cout<<"DevilCompilerTests: "<<g_pass<<" passed, "<<g_fail<<" failed"<<std::endl;
     return g_fail==0?0:1;
 }
