@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <hgl/devil/DevilVM.h>
+#include "DevilTestKit.h"
 #include <hgl/devil/DevilStruct.h>
 
 namespace
@@ -18,70 +19,15 @@ namespace
 
 int main()
 {
-    const char *script = R"SCRIPT(
-package demo;
-
-public native void print(string s);
-
-public int sumkeys(array<int> ks)      // keys() 快照求和
-{
-    int s = 0;
-    for (int i = 0; i < ks.length(); i = i + 1) { s = s + ks[i]; }
-    return s;
-}
-public set<int> makeSet()              // 返回容器（句柄）
-{
-    set<int> s;
-    s.add(10);
-    s.add(20);
-    return s;
-}
-
-public void main()
-{
-    // 1) 空构造 + add / length
-    set<int> s;
-    s.add(10);
-    s.add(20);
-    s.add(30);
-    print("add/len   : len = " + itos(s.length()));
-
-    // 1b) F1：批量字面量（重复项由运行时自动去重）
-    set<int> lit = {7, 8, 8, 9};
-    print("literal   : len = " + itos(lit.length()));
-    if (lit.has(8)) { print("literal   : 8 present"); }
-
-    // 2) add 去重：重复元素返回 false（非新插入）
-    if (!s.add(20)) { print("dup add   : 20 rejected"); }
-
-    // 3) has
-    if (s.has(20)) { print("has       : 20 present"); }
-
-    // 4) remove
-    if (s.remove(10)) { print("remove    : 10 removed, len = " + itos(s.length())); }
-
-    // 5) keys() 快照（array<int>）——F2：按插入序返回（去重元素保持首次插入位置）
-    array<int> ks = s.keys();
-    print("keys      : count = " + itos(ks.length()));
-    string korder = "";
-    for (int i = 0; i < ks.length(); i = i + 1) { korder = korder + itos(ks[i]) + " "; }
-    print("keyorder  : " + korder);
-    print("sumkeys   : " + itos(sumkeys(s.keys())));
-
-    // 6) set<string>：定类型字面量 set<T>{…} + 后续 add
-    set<string> tags = set<string>{"red","green","red"};
-    tags.add("a");
-    tags.add("b");
-    print("str set   : len = " + itos(tags.length()));
-
-    // 7) clear
-    s.clear();
-    print("clear     : len = " + itos(s.length()));
-}
-)SCRIPT";
+    const std::string script = deviltest::LoadDsFile("samples/set.ds");
+    if(script.empty())
+    {
+        std::cerr << "Load script failed." << std::endl;
+        return 1;
+    }
 
     hgl::devil::Compiler compiler;
-    if(!compiler.AddSource(script))
+    if(!compiler.AddSource(script.c_str()))
     {
         std::cerr << "AddSource failed." << std::endl;
         return 1;

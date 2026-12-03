@@ -1,6 +1,7 @@
 ﻿#include <iostream>
 #include <memory>
 #include <hgl/devil/DevilVM.h>
+#include "DevilTestKit.h"
 
 namespace
 {
@@ -16,18 +17,15 @@ namespace
 
 int main()
 {
-    const char *script =
-        "package demo;"
-        "public native void set(int v);"
-        "public void main(){"
-        " goto L2;"
-        " L1: set(1); goto END;"
-        " L2: set(2); goto L1;"
-        " END:;"
-        " }";
+    const std::string script = deviltest::LoadDsFile("samples/goto.ds");
+    if(script.empty())
+    {
+        std::cerr << "Load script failed." << std::endl;
+        return 1;
+    }
 
     hgl::devil::Compiler compiler;
-    if(!compiler.AddSource(script))
+    if(!compiler.AddSource(script.c_str()))
     {
         std::cerr << "AddSource failed." << std::endl;
         return 1;

@@ -1,0 +1,5 @@
+// t03 ported from DevilCompilerTests.cpp (string-key foreach)
+package p; public int main(){ map<string,int> m; m.set("b",2); m.set("a",1); m.set("c",3);
+ string ks=""; int vs=0;
+ for(k,v:m){ ks=ks+k; vs=vs+v; }
+ if(ks=="bac" && vs==6){ return 99; } return -1; }

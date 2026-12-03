@@ -1,0 +1,4 @@
+// t03 ported from DevilCompilerTests.cpp (CollectRefs regress)
+package p; public int twice(int x){ return x*2; }
+ public int main(){ map<int,int> m={{1,10},{2,20}}; int s=0; string t="";
+ for(k,v:m){ s=s+twice(k); t=t+itos(v)+" "; } return s; }

@@ -1,0 +1,5 @@
+// t03 ported from DevilCompilerTests.cpp (64-bit wrap/shift)
+package app;
+public int64 shl64(int64 a,int64 b){ return a<<b; }
+public int64 add64(int64 a,int64 b){ return a+b; }
+public uint64 ushl64(uint64 a,uint64 b){ return a<<b; }

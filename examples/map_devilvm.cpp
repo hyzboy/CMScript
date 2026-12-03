@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <hgl/devil/DevilVM.h>
+#include "DevilTestKit.h"
 #include <hgl/devil/DevilStruct.h>
 
 namespace
@@ -18,83 +19,15 @@ namespace
 
 int main()
 {
-    const char *script = R"SCRIPT(
-package demo;
-
-public native void print(string s);
-
-public struct Vec3 { int x; int y; int z; }
-
-public int vx(Vec3 v) { return v.x; }
-public int sumkeys(array<int> ks)      // keys() 快照求和
-{
-    int s = 0;
-    for (int i = 0; i < ks.length(); i = i + 1) { s = s + ks[i]; }
-    return s;
-}
-public map<string,int> makeScores()    // 返回容器（句柄）
-{
-    map<string,int> m;
-    m.set("a", 1);
-    m.set("b", 2);
-    return m;
-}
-
-public void main()
-{
-    // 1) 空构造 + set / get / length
-    map<string,int> scores;
-    scores.set("alice", 90);
-    scores.set("bob", 80);
-    print("set/get   : alice = " + itos(scores.get("alice")) + ", len = " + itos(scores.length()));
-
-    // 1b) F1：批量字面量（声明初始化直接写 {key,value} 配对，无需逐项 set）
-    map<string,int> init = {{"x",1},{"y",2},{"z",3}};
-    print("literal   : y = " + itos(init.get("y")) + ", len = " + itos(init.length()));
-
-    // 2) 下标读写 m[k] / m[k]=v
-    scores["carol"] = 70;
-    print("index rw  : carol = " + itos(scores["carol"]));
-
-    // 3) has / get(k,default)
-    if (scores.has("bob")) { print("has       : bob present"); }
-    print("default   : nobody = " + itos(scores.get("nobody", -1)));
-
-    // 4) remove
-    if (scores.remove("alice")) { print("remove    : alice removed, len = " + itos(scores.length())); }
-
-    // 5) 覆盖更新
-    scores.set("bob", 85);
-    print("overwrite : bob = " + itos(scores.get("bob")));
-
-    // 6) keys() 快照（array<string>）——F2：按插入序返回（覆盖不移动位置，删除后重插落到尾部）
-    array<string> ks = scores.keys();
-    print("keys      : count = " + itos(ks.length()));
-    string korder = "";
-    for (int i = 0; i < ks.length(); i = i + 1) { korder = korder + ks[i] + " "; }
-    print("keyorder  : " + korder);
-
-    // 7) map<int,int> + keys 求和
-    map<int,int> nums;
-    nums.set(10, 1);
-    nums.set(20, 2);
-    nums.set(30, 3);
-    print("sumkeys   : " + itos(sumkeys(nums.keys())));
-
-    // 8) struct 值（经函数读取内层字段）
-    map<int,Vec3> pts;
-    pts.set(1, Vec3(5, 6, 7));
-    Vec3 v = pts.get(1);
-    print("struct val: vx = " + itos(vx(v)));
-
-    // 9) clear
-    scores.clear();
-    print("clear     : len = " + itos(scores.length()));
-}
-)SCRIPT";
+    const std::string script = deviltest::LoadDsFile("samples/map.ds");
+    if(script.empty())
+    {
+        std::cerr << "Load script failed." << std::endl;
+        return 1;
+    }
 
     hgl::devil::Compiler compiler;
-    if(!compiler.AddSource(script))
+    if(!compiler.AddSource(script.c_str()))
     {
         std::cerr << "AddSource failed." << std::endl;
         return 1;

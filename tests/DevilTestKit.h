@@ -139,6 +139,18 @@ namespace deviltest
         return true;
     }
 
+    // 按 DEVIL_DS_DIR 相对路径加载脚本/样例（找不到返回空串）。
+    inline std::string LoadDsFile(const std::string &rel)
+    {
+        std::string t;
+#ifdef DEVIL_DS_DIR
+        ReadFileToString(fs::path(DEVIL_DS_DIR) / rel, t);
+#else
+        ReadFileToString(fs::path("../tests/ds") / rel, t);
+#endif
+        return t;
+    }
+
     inline std::string JoinDiagnostics(const hgl::devil::Compiler &c)
     {
         std::string all;

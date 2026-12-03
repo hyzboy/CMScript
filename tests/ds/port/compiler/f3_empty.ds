@@ -1,0 +1,4 @@
+// t03 ported from DevilCompilerTests.cpp (empty containers)
+package p; public int main(){ map<int,int> m; array<int> a; set<int> s; int n=0;
+ for(k,v:m){ n=n+1; } for(x:a){ n=n+1; } for(y:s){ n=n+1; }
+ if(n!=0){ return -1; } return 7; }

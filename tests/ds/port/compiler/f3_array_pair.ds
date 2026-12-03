@@ -1,0 +1,5 @@
+// t03 ported from DevilCompilerTests.cpp (array pair foreach)
+package p; public int main(){ array<string> a; a.push("x"); a.push("y"); a.push("z");
+ int idx=0; string j=""; int last=0;
+ for(i,e:a){ idx=idx*10+i; j=j+e; last=i; }
+ if(idx==12 && j=="xyz" && last==2){ return 42; } return -1; }

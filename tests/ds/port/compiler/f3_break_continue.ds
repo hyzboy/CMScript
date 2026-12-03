@@ -1,0 +1,5 @@
+// t03 ported from DevilCompilerTests.cpp (break/continue)
+package p; public int main(){ array<int> a; a.push(1); a.push(2); a.push(3); a.push(4); a.push(5);
+ int sum=0;
+ for(x:a){ if(x==2){ continue; } if(x==4){ break; } sum=sum+x; }
+ return sum; }

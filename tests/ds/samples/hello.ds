@@ -1,0 +1,3 @@
+package demo;
+public native void print(string s);
+public void main(){ print("hello,world!"); }

@@ -1,0 +1,13 @@
+// t03 ported from DevilCompilerTests.cpp (order mutation)
+package p; public int main(){ map<int,int> m;
+ m.set(1,1); m.set(2,2); m.set(3,3);
+ m.set(1,99);
+ array<int> a=m.keys();
+ if(a[0]!=1 || a[2]!=3 || m.get(1)!=99){ return -1; }
+ m.remove(2);
+ array<int> b=m.keys();
+ if(b.length()!=2 || b[0]!=1 || b[1]!=3){ return -2; }
+ m.set(2,20);
+ array<int> d=m.keys();
+ if(d[2]!=2){ return -3; }
+ return d[0]*100+d[1]*10+d[2]; }

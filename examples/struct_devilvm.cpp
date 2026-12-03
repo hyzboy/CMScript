@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 #include <hgl/devil/DevilVM.h>
+#include "DevilTestKit.h"
 #include <hgl/devil/DevilStruct.h>
 
 namespace
@@ -17,54 +18,15 @@ namespace
 
 int main()
 {
-    const char *script = R"SCRIPT(
-package demo;
-
-public native void print(string s);
-
-public struct Vec3 { int x; int y; int z; }
-public struct Body { Vec3 pos; int id; }
-
-public int  sum(Vec3 v)              { return v.x + v.y + v.z; }
-public void shift(Vec3 v, int dx)    { v.x = v.x + dx; }          // 引用语义：修改反映到调用方
-public Vec3 make(int x, int y, int z){ return Vec3(x, y, z); }    // 返回 struct（句柄）
-public int  inner_id(Body b)         { return b.id; }
-public int  add(int a, int b)        { return a + b; }
-
-public void main()
-{
-    // 1) 三种构造形式 + 引用语义：句柄拷贝共享同一实例
-    Vec3 a = Vec3(1, 2, 3);      // 位置构造
-    Vec3 b = a;                  // 引用拷贝（别名）
-    Vec3 c = Vec3(1, 2, 3);      // 同值的不同实例
-    b.x = 9;                     // 经别名修改，反映到 a
-    print("reference   : a.x = " + itos(a.x));
-
-    // 2) 句柄身份比较（非逐字段值比较）
-    if (a == b) { print("identity    : a == b  (alias)"); }
-    if (a != c) { print("identity    : a != c  (equal values, distinct instance)"); }
-
-    // 3) 零初始化
-    Vec3 z;
-    print("zero-init   : z.y = " + itos(z.y));
-
-    // 4) 聚合构造 + 部分初始化补零
-    Vec3 p = Vec3{4, 5};
-    print("aggregate   : p.z = " + itos(p.z) + ", sum(p) = " + itos(sum(p)));
-
-    // 5) 引用传参：函数内修改反映到调用方
-    shift(a, 1);
-    print("by-ref arg  : a.x = " + itos(a.x));
-
-    // 6) 嵌套 struct：字段为句柄；经函数传参读取内层（嵌套成员赋值 o.inner.a 不支持）
-    Body body = Body(make(1, 2, 3), 7);
-    print("nested      : sum(body.pos) = " + itos(sum(body.pos))
-          + ", id = " + itos(inner_id(body)));
-}
-)SCRIPT";
+    const std::string script = deviltest::LoadDsFile("samples/struct.ds");
+    if(script.empty())
+    {
+        std::cerr << "Load script failed." << std::endl;
+        return 1;
+    }
 
     hgl::devil::Compiler compiler;
-    if(!compiler.AddSource(script))
+    if(!compiler.AddSource(script.c_str()))
     {
         std::cerr << "AddSource failed." << std::endl;
         return 1;

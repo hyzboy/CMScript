@@ -1,0 +1,5 @@
+// t03 ported from DevilCompilerTests.cpp (mutate during iter)
+package p; public int main(){ map<int,int> m; m.set(1,1); m.set(2,2); m.set(3,3);
+ int n=0;
+ for(k,v:m){ m.remove(k); n=n+1; if(n>10){ return -9; } }
+ if(n<1){ return -1; } return 100+n; }

@@ -1,0 +1,7 @@
+// t03 ported from DevilCompilerTests.cpp (for+foreach coexist)
+package p; public int main(){ array<int> a; a.push(3); a.push(4);
+ int s=0;
+ for(int i=0;i<a.length();i=i+1){ s=s+a[i]; }
+ for(int j=0;j<2;j=j+1){ for(x:a){ s=s+x; } }
+ for(k,v:a){ s=s+k; }
+ return s; }

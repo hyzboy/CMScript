@@ -1,0 +1,10 @@
+// t03 ported from DevilCompilerTests.cpp (native ABI)
+package app;
+public native double mif(int a,float b);
+public native double mfi(float a,int b);
+public native int s7(int a,int b,int c,int d,int e,int f,int g);
+public native double s5d(double a,double b,double c,double d,double e);
+public double fa(){ return mif(3,1.5); }
+public double fb(){ return mfi(1.5,3); }
+public int fc(){ return s7(1,2,3,4,5,6,7); }
+public double fd(){ return s5d(1.0,2.0,3.0,4.0,5.0); }

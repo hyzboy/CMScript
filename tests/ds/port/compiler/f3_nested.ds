@@ -1,0 +1,7 @@
+// t03 ported from DevilCompilerTests.cpp (nested foreach)
+package p; public int main(){ array<array<int>> g;
+ array<int> r1; r1.push(1); r1.push(2); array<int> r2; r2.push(3); r2.push(4);
+ g.push(r1); g.push(r2);
+ int total=0; int rows=0;
+ for(row:g){ rows=rows+1; for(v:row){ total=total+v; } }
+ return total*10+rows; }

@@ -1,0 +1,6 @@
+// t03 ported from DevilCompilerTests.cpp (narrow global const-fold)
+package app;
+int8 g=(int8)300;
+uint16 h=(uint16)70000;
+public int f(){ return g; }
+public uint k(){ return h; }

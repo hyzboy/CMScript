@@ -1,0 +1,13 @@
+// t03 ported from DevilCompilerTests.cpp (string keys growth)
+package p; public int main(){ map<string,int> m={{"bbb",1},{"aaa",2},{"ccc",3}};
+ array<string> ks=m.keys();
+ if(ks.length()!=3){ return -1; }
+ if(ks[0]!="bbb"){ return -2; }
+ if(ks[1]!="aaa"){ return -3; }
+ if(ks[2]!="ccc"){ return -4; }
+ map<int,int> big;
+ for(int i=0;i<100;i=i+1){ big.set(i,i+1); }
+ array<int> bk=big.keys();
+ if(bk.length()!=100){ return -5; }
+ for(int j=0;j<100;j=j+1){ if(bk[j]!=j){ return -6; } }
+ return m.length()*1000+big.length(); }

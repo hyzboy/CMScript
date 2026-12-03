@@ -1,0 +1,3 @@
+// t03 ported from DevilCompilerTests.cpp (reuse slot)
+package p; public int main(){ array<int> a; a.push(1); array<int> b; b.push(2); int s=0;
+ for(x:a){ s=s+x; } for(x:b){ s=s+x; } return s; }

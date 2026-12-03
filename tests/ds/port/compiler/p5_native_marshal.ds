@@ -1,0 +1,16 @@
+// t03 ported from DevilCompilerTests.cpp (native marshalling)
+package app;
+public native int ts(string a,string b);
+public native int ts3(string a,string b,string c);
+public native double mix(int i,string s,double f);
+public native int sum3(int a,int b,int c);
+public native int twice(int x);
+public native bool yes();
+public native bool no();
+public int two(){ return ts("hi","there"); }
+public int three(){ return ts3("a","bb","ccc"); }
+public double mixed(){ return mix(2,"abc",0.5); }
+public int s3(){ return sum3(1,2,3); }
+public int one(){ return twice(5); }
+public int useyes(){ if(yes()) return 1; return 0; }
+public int useno(){ if(no()) return 1; return 0; }

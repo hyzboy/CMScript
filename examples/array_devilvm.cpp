@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <hgl/devil/DevilVM.h>
+#include "DevilTestKit.h"
 #include <hgl/devil/DevilStruct.h>
 
 namespace
@@ -18,72 +19,15 @@ namespace
 
 int main()
 {
-    const char *script = R"SCRIPT(
-package demo;
-
-public native void print(string s);
-
-public struct Vec3 { int x; int y; int z; }
-
-public int vx(Vec3 v)                 { return v.x; }
-public int sum(array<int> a)          // 引用传参：遍历求和
-{
-    int s = 0;
-    for (int i = 0; i < a.length(); i = i + 1) { s = s + a[i]; }
-    return s;
-}
-public array<int> make3(int a, int b, int c) { return array<int>{a, b, c}; }   // 返回容器（句柄）
-
-public void main()
-{
-    // 1) 默认空构造 + push / length / 索引读写
-    array<int> a;
-    a.push(10);
-    a.push(20);
-    a.push(30);
-    print("push/length : len = " + itos(a.length()));
-    a[1] = 99;
-    print("index rw    : a[1] = " + itos(a[1]));
-
-    // 2) pop（转移末尾元素所有权）
-    int last = a.pop();
-    print("pop         : last = " + itos(last) + ", len = " + itos(a.length()));
-
-    // 3) insert / remove
-    a.insert(0, 5);
-    a.remove(1);
-    print("insert/rem  : a[0] = " + itos(a[0]) + ", len = " + itos(a.length()));
-
-    // 4) resize（扩容补零）
-    a.resize(5);
-    print("resize      : len = " + itos(a.length()) + ", a[4] = " + itos(a[4]));
-
-    // 5) 聚合构造
-    array<int> agg = array<int>{1, 2, 3};
-    print("aggregate   : sum = " + itos(sum(agg)));
-
-    // 6) 定长零初始化构造
-    array<int> sized = array<int>(3);
-    print("sized zero  : len = " + itos(sized.length()) + ", sized[0] = " + itos(sized[0]));
-
-    // 7) struct 元素（经函数读取内层字段）
-    array<Vec3> vs;
-    vs.push(Vec3(1, 2, 3));
-    print("struct elem : vx(vs[0]) = " + itos(vx(vs[0])));
-
-    // 8) 嵌套容器 array<array<int>>
-    array<array<int>> nested;
-    nested.push(array<int>{7, 8});
-    print("nested      : nested[0][1] = " + itos(nested[0][1]));
-
-    // 9) clear
-    a.clear();
-    print("clear       : len = " + itos(a.length()));
-}
-)SCRIPT";
+    const std::string script = deviltest::LoadDsFile("samples/array.ds");
+    if(script.empty())
+    {
+        std::cerr << "Load script failed." << std::endl;
+        return 1;
+    }
 
     hgl::devil::Compiler compiler;
-    if(!compiler.AddSource(script))
+    if(!compiler.AddSource(script.c_str()))
     {
         std::cerr << "AddSource failed." << std::endl;
         return 1;

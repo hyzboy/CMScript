@@ -1,0 +1,3 @@
+// t03 ported from DevilCompilerTests.cpp (sibling reuse)
+package p; public int main(){ map<int,int> a={{1,2}}; map<int,int> b={{3,4}}; int sum=0;
+ for(k,v:a){ sum=sum+v; } for(k,v:b){ sum=sum+v; } return sum; }

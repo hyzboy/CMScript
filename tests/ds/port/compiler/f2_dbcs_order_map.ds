@@ -1,0 +1,3 @@
+// t03 ported from DevilCompilerTests.cpp (dbcs save order)
+package p; public map<int,int> main(){ map<int,int> m;
+ m.set(7,1); m.set(3,2); m.set(11,3); m.set(1,4); m.set(3,5); return m; }

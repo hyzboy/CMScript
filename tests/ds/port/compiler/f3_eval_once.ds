@@ -1,0 +1,3 @@
+// t03 ported from DevilCompilerTests.cpp (eval once)
+package p; int calls=0; public array<int> mk(){ calls=calls+1; array<int> a; a.push(4); a.push(5); return a; }
+ public int main(){ int s=0; for(x:mk()){ s=s+x; } return s*100+calls; }

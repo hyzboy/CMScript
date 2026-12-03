@@ -1,0 +1,3 @@
+// t03 ported from DevilCompilerTests.cpp (global map)
+package p; public map<int,int> gm; public int main(){ gm.set(5,1); gm.set(6,2);
+ int acc=0; for(k,v:gm){ acc=acc*10+k; } return acc; }

@@ -1,0 +1,3 @@
+// t03 ported from DevilCompilerTests.cpp (typed literal arg)
+package p; public int cnt(map<int,int> m){ return m.length(); }
+public int main(){ return cnt(map<int,int>{{1,2},{3,4}}); }

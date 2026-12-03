@@ -1,0 +1,5 @@
+// t03 ported from DevilCompilerTests.cpp (grow during iter)
+package p; public int main(){ array<int> a; a.push(1); a.push(2);
+ int n=0;
+ for(x:a){ n=n+1; if(a.length()<8){ a.push(x+n); } if(n>20){ return -9; } }
+ if(n>2){ return 1000+n; } return -1; }

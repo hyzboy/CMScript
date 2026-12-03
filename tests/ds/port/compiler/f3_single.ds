@@ -1,0 +1,3 @@
+// t03 ported from DevilCompilerTests.cpp (single element)
+package p; public int main(){ array<int> a; a.push(5); int x=0;
+ for(v:a){ x=v; } if(x!=5){ return -1; } return x*2; }
