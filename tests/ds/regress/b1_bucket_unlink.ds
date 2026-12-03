@@ -1,6 +1,6 @@
 // @expect-return 1000
-// @known-fail B1
-// Review B1(High)：哈希桶删除时 unlink 错误，残留节点使 has() 漏检（期望 1000，实测约 978）。
+// Review B1(High)：哈希桶删除时 unlink 前驱判据写反，死槽残留链中断链，
+// 使 has() 漏检（期望 1000，修复前实测约 978）。已修复：前驱判据 hash_next==idx+1。
 package demo;
 public int main(){
     map<int,int> m;

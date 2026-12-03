@@ -481,8 +481,12 @@ namespace hgl::devil
         if(bucket_cap==0)return NIL;
         const size_t h=k.Hash();
         size_t j=buckets[h&(bucket_cap-1)];
-        while(j!=0)
+        // D10：桶链合法长度不超过存活条目数；以 count+1 为遍历上限，
+        // 一旦链成环/超长即截断返回未命中，防止损坏状态导致死循环。
+        size_t guard=count+1;
+        while(j!=0&&guard!=0)
         {
+            --guard;
             const Entry *e=Slot(j-1);
             if(!e)return NIL;                   // 内部损坏防御
             if(e->live&&e->hash==h&&e->key==k)return j-1;
@@ -571,13 +575,24 @@ namespace hgl::devil
     void HashData::Unlink(Entry *e,size_t idx)
     {
         // 摘桶链（头插链，可能命中桶头，否则沿链找前驱）
+        // B1：前驱判据必须是"节点->hash_next==idx+1"（指向目标），而非"节点==目标"。
+        // 旧写法令循环停在目标自身，前驱指针从未改写，死槽残留链中，
+        // 后续 Lookup 走到该槽即断链，桶内其后的键全部漏检。
+        // D10：链上成环时以 count+1 上限截断，防死循环。
         const size_t b=e->hash&(bucket_cap-1);
         if(buckets[b]==idx+1)buckets[b]=e->hash_next;
         else
         {
             size_t j=buckets[b];
-            while(j!=0&&j-1!=idx){Entry *p=Slot(j-1);if(!p)break;j=p->hash_next;}
-            if(j!=0){Entry *p=Slot(j-1);if(p)p->hash_next=e->hash_next;}
+            size_t guard=count+1;
+            while(j!=0&&guard!=0)
+            {
+                --guard;
+                Entry *p=Slot(j-1);
+                if(!p)break;
+                if(p->hash_next==idx+1){p->hash_next=e->hash_next;break;}
+                j=p->hash_next;
+            }
         }
         // 摘插入序链
         if(e->order_prev!=NIL){Entry *p=Slot(e->order_prev);if(p)p->order_next=e->order_next;}else order_head=e->order_next;

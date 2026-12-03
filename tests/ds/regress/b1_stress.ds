@@ -1,0 +1,25 @@
+// @expect-return 0
+// Review B1 压力固化：交错删除/重插迫使桶链前序频繁改写（含死槽回收再入链），
+// 任何 unlink 断链缺陷都会表现为漏检/错值/长度不符，返回 bad 计数。
+// 注：同一函数内各循环使用不同循环变量名（Devil 局部名按函数作用域查重）。
+package demo;
+public int main(){
+    map<int,int> m;
+    for(int i = 0; i < 1000; i = i + 1){ m.set(i, i + 7); }
+    // 删除 [0,500) 的偶数键（250 个）
+    for(int a = 0; a < 500; a = a + 2){ m.remove(a); }
+    // 重插新键 1000+{0,3,...,498}（167 个），复用刚释放的空闲槽
+    for(int b = 0; b < 500; b = b + 3){ m.set(b + 1000, b); }
+    // 删除 [500,1000) 全部键（500 个）
+    for(int c = 500; c < 1000; c = c + 1){ m.remove(c); }
+    if(m.length() != 417){ return -1000 - m.length(); }
+    int bad = 0;
+    // 存活的奇数小数键：值与可见性
+    for(int p = 1; p < 500; p = p + 2){ if(!m.has(p) || m.get(p) != p + 7){ bad = bad + 1; } }
+    // 新插入键
+    for(int q = 0; q < 500; q = q + 3){ if(!m.has(q + 1000) || m.get(q + 1000) != q){ bad = bad + 1; } }
+    // 已删键必须不可见
+    for(int r = 0; r < 500; r = r + 2){ if(m.has(r)){ bad = bad + 1; } }
+    for(int s = 500; s < 1000; s = s + 1){ if(m.has(s)){ bad = bad + 1; } }
+    return bad;
+}
