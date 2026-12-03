@@ -1,0 +1,11 @@
+// @expect-return 2
+// @known-fail C2
+// Review C2(High)：跨包访问容器全局（a::m[1]）时元素类型信息丢失。
+package demo;
+import a;
+public int main(){
+    a::fill();
+    array<int> dummy;
+    int v = a::m[1];
+    return v;
+}

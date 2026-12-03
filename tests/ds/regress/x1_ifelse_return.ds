@@ -1,0 +1,9 @@
+// @expect-return 7
+// @known-fail X1
+// Review X1(Critical)：if/else 双分支 return，反序列化后跳转/返回补丁错误。
+// 对照（应正常）：rvF 单分支形式见 session files。
+package demo;
+public int main(){
+    int u = 4000;
+    if(u > 1){ return 7; } else { return 1; }
+}

@@ -1,0 +1,37 @@
+// @expect-return 0
+// 冒烟用例：当前版本必须全绿（结构体、数组/映射批量字面量、foreach、字符串拼接、算术）。
+package demo;
+public native void print(string s);
+
+public struct Vec { int x; int y; }
+
+public int sumValues(map<int,int> m)
+{
+    int s = 0;
+    for (k, v: m) { s = s + v; }
+    return s;
+}
+
+public int main()
+{
+    Vec v = Vec(3, 4);
+    if (v.x + v.y != 7) { return 1; }
+
+    array<int> a = {1, 2, 4};
+    int s = 0;
+    for (x : a) { s = s + x; }
+    if (s != 7) { return 2; }
+
+    map<int,int> m = {{1,2},{2,3},{3,4}};
+    if (m.get(2, 0) != 3) { return 3; }
+    if (sumValues(m) != 9) { return 4; }
+
+    string s1 = "ab";
+    s1 = s1 + "cd";
+    if (s1 != "abcd") { return 5; }
+
+    if (1 + 2 * 3 != 7) { return 6; }
+
+    print("smoke ok");
+    return 0;
+}

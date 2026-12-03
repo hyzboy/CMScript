@@ -1,0 +1,4 @@
+// Review C2(High) 多文件用例 · 包 a：跨包容器全局变量写入方。
+package a;
+public map<int,int> m;
+public void fill(){ m.set(1, 2); m.set(2, 3); }

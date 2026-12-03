@@ -1,0 +1,7 @@
+// @expect-return 1
+// @known-fail C8
+// Review C8(Medium)：0x000000001 前导零解析错误（高位被污染）。
+package demo;
+public int main(){
+    return 0x000000001;
+}

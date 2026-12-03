@@ -1,0 +1,13 @@
+// @expect-return 1000
+// @known-fail B1
+// Review B1(High)：哈希桶删除时 unlink 错误，残留节点使 has() 漏检（期望 1000，实测约 978）。
+package demo;
+public int main(){
+    map<int,int> m;
+    for(int i = 0; i < 2000; i = i + 1){ m.set(i, i * 10); }
+    for(int j = 0; j < 2000; j = j + 2){ m.remove(j); }
+    if(m.length() != 1000){ return -1; }
+    int found = 0;
+    for(int k = 1; k < 2000; k = k + 2){ if(m.has(k)) found = found + 1; }
+    return found;
+}

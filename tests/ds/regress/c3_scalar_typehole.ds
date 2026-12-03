@@ -1,0 +1,9 @@
+// @expect-build-error "type"
+// @known-fail C3
+// Review C3(High)：int x = "s" 标量类型洞，编译期应报错（修复计划 t09 采用严格报错）。
+package demo;
+public int main(){
+    int x = "s";
+    array<int> a = {x};
+    return 1;
+}

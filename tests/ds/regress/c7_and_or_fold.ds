@@ -1,0 +1,10 @@
+// @expect-return 7
+// @known-fail C7
+// Review C7(Medium)：全局与局部 2 && 3 常量折叠结果不一致（应同为 1，相等返回 7）。
+package demo;
+public int g = 2 && 3;
+public int main(){
+    int l = 2 && 3;
+    if(l == g){ return 7; }
+    return l;
+}

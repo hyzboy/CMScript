@@ -1,0 +1,12 @@
+// @expect-return 3
+// @known-fail C1
+// Review C1(High)：map.keys() 返回 array<int> 在字节码层类型缺失，加载/验证失败。
+package demo;
+public int main(){
+    map<int,int> m;
+    m.set(1, 2);
+    m.set(2, 3);
+    int s = 0;
+    for(x : m.keys()){ s = s + x; }
+    return s;
+}

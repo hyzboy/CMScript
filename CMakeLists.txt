@@ -12,3 +12,4 @@ add_definitions(-DWASM_RUNTIME_API_EXTERN=)
 
 add_subdirectory(${CMSCRIPT_ROOT_SOURCE_PATH})
 add_subdirectory(examples)
+add_subdirectory(tests)
