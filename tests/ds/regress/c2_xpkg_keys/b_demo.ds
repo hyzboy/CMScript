@@ -1,0 +1,12 @@
+// @expect-return 38
+// Review C2(High) 配套：跨包 a::m 的 foreach（基址类型须经 LocalizeContainer 本地化），
+// 外加包 a 内 keys() 循环（多模块程序下 EnsureContainerRemap 需按各自 remap 表补映射）。
+package demo;
+import a;
+public int main(){
+    a::fill();
+    int s = 0;
+    for(k, v : a::m){ s = s + k * 10 + v; }
+    int nk = a::sumkeys();
+    return s + nk;
+}

@@ -1,4 +1,4 @@
-﻿#include "DevilBytecodeBuilder.h"
+#include "DevilBytecodeBuilder.h"
 #include "DevilNumber.h"
 #include "DevilFastPath.h"
 #include <hgl/devil/DevilModule.h>
@@ -212,6 +212,101 @@ namespace hgl::devil
         return t;
     }
 
+    // C1：keys()/SetKeys 的结果数组类型在构建期才 intern，晚于编译器 0b 阶段冻结的 remap 表。
+    // 此处沿用 0b 的结构去重语义（kind|enc(elem)|enc(key)|enc(value)，子类型先正向映射为全局）：
+    // 命中既有全局项则复用，否则追加到全局表尾部；remap 表同步扩容（中间空洞以 -1 填充）。返回全局 id。
+    int32_t BytecodeBuilder::EnsureContainerRemap(int32_t local_id)
+    {
+        if(local_id<0)return -1;
+        if(container_remap&&static_cast<size_t>(local_id)<container_remap->size())
+            return (*container_remap)[static_cast<size_t>(local_id)];
+        if(!host_module||!bytecode_module||!container_remap)return local_id;   // 旧引擎路径无 remap，直传
+        const ContainerTypeDef *d=host_module->GetScriptContainer(local_id);
+        if(!d)return -1;
+        ContainerTypeDef def=*d;
+        auto rt=[&](TypeRef &t)->bool
+        {
+            if(t.IsStruct()&&struct_remap&&t.struct_id>=0
+               &&static_cast<size_t>(t.struct_id)<struct_remap->size())
+                t.struct_id=(*struct_remap)[static_cast<size_t>(t.struct_id)];
+            if(t.IsContainer()&&t.container_id>=0)
+            {
+                const int32_t g=EnsureContainerRemap(t.container_id);   // 嵌套容器先补
+                if(g<0)return false;
+                t.container_id=g;
+            }
+            return true;
+        };
+        if(!rt(def.elem)||!rt(def.key)||!rt(def.value))return -1;
+        auto enc=[](const TypeRef &t)
+        {return std::to_string(static_cast<int>(t.kind))+":"+std::to_string(t.struct_id)+":"+std::to_string(t.container_id);};
+        const std::string key=std::to_string(static_cast<int>(def.kind))+"|"+enc(def.elem)+"|"+enc(def.key)+"|"+enc(def.value);
+        auto &bc=bytecode_module->GetContainerTypes();
+        auto extend=[&](int32_t gid)
+        {
+            for(size_t j=container_remap->size();j<static_cast<size_t>(local_id);++j)container_remap->push_back(-1);
+            container_remap->push_back(gid);
+            return gid;
+        };
+        for(size_t i=0;i<bc.size();++i)
+        {
+            const ContainerTypeDef &c=bc[i];
+            if(std::to_string(static_cast<int>(c.kind))+"|"+enc(c.elem)+"|"+enc(c.key)+"|"+enc(c.value)==key)
+                return extend(static_cast<int32_t>(i));
+        }
+        bc.push_back(def);
+        return extend(static_cast<int32_t>(bc.size())-1);
+    }
+
+    // C2：跨包类型引用（globals[].type 里的 container_id）属全局 id 空间，而本模块局部 id 空间独立编号，
+    // 数值可撞车（ToLocalType 逆映射未命中会误命中同编号的局部类型）。此处保证全局容器类型在本模块
+    // 局部表中存在对应项：先逆查 remap；未命中则把全局 def 克隆进宿主模块表（子类型为原语/字符串直传，
+    // 嵌套容器递归本地化，跨包 struct 无映射时报明确错误）。返回局部 id。
+    int32_t BytecodeBuilder::LocalizeContainer(int32_t global_id)
+    {
+        if(global_id<0||!bytecode_module||!host_module||!container_remap)return -1;
+        for(size_t i=0;i<container_remap->size();++i)
+            if((*container_remap)[i]==global_id)return static_cast<int32_t>(i);
+        const ContainerTypeDef *gd=bytecode_module->GetContainerTypeById(global_id);
+        if(!gd){error="unknown global container type id";return -1;}
+        ContainerTypeDef def=*gd;
+        auto back=[&](TypeRef &t)->bool
+        {
+            if(t.IsStruct()&&t.struct_id>=0)
+            {
+                bool found=false;
+                if(struct_remap)
+                    for(size_t i=0;i<struct_remap->size();++i)
+                        if((*struct_remap)[i]==t.struct_id){t.struct_id=static_cast<int32_t>(i);found=true;break;}
+                if(!found){error="cross-package struct container element unsupported";return false;}
+            }
+            if(t.IsContainer()&&t.container_id>=0)
+            {
+                const int32_t l=LocalizeContainer(t.container_id);
+                if(l<0)return false;
+                t.container_id=l;
+            }
+            return true;
+        };
+        if(!back(def.elem)||!back(def.key)||!back(def.value))return -1;
+        const int32_t lid=host_module->InternContainer(def.kind,def.elem,def.key,def.value);
+        if(lid<0){error="failed to intern localized container type";return -1;}
+        EnsureContainerRemap(lid);   // 新建局部项时补映射；既有项应已指向 global_id
+        return lid;
+    }
+
+    // C2：跨包 TypeRef 本地化统一入口。
+    TypeRef BytecodeBuilder::LocalizeType(TypeRef t)
+    {
+        if(t.IsContainer()&&t.container_id>=0)
+        {
+            const int32_t l=LocalizeContainer(t.container_id);
+            if(l>=0)t.container_id=l;
+            return t;
+        }
+        return ToLocalType(t);
+    }
+
     // F3：范围 for 的循环变量声明。局部是函数作用域的，同名变量复用既有槽位（新类型仅在旧类型未知时采纳），
     // 类型冲突则报错；形参槽位不允许被循环变量覆盖。
     bool BytecodeBuilder::DeclareLoopVar(const std::string &name,TypeRef type,int32_t &out_local)
@@ -253,7 +348,7 @@ namespace hgl::devil
             const int32_t g=ResolveGlobal(gpkg,base);
             if(g<0){error="unknown container base: "+base;return false;}
             load_op=OpCode::LoadGlobal; load_arg=g;
-            ct=ToLocalType(bytecode_module->GetGlobals()[static_cast<size_t>(g)].type);
+            ct=LocalizeType(bytecode_module->GetGlobals()[static_cast<size_t>(g)].type);
         }
         else
         {
@@ -266,7 +361,7 @@ namespace hgl::devil
         return true;
     }
 
-    TypeRef BytecodeBuilder::InferType(const Expr *expr) const
+    TypeRef BytecodeBuilder::InferType(const Expr *expr)
     {
         const TypeRef unknown;
         if(!expr) return unknown;
@@ -281,7 +376,7 @@ namespace hgl::devil
                 std::string gpkg=id->GetPackage();
                 if(gpkg.empty()&&host_module) gpkg=host_module->GetPackageName();
                 const int32_t g=ResolveGlobal(gpkg,id->GetName());
-                if(g>=0) return ToLocalType(bytecode_module->GetGlobals()[static_cast<size_t>(g)].type);
+                if(g>=0) return LocalizeType(bytecode_module->GetGlobals()[static_cast<size_t>(g)].type);
             }
             return unknown;
         }
@@ -348,7 +443,7 @@ namespace hgl::devil
             else if(qualify_calls&&bytecode_module)
             {
                 const int32_t g=ResolveGlobal(host_module?host_module->GetPackageName():"",base);
-                if(g>=0) bt=ToLocalType(bytecode_module->GetGlobals()[static_cast<size_t>(g)].type);
+                if(g>=0) bt=LocalizeType(bytecode_module->GetGlobals()[static_cast<size_t>(g)].type);
             }
             if(!bt.IsContainer()||!host_module) return unknown;
             const ContainerTypeDef *d=host_module->GetScriptContainer(bt.container_id);
@@ -427,7 +522,7 @@ namespace hgl::devil
             {
                 if(kind==ContainerKind::Array){error="array has no keys() method";return false;}
                 const TypeRef et=(kind==ContainerKind::Map)?def.key:def.elem;
-                const int32_t acid=MapContainerId(host_module->InternContainer(ContainerKind::Array,et));
+                const int32_t acid=EnsureContainerRemap(host_module->InternContainer(ContainerKind::Array,et));
                 Emit(func,kind==ContainerKind::Map?OpCode::MapKeys:OpCode::SetKeys,acid);
             }
             return true;

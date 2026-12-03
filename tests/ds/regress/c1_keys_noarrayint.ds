@@ -1,6 +1,6 @@
 // @expect-return 3
-// @known-fail C1
-// Review C1(High)：map.keys() 返回 array<int> 在字节码层类型缺失，加载/验证失败。
+// Review C1(High, 已修复)：keys() 结果 array<int> 在构建期晚于 remap 冻结才 intern，
+// 操作数落到无效 id。现由 EnsureContainerRemap 按结构去重补写全局表与 remap 映射。
 package demo;
 public int main(){
     map<int,int> m;

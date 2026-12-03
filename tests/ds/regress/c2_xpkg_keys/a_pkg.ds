@@ -1,0 +1,5 @@
+﻿// Review C2 配套用例 · 包 a：跨包容器类型的全局写入方 + 包内 keys() 循环。
+package a;
+public map<int,int> m;
+public void fill(){ m.set(1, 2); m.set(2, 3); }
+public int sumkeys(){ int n=0; for(x : m.keys()){ n = n + x; } return n; }

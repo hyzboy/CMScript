@@ -46,7 +46,8 @@ namespace hgl::devil
         // S3：模块局部 struct_id → 全程序全局 struct_id 重映射表（编译器收集期建立）。
         const std::vector<int32_t> *struct_remap=nullptr;
         // C3：模块局部 container_id → 全程序全局 container_id 重映射表。
-        const std::vector<int32_t> *container_remap=nullptr;
+        // C1/C2：构建期可能追加条目（晚 intern 的 keys() 结果数组、跨包容器类型本地化），故为非 const。
+        std::vector<int32_t> *container_remap=nullptr;
 
         int32_t AddLocal(const std::string &name);
         int32_t AddLocal(const std::string &name,TypeRef type);
@@ -55,8 +56,14 @@ namespace hgl::devil
         int32_t MapContainerId(int32_t local_id) const;
         // C3：把全局 id 空间的类型逆映射回模块局部 id 空间（供类型推断/检查一致比较）。
         TypeRef ToLocalType(TypeRef t) const;
+        // C1：构建期晚 intern 的容器类型补齐 remap（沿用 0b 结构去重语义），返回全局 id。
+        int32_t EnsureContainerRemap(int32_t local_id);
+        // C2：全局 container_id → 本模块局部 id（必要时克隆进宿主表）；失败置 error 返回 -1。
+        int32_t LocalizeContainer(int32_t global_id);
+        // C2：跨包类型引用本地化（容器走 LocalizeContainer，结构走 ToLocalType）。
+        TypeRef LocalizeType(TypeRef t);
         // C3：轻量类型推断（局部 id 空间）；无法确定时返回 Void 哨兵，检查处跳过而非误报。
-        TypeRef InferType(const Expr *expr) const;
+        TypeRef InferType(const Expr *expr);
         // C3：解析容器方法/下标的基址（局部或全局），输出加载操作码与操作数、局部容器类型。
         bool LookupContainerBase(const std::string &base,const std::string &pkg,
                                  OpCode &load_op,int32_t &load_arg,TypeRef &ct);
@@ -90,7 +97,7 @@ namespace hgl::devil
         void SetQualifyCalls(bool value){qualify_calls=value;}
         void SetNativeNames(const ankerl::unordered_dense::set<std::string> *names){native_names=names;}
         void SetStructIdRemap(const std::vector<int32_t> *remap){struct_remap=remap;}
-        void SetContainerIdRemap(const std::vector<int32_t> *remap){container_remap=remap;}
+        void SetContainerIdRemap(std::vector<int32_t> *remap){container_remap=remap;}
         const std::string &GetError() const{return error;}
 
         bool BuildFunction(const Func *func,BytecodeFunction &out_func);
