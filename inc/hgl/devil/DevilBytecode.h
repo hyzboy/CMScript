@@ -338,9 +338,9 @@ namespace hgl::devil
         bool BindNativeMap(const std::string &qualified_name,FuncMap *map);
         FuncMap *GetNativeBinding(const std::string &qualified_name) const;
 
-        // S5：注册宿主 native 结构体。若同名 StructDef 已存在（脚本声明），就地改写为 Native
-        // 布局（保持 struct_id 不变，使已编译的 GetField/SetField 下标仍有效）；否则追加新 StructDef。
-        // 返回全局 struct_id；空名返回 -1。字段顺序须与脚本声明一致。
+        // S5：注册宿主 native 结构体。仅能绑定**脚本已声明**的同名 StructDef：就地改写为 Native
+        // 布局（保持 struct_id 不变，使已编译的 GetField/SetField 下标仍有效）；不追加新定义。
+        // 返回模块内 struct_id；空名或脚本未声明该结构体返回 -1。字段顺序须与脚本声明一致。
         int32_t BindNativeStruct(const std::string &qualified_name,NativeStructInfo info,bool is_public=false);
         const NativeStructInfo *GetNativeStructInfo(int32_t struct_id) const
         {

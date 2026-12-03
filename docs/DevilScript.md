@@ -66,6 +66,11 @@ int helper(int x) { return x * 2; }              // 仅本包可用
 
 > 刻意**不支持** `long`（避免与 `int`/`int64` 语义混淆）。
 
+**严格标量类型检查**：声明初始化、赋值、实参、return、全局初始化器在构建期做类型相容
+检查，不相容的标量组合 → 构建期错误（不做隐式收窄）；`bool` ↔ 数值族保留隐式互转。
+容器写入路径（`push`/`insert`/`set`/下标赋值/批量字面量/`get` 默认值）数值元素类型不符时
+由编译器**自动发射 Cast 收窄**；map **键侧不做转换**（保持哈希一致性）。
+
 ### 1.5 字面量
 
 - **无后缀十进制 / 十六进制整数 → `int`(32)**，溢出**直接拒绝**（如 `99999999999999999999`、`0x1FFFFFFFF` 报错）。
@@ -283,9 +288,11 @@ for(x : mk()) { }      // 可遍历对象是表达式（只求值一次）
   `foreach iterable is not a container: X`（不会静默产生零次迭代）。
 - **迭代期改写容器**：array 游标即下标，中途 `push` 会访问到新元素；map/set 删除当前条目属未定义行为，
   但保证安全收尾（序链断开即结束迭代，不崩溃、不死循环、不泄漏）。
+  哈希容器游标带**代际号**：槽位复用或表重建使旧代际失效 → 游标判废、迭代安全终止（不会误访复用槽）。
 - **`break` / `continue` / `return` 均可用**：`continue` 跳回游标推进点（故游标不会漏步）；
   从循环体内 `return` 由帧弹出规则释放隐藏局部与容器引用。
-- 实现：脱糖为两个隐藏局部（`$forit_N` 容器句柄、`$forcur_N` 的 `Int32` 游标，初值 `-1`）
+- 实现：脱糖为两个隐藏局部（`$forit_N` 容器句柄、`$forcur_N` 的 `Int64` 游标，初值 `-1`；
+  array 游标=下标，map/set 游标=`(generation<<32)|槽位` 打包值）
   + `IterNext` / `IterKey` 指令（见 §2）。反例：`for(x : 1)`、`for(k,v : s)`（set 二元）均构建期拒绝。
 
 **语义要点**：
@@ -309,6 +316,16 @@ for(x : mk()) { }      // 可遍历对象是表达式（只求值一次）
 
 **内存管理**：容器实例与 struct 共用实例堆 + 引用计数 + 宿主分配器（见 §4.5/§4.6）；
 插入转移入参引用、失败释放，删除/清空释放元素句柄，帧弹出即时回收。
+
+### 1.12 逻辑运算符与控制流补充
+
+- **`&&` / `||` 短路值语义**：表达式取值是**最后一个被求值操作数的原值**（非强制 bool）——
+  如 `2 && 3` → `3`、`0 || 5` → `5`；前端常量折叠与运行时求值共用同一套语义，
+  全局初始化器与函数体内的结果保证一致。作 `if`/`while`/`for` 条件时按真值判断使用。
+- **`switch`**：`case` 常量标签 + `default`；`break` 跳出 switch。
+  switch 体内的 `continue` 作用于**最近的外层循环**；无外层循环时写 `continue` → 编译错误
+  （不会误跳进 switch 尾部）。
+- **`break` / `continue` 在范围 for 中**：语义与普通循环一致；`continue` 跳回游标推进点，不漏步。
 
 ---
 
@@ -358,15 +375,16 @@ v4 为 `kind+struct_id`（无 container_id）；v3 仅 `kind`。
 | `MapLen` / `MapGet` / `MapGetDefault` / `MapSet` / `MapHas` / `MapRemove` / `MapClear` / `MapKeys` | map 长度/取值(带默认)/插入/存在/删除/清空/键快照 |
 | `SetLen` / `SetAdd` / `SetHas` / `SetRemove` / `SetClear` / `SetKeys` | set 长度/去重插入/存在/删除/清空/键快照 |
 
-迭代操作码（v6 新增，范围 for 专用；操作数一律是**局部变量下标**，`b` 为隐藏 `Int32` 游标，初值 `-1`）：
+迭代操作码（v6 新增，范围 for 专用；操作数一律是**局部变量下标**，`b` 为隐藏 `Int64` 游标，初值 `-1`）：
 
 |  opcode | 操作数 | 语义 |
 |------|------|------|
 | `IterNext` | a=容器局部, b=游标局部, c=值局部 | 游标前进一位；命中则把该条目**值**写入局部 `c`（array=`arr[i]`、map=value、set=key）并压入 `true`，否则压入 `false` 且游标不动（净 +1） |
 | `IterKey` | a=容器局部, b=游标局部 | 把游标当前条目的**键**压栈（array=下标、map=key、set=元素），供双变量 foreach（净 +1） |
 
-- array 的游标就是下标（`next = cur + 1`）；map/set 经 `HashData::FirstIndex()` / `NextIndex(cur)`
-  沿**插入序**链推进，故迭代次序 = 插入次序，与 `keys()`、宿主 `First()/Next()` 一致。
+- array 的游标就是下标（`next = cur + 1`）；map/set 经 `HashData::FirstCursor()` / `NextCursor(cur)`
+  沿**插入序**链推进（游标低 32 位为序链槽位、高 32 位为槽代际号，槽复用/重建即判旧游标失效），
+  故迭代次序 = 插入次序，与 `keys()`、宿主 `First()/Next()` 一致。
 - 容错：局部 `a` 不是容器 / 句柄为空 / 条目已失效 → 一律压 `false`（值压 `Void`），**不报运行时错误**，
   因此迭代期内删除当前条目也能安全收尾。仅局部下标越界才置 `error`。
 
@@ -379,7 +397,8 @@ v4 为 `kind+struct_id`（无 container_id）；v3 仅 `kind`。
   有符号溢出按二进制补码回绕——不产生未定义行为。
 - **窄 cast**（`(int8)x` / `(uint16)x` 等）截断**值**，但常量标签保持 `Int`/`UInt`
   不细分（序列化往返无损；见 `WriteValue` 不变量注释）。
-- **比较**：string ↔ 数值 → 运行时受控错误（不做隐式转换）；
+- **比较**：string ↔ 数值 → 运行时受控错误（不做隐式转换）；同为无符号的整数比较
+  （`uint` ↔ `uint64`）恒按**无符号**语义（与融合执行路径一致）；
   混合符号整数比较按 C 通常算术转换（如 `(int64)5 < UINT64_MAX` 为真）。
 - **常量折叠与运行时一致**：折叠与执行共用 `DevilSemantics.h` 同一套语义。
   有意分歧：全局初始化器中的除零在**构建期**报错（编译期折叠），运行时除零 → 0。
@@ -476,6 +495,9 @@ delete ctx;
 - 函数名一律用**限定名** `pkg::name`。
 - `Call` / `Start` 校验实参个数与函数签名一致，不符 → 受控错误。
 - **传参自动转换**：`Call` 的 `{...}` 可直接写原生字面量/变量——`AstValue` 提供 `bool`/`int`/`uint`/`int64`/`uint64`/`float`/`double`/`const char*`/`std::string` 隐式转换构造，故 `{1, 2}`、`{1, 2.5, "x"}` 均可，混合类型列表也支持；`Make*` 工厂等价可用。
+- **返回值所有权**：`Call`/`Start` 的结果为**移交语义**（内部 `StealLastResult` 摘走 `last_result`，
+  不再被后续执行覆盖/释放）；返回值若持有 struct/容器句柄，宿主用毕须调 `ctx->ReleaseValue(r)`
+  归还引用，否则实例堆泄漏。对称地，宿主放入的句柄按既有契约 retain/转移（`RetainVal`/`ReleaseVal` 公开）。
 
 ### 4.3 执行控制与状态（`DevilContext.h`）
 
@@ -671,9 +693,13 @@ native 调用 thunk 按平台**二选一**，两套 ABI 不可混用：
 
 双配置（Debug + Release）门禁：
 
-- `DevilCompilerTests`：1111 通过 / 0 失败。
+- `DevilCompilerTests`：1144 通过 / 0 失败（含恶意制品负例探针：序列化 `Verify` 补全、
+  DBCS 计数上限、null-VM `SaveState` 原子性、foreach 迭代期改写、重复 label 等）。
 - `DevilParserTests`：86 通过 / 0 失败。
-- 四个逐行基线一致：`DevilVM_Hello` / `DevilVM_Goto` / `DevilSyntaxTests` / `DevilBytecodeTests`。
+- `DevilBlobTests`：81 通过 / 0 失败（DBCS/DBCM 恶意制品：计数/索引上限、帧重叠、事务式回滚）。
+- `DevilDSTests`：37 用例（§9），review 回归项修复入册后全 PASS（无 XFAIL/XPASS 残留）。
+- `DevilBytecodeTests` / 四个逐行基线一致：`DevilVM_Hello` / `DevilVM_Goto` / `DevilSyntaxTests` / `DevilBytecodeTests`。
+- `DevilVM_Struct` 末尾断言 `live after main = 0`（实例堆无泄漏）。
 - 分离证明：`devilc` 编译样例 → `.dbc`；`DevilVMOnlyLoad`（仅链 `devil_vm`）加载运行返回正确结果。
 - 结构体可运行范例：`DevilVM_Struct`（`examples/struct_devilvm.cpp`）——演示构造/引用语义/身份比较/嵌套句柄/引用传参，以及宿主自动转换 `Call` 与 `DevilStructRef` 字段读取。
 - 容器可运行范例：
@@ -682,3 +708,32 @@ native 调用 thunk 按平台**二选一**，两套 ABI 不可混用：
   - `DevilVM_Set`（`examples/set_devilvm.cpp`）——add 去重、has/remove/clear/length、`keys()` 插入序快照、批量字面量、宿主 `DevilSetRef`。
 - 迭代可运行范例：`DevilVM_Foreach`（`examples/foreach_devilvm.cpp`）——map/set/array 范围 for（单/双变量）、插入序、迭代期内改写、`break`/`continue`、循环变量复用与遮蔽规则、struct 字段容器、宿主 `DevilMapRef` 枚举，并断言结束时实例堆 `live = 0`（无泄漏）。
 - 迭代格式往返：`devilc` 编译含 foreach / 批量字面量的 `.ds` → `.dbc`（DBCM v6），仅链 `devil_vm` 的 `DevilVMOnlyLoad` 加载执行，结果与内联编译一致（阶段11 样例 `main` = 7；foreach 综合样例 = 178；批量字面量 + 四形态 foreach 样例 = 126）。
+
+---
+
+## 9. 测试套件（`tests/`）
+
+脚本层用例统一放 `tests/ds/`（纯 `.ds` 文件，**不在 C++ 内硬编码脚本**），由 `DevilDSTests`
+驱动（源文件 `tests/DevilDSTests.cpp`，公共断言/指令设施在 `tests/DevilTestKit.h`）。
+宿主 API / 恶意制品 / 只有 C++ 可达的路径仍留在 `DevilCompilerTests`、`DevilBlobTests` 内。
+
+**指令格式**：写在文件首部注释行（`// @xxx`），harness 据此选择验证流水线：
+
+| 指令 | 含义 |
+|------|------|
+| `// @expect-parse` | 只需语法层通过（解析测试） |
+| `// @expect-reject "子串"` | 语法层必须拒绝，诊断含该子串 |
+| `// @expect-build-error "子串"` | 编译/构建期报错，诊断文本匹配子串 |
+| `// @expect-runtime-error "子串"` | 构建成功，但运行触发受控运行时错误 |
+| `// @expect-return N` | `main` 必须返回 N |
+| `// @known-fail ID` | 已知缺陷挂起：不通过记 XFAIL（套件仍绿）；修复合入后翻转为 PASS 并**删除该标记**（残留 XPASS 会被报告） |
+
+**目录职责**：
+
+- `tests/ds/features/` —— 特性覆盖：types / literals / containers / struct / foreach / string / native / control。
+- `tests/ds/edge/` —— 易错写法固化：合法程序的边界行为（溢出、移位掩码、除零、遮蔽、重名等）钉死为断言。
+- `tests/ds/regress/` —— review 问题清单回归用例（X1/B1/C1-C10/D 系复现）；对应修复提交时翻转 `@known-fail`。
+- `tests/ds/samples/` —— 与 examples 共用的样例脚本。
+
+> 注意：带指令的 `.ds` 必须存为 **UTF-8 无 BOM**——BOM 会挡住首行 `//` 指令解析，导致指令被静默跳过。
+> 无指令的文件按“编译成功 + `main` 可运行”处理。
