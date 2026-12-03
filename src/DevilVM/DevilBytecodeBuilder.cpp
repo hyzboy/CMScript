@@ -51,6 +51,41 @@ namespace hgl::devil
         {
             return IsNumericType(want)&&IsNumericType(got)&&!(want==got);
         }
+        // C5：表达式树中是否引用了指定名字的标识符（含成员/字段基名与赋值名）。
+        bool ExprRefsIdent(const Expr *e,const std::string &name)
+        {
+            if(!e) return false;
+            if(const auto *id=dynamic_cast<const IdentifierExpr*>(e)) return id->GetName()==name;
+            if(const auto *u=dynamic_cast<const UnaryExpr*>(e)) return ExprRefsIdent(u->GetExpr(),name);
+            if(const auto *b=dynamic_cast<const BinaryExpr*>(e)) return ExprRefsIdent(b->GetLeft(),name)||ExprRefsIdent(b->GetRight(),name);
+            if(const auto *a=dynamic_cast<const AssignExpr*>(e)) return a->GetName()==name||ExprRefsIdent(a->GetValue(),name);
+            if(const auto *c=dynamic_cast<const CastExpr*>(e)) return ExprRefsIdent(c->GetValue(),name);
+            if(const auto *cl=dynamic_cast<const CallExpr*>(e))
+            {
+                for(const auto &x:cl->GetArgs()) if(ExprRefsIdent(x.get(),name)) return true;
+                return false;
+            }
+            if(const auto *m=dynamic_cast<const MemberExpr*>(e)) return m->GetBase()==name;
+            if(const auto *fa=dynamic_cast<const FieldAssignExpr*>(e)) return fa->GetBase()==name||ExprRefsIdent(fa->GetValue(),name);
+            if(const auto *si=dynamic_cast<const StructInitExpr*>(e))
+            {
+                for(const auto &x:si->GetArgs()) if(ExprRefsIdent(x.get(),name)) return true;
+                return false;
+            }
+            if(const auto *ci=dynamic_cast<const ContainerInitExpr*>(e))
+            {
+                for(const auto &x:ci->GetArgs()) if(ExprRefsIdent(x.get(),name)) return true;
+                return false;
+            }
+            if(const auto *bi=dynamic_cast<const BraceInitExpr*>(e))
+            {
+                for(const auto &p:bi->GetElems()) if(ExprRefsIdent(p.a.get(),name)||ExprRefsIdent(p.b.get(),name)) return true;
+                return false;
+            }
+            if(const auto *ix=dynamic_cast<const IndexExpr*>(e)) return ExprRefsIdent(ix->GetBase(),name)||ExprRefsIdent(ix->GetIndex(),name);
+            if(const auto *ia=dynamic_cast<const IndexAssignExpr*>(e)) return ExprRefsIdent(ia->GetBase(),name)||ExprRefsIdent(ia->GetIndex(),name)||ExprRefsIdent(ia->GetValue(),name);
+            return false; // Literal/EnumValue 等叶子无子引用
+        }
         TypeRef PromoteNumeric(TypeRef a,TypeRef b)
         {
             if(a.kind==TokenType::Double||b.kind==TokenType::Double) return TypeRef(TokenType::Double);
@@ -1184,6 +1219,23 @@ namespace hgl::devil
                 error="duplicate local: "+var->GetName();
                 return false;
             }
+            // C5：自初始化禁止——初始化式引用了尚未绑定的同名标识符即自引用；
+            // 若存在同名全局绑定则按合法读取（遮蔽全局）放行。
+            if(var->HasInit())
+            {
+                bool gbound=false;
+                if(bytecode_module)
+                {
+                    std::string gpkg;
+                    if(host_module) gpkg=host_module->GetPackageName();
+                    gbound=ResolveGlobal(gpkg,var->GetName())>=0;
+                }
+                if(!gbound && ExprRefsIdent(var->GetInit(),var->GetName()))
+                {
+                    error="self-reference in initializer: "+var->GetName();
+                    return false;
+                }
+            }
             const TypeRef vt=var->GetType();
             if(var->HasInit()&&!TypesAssignable(vt,InferType(var->GetInit())))
             {
@@ -1317,13 +1369,24 @@ namespace hgl::devil
 
         if(const auto *cont=dynamic_cast<const ContinueStmt *>(stmt))
         {
-            if(loop_stack.empty() || !loop_stack.back().allow_continue)
+            // C6：continue 跳出最近的循环——switch 上下文（allow_continue=false）
+            // 只是屏障而非目标，须向更外层查找首个允许 continue 的循环。
+            int target=-1;
+            for(int i=static_cast<int>(loop_stack.size())-1;i>=0;--i)
+            {
+                if(loop_stack[static_cast<size_t>(i)].allow_continue)
+                {
+                    target=i;
+                    break;
+                }
+            }
+            if(target<0)
             {
                 error="continue used outside loop";
                 return false;
             }
             const size_t jump_index=Emit(func,OpCode::Jump,-1);
-            loop_stack.back().continues.push_back(jump_index);
+            loop_stack[static_cast<size_t>(target)].continues.push_back(jump_index);
             return true;
         }
 

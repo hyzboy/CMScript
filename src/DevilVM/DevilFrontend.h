@@ -12,6 +12,7 @@
 #include <hgl/devil/DevilModule.h>
 #include <hgl/log/Log.h>
 
+#include <deque>
 #include <memory>
 #include <string>
 #include <unordered_set>
@@ -50,6 +51,11 @@ namespace hgl::devil
         // `>>`/`>>>` 拆成独立 GT；多余 GT 暂存 pending_gt，由 DevilLexWrapped 补发。
         int generic_depth=0;
         int pending_gt=0;
+        // C9：词法前瞻规则“容器关键字+`<`”会把 `if (set < 3)` 之类表达式误判为
+        // KW_ARRAY/KW_MAP/KW_SET。DevilLexWrapped 额外预读 1-2 个 token 判型：
+        // `X < 类型token` 保留关键字，否则降级为 IDENT；预读多余 token 暂存队列按序补发。
+        // 仅在正式解析阶段维护（预扫描直接调用 devil_lex，不经包装器）。
+        std::deque<DevilParser::symbol_type> lex_queue; // symbol_type 不可拷贝，vector 扩容不兼容
         std::unordered_set<std::string> enum_names;
         std::unordered_set<std::string> struct_names;
         std::string heredoc_buf;

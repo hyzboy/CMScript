@@ -1,8 +1,8 @@
 // @expect-return 2
-// @known-fail C9
 // Review C9(Low)：词法器把 `set`/`map`/`array` 标识符后跟 < 误判为
 // 关键字+泛型尖括号（DevilLexer.l:187-189 的 set[ \t]*/"<" 模式），
-// 导致 `int set = 5; if (set < 3)` 语法错误。修复后本用例应 PASS。
+// 导致 `int set = 5; if (set < 3)` 语法错误。已修复(t10)：DevilLexWrapped 按 token 上下文
+// 将非类型位置的 KW_ARRAY/KW_MAP/KW_SET 降级为 IDENT，无需改动 .l 重新生成词法器。
 package demo;
 
 public int main()

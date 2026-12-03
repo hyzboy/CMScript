@@ -1,6 +1,5 @@
 // @expect-return 5
-// @known-fail C6
-// Review C6(Medium)：switch 内 continue 错误地作用于 switch（应作用于外层循环），2+3=5。
+// Review C6(Medium)：switch 内 continue 曾错误作用于 switch，应作用于外层循环，2+3=5。已修复(t10)。
 package demo;
 public int main(){
     array<int> a = {1,2,3};

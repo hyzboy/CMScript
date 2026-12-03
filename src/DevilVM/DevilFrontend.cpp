@@ -1243,6 +1243,9 @@ namespace hgl::devil
         const char *p=text.c_str();
         if(p[0]=='0' && (p[1]=='x'||p[1]=='X'))
             p+=2;
+        // C8：位数检查前剥离前导零（0x000000001 与 1 等值，不应按 9 位拒绝）
+        while(*p=='0' && p[1]!='\0')
+            ++p;
         uint64_t uv=0;
         if(strlen(p)>8 || !hgl::xtou(p,uv))
         {
@@ -1362,16 +1365,80 @@ namespace hgl::devil
 
     // ── 入口 ──────────────────────────────────────────────────────────
 
+    namespace {
+        using SK=DevilParser::symbol_kind::symbol_kind_type;
+
+        // C9：类型起始 token：标量类型关键字、结构体/枚举类型名、容器关键字（嵌套泛型）
+        bool DevilIsTypeStart(SK k)
+        {
+            switch(k)
+            {
+                case SK::S_KW_BOOL: case SK::S_KW_STRING:
+                case SK::S_KW_INT: case SK::S_KW_UINT:
+                case SK::S_KW_INT8: case SK::S_KW_UINT8:
+                case SK::S_KW_INT16: case SK::S_KW_UINT16:
+                case SK::S_KW_INT64: case SK::S_KW_UINT64:
+                case SK::S_KW_FLOAT: case SK::S_KW_DOUBLE:
+                case SK::S_KW_VOID: case SK::S_STRUCTTYPE:
+                case SK::S_ENUMTYPE: case SK::S_KW_ARRAY:
+                case SK::S_KW_MAP: case SK::S_KW_SET:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        // symbol_type 不可拷贝赋值，统一经函数返回按值移动传递
+        DevilParser::symbol_type DevilNextRaw(void *yyscanner,DevilParseDriver *drv)
+        {
+            if(drv->pending_gt>0)
+            {
+                drv->pending_gt--;
+                return DevilParser::make_GT(drv->TokLoc());
+            }
+            return devil_lex(yyscanner,drv);
+        }
+    }
+
     // C3：词法包装器。泛型闭合 `>>`/`>>>` 被 devil_lex 拆成首个 GT + pending_gt 个
     // 待补发 GT；本包装器在后续调用优先补发，使嵌套泛型 array<array<int>> 正确闭合。
+    // C9：KW_ARRAY/KW_MAP/KW_SET（前瞻 `<` 触发）再预读 `<` 及其后 1 个 token 判型：
+    // `<` 后紧跟类型起始 token 则保留关键字（泛型），否则降级为 IDENT，修复
+    // `if (set < 3)` 类表达式误判。预读的 token 经 lex_queue 按序补发。
     DevilParser::symbol_type DevilLexWrapped(void *yyscanner,DevilParseDriver *drv)
     {
-        if(drv->pending_gt>0)
+        if(!drv->lex_queue.empty())
         {
-            drv->pending_gt--;
-            return DevilParser::make_GT(drv->TokLoc());
+            DevilParser::symbol_type sym=std::move(drv->lex_queue.back());
+            drv->lex_queue.pop_back();
+            return sym;
         }
-        return devil_lex(yyscanner,drv);
+        DevilParser::symbol_type sym=DevilNextRaw(yyscanner,drv);
+        SK k=sym.kind();
+        if(k==SK::S_KW_ARRAY||k==SK::S_KW_MAP||k==SK::S_KW_SET)
+        {
+            DevilParser::symbol_type t2=DevilNextRaw(yyscanner,drv);
+            bool is_type=false;
+            if(t2.kind()==SK::S_LT)
+            {
+                DevilParser::symbol_type t3=DevilNextRaw(yyscanner,drv);
+                is_type=DevilIsTypeStart(t3.kind());
+                drv->lex_queue.push_back(std::move(t3));
+            }
+            // `<` 后非 LT（<=/<< 等）只可能是表达式位置，保持 is_type=false
+            // symbol_type 不支持赋值（含移动赋值），统一按值构造后入队补发
+            const char *word=(k==SK::S_KW_ARRAY)?"array":
+                             (k==SK::S_KW_MAP)?"map":"set";
+            DevilParser::symbol_type head=is_type
+                ?std::move(sym)
+                :DevilParser::make_IDENT(std::string(word),drv->TokLoc());
+            drv->lex_queue.push_back(std::move(t2));
+            drv->lex_queue.push_back(std::move(head));
+            DevilParser::symbol_type ret=std::move(drv->lex_queue.back());
+            drv->lex_queue.pop_back();
+            return ret;
+        }
+        return sym;
     }
 
     bool ParseScript(Module *module,const char *source,int source_length,std::string *error_out)
@@ -1412,6 +1479,7 @@ namespace hgl::devil
         drv.lex_col=1;
         drv.generic_depth=0;
         drv.pending_gt=0;
+        drv.lex_queue.clear();
         drv.heredoc_buf.clear();
 
         if(devil_lex_init(&scanner)!=0)

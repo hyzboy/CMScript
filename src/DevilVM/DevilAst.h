@@ -205,6 +205,7 @@ namespace hgl::devil
     public:
         explicit BraceInitExpr(std::vector<BracePair> e):elems(std::move(e)){}
         std::vector<BracePair> TakeElems(){return std::move(elems);}
+        const std::vector<BracePair> &GetElems() const{return elems;}
     };
 
     // C3：容器构造 array<T>(n) 定长零初始化 / array<T>{…} 聚合；F1 扩展到

@@ -1,6 +1,5 @@
 // @expect-build-error "self"
-// @known-fail C5
-// Review C5(Medium)：int x = x + 1 自初始化应编译报错，目前静默通过。
+// Review C5(Medium)：int x = x + 1 自初始化应编译报错。已修复(t10)：构建期声明前引用自检。
 package demo;
 public int main(){
     int x = x + 1;

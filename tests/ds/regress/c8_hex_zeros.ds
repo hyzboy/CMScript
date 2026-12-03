@@ -1,6 +1,5 @@
 // @expect-return 1
-// @known-fail C8
-// Review C8(Medium)：0x000000001 前导零解析错误（高位被污染）。
+// Review C8(Medium)：0x000000001 前导零曾触发 8 位长度误判。已修复(t10)：先剥离前导零再判长度。
 package demo;
 public int main(){
     return 0x000000001;
