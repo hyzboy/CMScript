@@ -1,7 +1,7 @@
 // @expect-return 7
-// @known-fail X1
-// Review X1(Critical)：if/else 双分支 return，反序列化后跳转/返回补丁错误。
-// 对照（应正常）：rvF 单分支形式见 session files。
+// Review X1(Critical)：if/else 双分支 return，then 尾部合并 Jump 目标停在函数末尾之外，
+// 反序列化自检判定 jump target out of range。修复：builder 末尾补 void 落点指令。
+// 对照（单分支形式）：rvF 见 session files。
 package demo;
 public int main(){
     int u = 4000;

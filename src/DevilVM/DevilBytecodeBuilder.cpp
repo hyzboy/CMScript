@@ -1536,6 +1536,48 @@ namespace hgl::devil
             out_func.code[p.index].a=static_cast<int32_t>(it->second);
         }
 
+        // X1：若 if/else 两分支都以 return 收尾（或 goto 标签恰在函数末尾），合并 Jump 的
+        // 目标会停在 code.size() 处；而上方末尾守卫因末条已是 Ret 不再补落点，序列化自检
+        // 判定 "jump target out of range"（运行时因该跳转不可达而不暴露）。
+        // 修复：存在指向末尾锚点的跳转时，补 PushConst(void)+Ret 落点，
+        // 语义与"落到函数末尾隐式返回"完全一致。
+        {
+            const int32_t end_anchor=static_cast<int32_t>(out_func.code.size());
+            bool anchor_referenced=false;
+            for(const Instruction &ins:out_func.code)
+            {
+                switch(ins.op)
+                {
+                    case OpCode::Jump:
+                    case OpCode::JumpIfFalse:
+                        if(ins.a==end_anchor) anchor_referenced=true;
+                        break;
+                    case OpCode::JumpIfLocalGeConst:
+                    case OpCode::JumpIfLocalGtConst:
+                    case OpCode::JumpIfLocalLeConst:
+                    case OpCode::JumpIfLocalLtConst:
+                    case OpCode::JumpIfLocalEqConst:
+                    case OpCode::JumpIfLocalNeConst:
+                    case OpCode::JumpIfLocalGeLocal:
+                    case OpCode::JumpIfLocalGtLocal:
+                    case OpCode::JumpIfLocalLeLocal:
+                    case OpCode::JumpIfLocalLtLocal:
+                    case OpCode::JumpIfLocalEqLocal:
+                    case OpCode::JumpIfLocalNeLocal:
+                        if(ins.c==end_anchor) anchor_referenced=true;
+                        break;
+                    default: break;
+                }
+                if(anchor_referenced) break;
+            }
+            if(anchor_referenced)
+            {
+                const int32_t idx=AddConst(out_func,AstValue::MakeVoid());
+                Emit(out_func,OpCode::PushConst,idx);
+                Emit(out_func,OpCode::Ret);
+            }
+        }
+
         out_func.local_count=static_cast<int32_t>(locals.size());
         out_func.param_count=static_cast<int32_t>(params.size());
 

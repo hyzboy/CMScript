@@ -507,6 +507,7 @@ namespace hgl::devil
     {
         //X6：解析到临时模块，全部成功且 Verify 通过后才提交；
         //任何失败原模块（含宿主 native/全局绑定）原样保留。
+        last_error="invalid bytecode stream";   // 诊断默认值；Verify 失败时在下方覆盖
         BytecodeModule tmp;
         try
         {
@@ -795,16 +796,24 @@ namespace hgl::devil
             }
 
             if(offset!=data.size())   // 尾部多余字节视为损坏
+            {
+                last_error="invalid bytecode stream: trailing bytes";
                 return false;
+            }
 
             std::string verr;
             if(!tmp.Verify(verr))
+            {
+                last_error=verr;
                 return false;
+            }
         }
         catch(...)
         {
+            last_error="deserialize exception (bad_alloc/length_error)";
             return false;   //X6：bad_alloc/length_error 等兜底，保证 bool 契约（原模块不变）
         }
+        last_error.clear();
 
         //X6：提交——逐成员 swap 容器（拷贝/移动已禁用）；host_module 留在原模块。
         //tmp 析构时释放被替换的旧 native 绑定（FuncMap 所有权）。

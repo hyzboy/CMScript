@@ -1,7 +1,9 @@
 // devilc —— DevilScript 命令行编译器（阶段11）：.ds 源文件 → .dbc（DBCM v6）字节码。
 // 仅链接 devil_compiler（PUBLIC 依赖 devil_vm），不依赖示例框架。
-// 用法: devilc [-o output.dbc] input.ds [input2.ds ...]
+// 用法: devilc [-o output.dbc] [-d] [-r] input.ds [input2.ds ...]
 // 多个输入文件链接为同一程序（跨包 import）；缺省输出为首个输入改扩展名 .dbc。
+// -d 反汇编：把每个函数体打印到 stdout（诊断跳转/补丁类问题）。
+// -r 往返自检：Serialize → Verify → Deserialize → Verify，失败时打印 Verify 诊断。
 #include <hgl/devil/DevilCompiler.h>
 #include "DevilNumber.h"
 #include <cstdint>
@@ -15,7 +17,7 @@ namespace
 {
     void PrintUsage()
     {
-        std::printf("usage: devilc [-o output.dbc] input.ds [input2.ds ...]\n");
+        std::printf("usage: devilc [-o output.dbc] [-d] [-r] input.ds [input2.ds ...]\n");
     }
 
     std::string DefaultOutputPath(const std::string &input)
@@ -54,12 +56,18 @@ int main(int argc,char **argv)
 {
     std::string output;
     std::vector<std::string> inputs;
+    bool disasm=false;
+    bool roundtrip=false;
 
     for(int i=1;i<argc;++i)
     {
         const std::string arg=argv[i];
         if(arg=="-o" && i+1<argc)
             output=argv[++i];
+        else if(arg=="-d")
+            disasm=true;
+        else if(arg=="-r")
+            roundtrip=true;
         else if(arg=="-h" || arg=="--help")
         {
             PrintUsage();
@@ -109,6 +117,31 @@ int main(int argc,char **argv)
         return 1;
     }
     PrintDiagnostics(compiler);   // 成功时仅可能剩 warning
+
+    if(disasm)
+        std::printf("%s",hgl::devil::DisassembleModule(program.bytecode).c_str());
+
+    if(roundtrip)
+    {
+        std::vector<uint8_t> rt;
+        std::string rerr;
+        if(!program.Serialize(rt))
+            rerr="serialize failed";
+        else
+        {
+            hgl::devil::Program p2;
+            if(!p2.Deserialize(rt))
+                rerr=p2.bytecode.GetLastError();
+            else if(!p2.bytecode.Verify(rerr))
+                rerr="re-verify failed: "+rerr;
+        }
+        if(!rerr.empty())
+        {
+            std::fprintf(stderr,"devilc: roundtrip failed: %s\n",rerr.c_str());
+            return 2;
+        }
+        std::printf("devilc: roundtrip ok\n");
+    }
 
     std::vector<uint8_t> bytes;
     if(!program.Serialize(bytes))

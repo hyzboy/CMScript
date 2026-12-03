@@ -274,6 +274,9 @@ namespace hgl::devil
         // S5：宿主 native 结构体注册表 struct_id → 布局/释放回调（加载时为空，宿主 BindNativeStruct 填充）。
         ankerl::unordered_dense::map<int32_t,NativeStructInfo> native_structs;
 
+        // 诊断：最近一次 Deserialize 失败原因（成功时清空；提交失败的原模块不受影响）。
+        std::string last_error;
+
     public:
         void SetHostModule(Module *module){host_module=module;}
         Module *GetHostModule() const{return host_module;}
@@ -350,6 +353,9 @@ namespace hgl::devil
 
         bool Serialize(std::vector<uint8_t> &out_data) const;
         bool Deserialize(const std::vector<uint8_t> &data);
+        // 最近一次 Deserialize 失败原因（含内部 Verify 诊断）；成功为空串。
+        const std::string &GetLastError() const{return last_error;}
+
 
         // 程序指纹：确定性序列化字节的 FNV1a64（阶段10 状态一致性校验）。
         // 序列化失败返回 0；同一份字节码经加载/再序列化指纹不变。
