@@ -239,6 +239,31 @@ namespace hgl::devil
             }
         }
 
+        // D6：DBCM 常量/全局初值/枚举值中 struct/容器句柄必须为 null（0）。
+        // 运行期句柄只在进程内 SaveState/LoadState 流中合法；磁盘制品携带非零句柄
+        // 即视为句柄走私（恢复后可与堆记录别名），一律拒绝。
+        bool ReadValueNullHandle(const std::vector<uint8_t> &data,size_t &offset,AstValue &out_value)
+        {
+            if(!ReadValue(data,offset,out_value))
+                return false;
+            switch(out_value.type)
+            {
+                case TokenType::Struct:
+                    if(out_value.ToStructHandle()!=0)
+                        return false;
+                    break;
+                case TokenType::Array:
+                case TokenType::Map:
+                case TokenType::Set:
+                    if(out_value.ToContainerHandle()!=0)
+                        return false;
+                    break;
+                default:
+                    break;
+            }
+            return true;
+        }
+
     }//namespace bytecode_io
 
     using namespace bytecode_io;   // 模块序列化沿用非限定名调用这些原语
@@ -291,7 +316,7 @@ namespace hgl::devil
             for(uint32_t c=0;c<const_count;++c)
             {
                 AstValue v;
-                if(!ReadValue(data,offset,v))
+                if(!ReadValueNullHandle(data,offset,v))   // D6：常量句柄 null-only
                     return false;
                 func.constants.push_back(std::move(v));
             }
@@ -642,7 +667,7 @@ namespace hgl::devil
                     return false;
                 if(!ReadType(data,offset,g.type,version))
                     return false;
-                if(!ReadValue(data,offset,g.init_value))
+                if(!ReadValueNullHandle(data,offset,g.init_value))   // D6：全局初值句柄 null-only
                     return false;
                 tmp.globals.push_back(std::move(g));
             }
@@ -675,7 +700,7 @@ namespace hgl::devil
                     if(!ReadString(data,offset,name))
                         return false;
                     AstValue v;
-                    if(!ReadValue(data,offset,v))
+                    if(!ReadValueNullHandle(data,offset,v))   // D6：枚举成员值句柄 null-only
                         return false;
                     e.members.emplace_back(std::move(name),std::move(v));
                 }
@@ -763,6 +788,19 @@ namespace hgl::devil
                     }
                     if(sd.qualified_name.empty())
                         return false;
+                    // D4：不可信制品的字段偏移/尺寸校验。Native 布局字段必须完整落在声明的
+                    // 结构尺寸内（运行期以 native_ptr+fd.offset 寻址，伪造 offset 即任意相对读写）；
+                    // Managed 布局运行期忽略 offset，但同样拒绝负值/超大值防溢出传播。
+                    if(sd.size<0 || sd.align<0)
+                        return false;
+                    for(const FieldDef &fd:sd.fields)
+                    {
+                        if(fd.offset<0 || fd.size<0 || fd.size>64)
+                            return false;
+                        if(sd.kind==StructDef::Kind::Native && sd.size>0
+                            && static_cast<int64_t>(fd.offset)+static_cast<int64_t>(fd.size)>sd.size)
+                            return false;
+                    }
                     tmp.structs.push_back(std::move(sd));
                 }
             }
@@ -815,18 +853,11 @@ namespace hgl::devil
         }
         last_error.clear();
 
-        //X6：提交——逐成员 swap 容器（拷贝/移动已禁用）；host_module 留在原模块。
+        //X6：提交——整体 swap（拷贝/移动已禁用）；host_module/last_error 留在原模块。
         //tmp 析构时释放被替换的旧 native 绑定（FuncMap 所有权）。
-        functions.swap(tmp.functions);
-        packages.swap(tmp.packages);
-        symbols.swap(tmp.symbols);
-        native_imports.swap(tmp.native_imports);
-        globals.swap(tmp.globals);
-        enums.swap(tmp.enums);
-        structs.swap(tmp.structs);
-        containers.swap(tmp.containers);
-        native_bindings.swap(tmp.native_bindings);
-        global_bindings.swap(tmp.global_bindings);
+        //D5：native_structs 一并换出——重加载后宿主须重新 BindNativeStruct，
+        //杜绝旧注册表按 struct_id 错位挂到新模块结构上（配合运行期以宿主布局为准的 D4 校验）。
+        SwapContents(tmp);
         return true;
     }
 

@@ -15,41 +15,45 @@ namespace hgl::devil
 
     bool VM::Load(const Program &prog)
     {
-        module_.Clear();
+        // D12：事务性加载——先在临时模块组装并校验，成功后整体交换提交。
+        // 任一步失败时 module_ 保持原状（不再先 Clear 后失败留下混合模块）。
+        BytecodeModule tmp;
 
         for(const auto &kv:prog.bytecode.GetFunctions())
         {
-            if(!module_.AddFunction(kv.second))
+            if(!tmp.AddFunction(kv.second))
             {
                 LogError("%s",("VM.Load: duplicate bytecode function '"+kv.first+"'").c_str());
                 return false;
             }
         }
 
-        module_.GetPackages()=prog.bytecode.GetPackages();
-        module_.GetSymbols()=prog.bytecode.GetSymbols();
-        module_.GetNativeImports()=prog.bytecode.GetNativeImports();
-        module_.GetGlobals()=prog.bytecode.GetGlobals();
-        module_.GetEnums()=prog.bytecode.GetEnums();
-        module_.GetStructs()=prog.bytecode.GetStructs();   // S1：结构体注册表（struct_id=下标），缺失会使 Verify 因悬空 struct_id 失败
-        module_.GetContainerTypes()=prog.bytecode.GetContainerTypes();   // C1/C4：容器注册表（container_id=下标），缺失会使 Verify 因悬空 container_id 失败
+        tmp.GetPackages()=prog.bytecode.GetPackages();
+        tmp.GetSymbols()=prog.bytecode.GetSymbols();
+        tmp.GetNativeImports()=prog.bytecode.GetNativeImports();
+        tmp.GetGlobals()=prog.bytecode.GetGlobals();
+        tmp.GetEnums()=prog.bytecode.GetEnums();
+        tmp.GetStructs()=prog.bytecode.GetStructs();   // S1：结构体注册表（struct_id=下标），缺失会使 Verify 因悬空 struct_id 失败
+        tmp.GetContainerTypes()=prog.bytecode.GetContainerTypes();   // C1/C4：容器注册表（container_id=下标），缺失会使 Verify 因悬空 container_id 失败
 
         std::string error;
-        if(!module_.Verify(error))
+        if(!tmp.Verify(error))
         {
             LogError("%s",("VM.Load: "+error).c_str());
             return false;
         }
 
-        for(const auto &kv:host_globals_)   // 重新应用宿主全局绑定（Clear 已清表；支持先 MapProperty 后 Load）
+        for(const auto &kv:host_globals_)   // 重新应用宿主全局绑定（支持先 MapProperty 后 Load）
         {
-            if(!HasGlobalDef(module_,kv.first))
+            if(!HasGlobalDef(tmp,kv.first))
             {
                 LogError("%s",("VM.Load: host-bound global not in program: '"+kv.first+"'").c_str());
                 return false;
             }
-            module_.BindGlobalAddress(kv.first,kv.second);
+            tmp.BindGlobalAddress(kv.first,kv.second);
         }
+
+        module_.SwapContents(tmp);   // tmp 携旧内容析构：释放旧 FuncMap，native 绑定/注册表随重载清空
         return true;
     }
 

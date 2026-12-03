@@ -1,10 +1,13 @@
 // DevilBlobTests —— t11：DBCS 状态 blob 解析加固回归（D1 计数预检 / D2 槽索引上限 / D3 事务化提交 / try-catch 兜底）。
+// t12 追加 I 组：DBCM 模块层加固（D4 字段偏移/尺寸校验 / D5 重载清空 native_structs /
+// D6 磁盘制品句柄 null-only / D12b VM::Load 事务式，坏制品不影响原模块）。
 // 手工构造恶意/畸形 blob 验证 BytecodeVM::LoadState 全部安全失败且不破坏现有状态；
 // 另含真实 SaveState→新 VM 往返、v2 兼容路径、以及 D3“失败后堆完好/成功后句柄可用”的事务性行为。
 // 配套脚本：tests/ds/blob/blob_state.ds（全局 map 由 EnsureGlobals 惰性分配 2 个 live 容器槽）。
 
 #include <hgl/devil/DevilModule.h>
 #include <hgl/devil/DevilBytecode.h>
+#include <hgl/devil/DevilRuntime.h>
 #include "DevilTestKit.h"
 #include "DevilBytecodeBuilder.h"
 #include "DevilFunc.h"
@@ -226,6 +229,79 @@ int main(int,char **)
               "restored handles readable (length)");
         Check(vm3.Execute("blob::bump",{}) && vm3.GetLastResult().ToInt()==3,
               "restored map writable (MoveFrom back-pointer fixup)");
+    }
+
+    // ── I：DBCM 模块层加固（t12：D4 字段布局 / D5 native 生命周期 / D6 句柄走私 / D12b 事务式）──
+    {
+        // D4：Native 结构字段越过声明尺寸 → 拒载（运行期以 native_ptr+offset 寻址，伪造即任意相对读写）
+        BytecodeModule m1;
+        StructDef sd;
+        sd.qualified_name="N";
+        sd.kind=StructDef::Kind::Native;
+        sd.size=4; sd.align=4;
+        FieldDef fd; fd.name="f"; fd.type=TokenType::Int; fd.offset=100; fd.size=4;
+        sd.fields.push_back(fd);
+        m1.GetStructs().push_back(sd);
+        std::vector<uint8_t> b1;
+        Check(m1.Serialize(b1),"D4 oversized-offset module serializes");
+        BytecodeModule r1;
+        Check(!r1.Deserialize(b1),"D4 native field beyond struct size rejected");
+
+        // D4b：负字段尺寸（Managed 也拒绝，防溢出传播）
+        BytecodeModule m2;
+        StructDef sd2; sd2.qualified_name="M"; sd2.size=8; sd2.align=4;
+        FieldDef fd2; fd2.name="f"; fd2.type=TokenType::Int; fd2.offset=0; fd2.size=-1;
+        sd2.fields.push_back(fd2);
+        m2.GetStructs().push_back(sd2);
+        std::vector<uint8_t> b2;
+        Check(m2.Serialize(b2),"D4b serializes");
+        BytecodeModule r2;
+        Check(!r2.Deserialize(b2),"D4b negative field size rejected");
+
+        // D6：磁盘制品携带非零 struct 句柄 → 拒载（句柄只在进程内 DBCS 流合法）
+        BytecodeModule m3;
+        GlobalDef g3; g3.qualified_name="gx"; g3.type=TokenType::Int;
+        g3.init_value=AstValue::MakeStruct(0x1ull<<32);
+        m3.GetGlobals().push_back(g3);
+        std::vector<uint8_t> b3;
+        Check(m3.Serialize(b3),"D6 serializes");
+        BytecodeModule r3;
+        Check(!r3.Deserialize(b3),"D6 smuggled struct handle rejected");
+
+        // D6b：非零容器句柄同样走私路径
+        BytecodeModule m4;
+        GlobalDef g4; g4.qualified_name="gy"; g4.type=TokenType::Int;
+        g4.init_value=AstValue::MakeMap(7);
+        m4.GetGlobals().push_back(g4);
+        std::vector<uint8_t> b4;
+        Check(m4.Serialize(b4),"D6b serializes");
+        BytecodeModule r4;
+        Check(!r4.Deserialize(b4),"D6b smuggled container handle rejected");
+
+        // D5：重载成功后 native_structs 必须清空（否则旧宿主布局与新模块错位 → 悬空指针）
+        BytecodeModule m5;
+        StructDef sd5; sd5.qualified_name="P"; sd5.kind=StructDef::Kind::Managed;
+        sd5.size=8; sd5.align=4;
+        FieldDef fd5; fd5.name="x"; fd5.type=TokenType::Int;
+        sd5.fields.push_back(fd5);
+        m5.GetStructs().push_back(sd5);
+        std::vector<uint8_t> b5; Check(m5.Serialize(b5),"D5 module serializes");
+        VM v5;
+        Check(v5.Load(b5),"D5 first load ok");
+        NativeStructInfo info; info.size=8; info.align=4; info.fields=sd5.fields;
+        int32_t nid=v5.GetBytecodeModule()->BindNativeStruct("P",info);
+        Check(nid>=0 && v5.GetBytecodeModule()->GetNativeStructInfo(nid)!=nullptr,
+              "D5 native struct bound before reload");
+        Check(v5.Load(b5),"D5 reload ok");
+        Check(v5.GetBytecodeModule()->GetNativeStructInfo(nid)==nullptr,
+              "D5 reload wipes native_structs (host must re-bind)");
+
+        // D12b：VM::Load(bytes) 事务式——坏制品加载失败后原模块完好
+        VM v6;
+        Check(v6.Load(b5),"D12b good module loaded");
+        Check(!v6.Load(b3),"D12b bad module load fails");
+        Check(v6.GetBytecodeModule()->FindStruct("P")!=nullptr,
+              "D12b module intact after failed load");
     }
 
     std::cout<<"DevilBlobTests: "<<g_pass<<" pass, "<<g_fail<<" fail"<<std::endl;

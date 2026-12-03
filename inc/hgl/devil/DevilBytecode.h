@@ -284,6 +284,10 @@ namespace hgl::devil
         bool AddFunction(BytecodeFunction func);
         BytecodeFunction *GetFunction(const std::string &name);
         void Clear();
+        // D12：事务性整体替换——交换全部段表/绑定（含 native_structs），host_module 与
+        // last_error 留在各自模块。VM::Load(Program) 先填充临时模块并校验，成功后原子提交；
+        // 被换出的旧内容随 other 析构释放（native_bindings 的 FuncMap 所有权）。
+        void SwapContents(BytecodeModule &other);
         BytecodeModule()=default;
         //X7：native_bindings 持裸指针所有权，拷贝会双重释放；移动同样禁用（Deserialize 以容器 swap 提交）。
         BytecodeModule(const BytecodeModule &)=delete;

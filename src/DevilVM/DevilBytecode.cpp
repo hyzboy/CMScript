@@ -214,11 +214,31 @@ namespace hgl::devil
         globals.clear();
         enums.clear();
         structs.clear();
+        containers.clear();          // D5：容器类型注册表同属模块内容，Clear 不得残留
+        native_structs.clear();      // D5：宿主 native 结构注册表按 struct_id 索引，残留会错位挂到新模块
     }
 
     BytecodeModule::~BytecodeModule()
     {
         Clear();
+    }
+
+    void BytecodeModule::SwapContents(BytecodeModule &other)
+    {
+        // D12：事务性整体替换（Deserialize 提交 / VM::Load 共用）。
+        // host_module 与 last_error 是各模块的本地状态，不参与交换；
+        // 被换出的旧内容由 other 的持有者负责释放（native_bindings 的 FuncMap 随析构 delete）。
+        functions.swap(other.functions);
+        packages.swap(other.packages);
+        symbols.swap(other.symbols);
+        native_imports.swap(other.native_imports);
+        globals.swap(other.globals);
+        enums.swap(other.enums);
+        structs.swap(other.structs);
+        containers.swap(other.containers);
+        native_bindings.swap(other.native_bindings);
+        global_bindings.swap(other.global_bindings);
+        native_structs.swap(other.native_structs);
     }
 
     bool BytecodeModule::BindNativeMap(const std::string &qualified_name,FuncMap *map)
@@ -2221,15 +2241,24 @@ namespace hgl::devil
                     return true;
                 }
                 // S5：Native 槽按宿主真实偏移读取标量字段（字段顺序须与脚本声明一致）。
+                // D4：布局以宿主注册的 NativeStructInfo 为准（文件侧 StructDef 仅作类型标识），
+                // 并校验 offset+size 落在宿主声明尺寸内——重加载伪造 offset 无法越权寻址。
                 {
-                    const StructDef *sd=module?module->GetStructById(ins.b):nullptr;
-                    if(!sd || ins.a<0 || static_cast<size_t>(ins.a)>=sd->fields.size())
+                    const NativeStructInfo *nsi=module?module->GetNativeStructInfo(ins.b):nullptr;
+                    if(!nsi || nsi->fields.empty() || ins.a<0 || static_cast<size_t>(ins.a)>=nsi->fields.size())
                     {
                         ReleaseVal(hv);
                         error="bytecode get field index out of range";
                         return false;
                     }
-                    const FieldDef &fd=sd->fields[static_cast<size_t>(ins.a)];
+                    const FieldDef &fd=nsi->fields[static_cast<size_t>(ins.a)];
+                    if(fd.offset<0 || fd.size<=0
+                        || static_cast<uint64_t>(fd.offset)+static_cast<uint64_t>(fd.size)>static_cast<uint64_t>(nsi->size))
+                    {
+                        ReleaseVal(hv);
+                        error="bytecode get field native offset out of range";
+                        return false;
+                    }
                     void *addr=static_cast<char *>(slot->native_ptr)+fd.offset;
                     AstValue fv;
                     if(!ReadHostGlobal(fd.type.kind,addr,fv))
@@ -2297,16 +2326,25 @@ namespace hgl::devil
                     return true;
                 }
                 // S5：Native 槽按宿主真实偏移写入标量字段。
+                // D4：同 GetField——布局以宿主 NativeStructInfo 为准并做尺寸边界校验。
                 {
-                    const StructDef *sd=module?module->GetStructById(ins.b):nullptr;
-                    if(!sd || ins.a<0 || static_cast<size_t>(ins.a)>=sd->fields.size())
+                    const NativeStructInfo *nsi=module?module->GetNativeStructInfo(ins.b):nullptr;
+                    if(!nsi || nsi->fields.empty() || ins.a<0 || static_cast<size_t>(ins.a)>=nsi->fields.size())
                     {
                         ReleaseVal(value);
                         ReleaseVal(hv);
                         error="bytecode set field index out of range";
                         return false;
                     }
-                    const FieldDef &fd=sd->fields[static_cast<size_t>(ins.a)];
+                    const FieldDef &fd=nsi->fields[static_cast<size_t>(ins.a)];
+                    if(fd.offset<0 || fd.size<=0
+                        || static_cast<uint64_t>(fd.offset)+static_cast<uint64_t>(fd.size)>static_cast<uint64_t>(nsi->size))
+                    {
+                        ReleaseVal(value);
+                        ReleaseVal(hv);
+                        error="bytecode set field native offset out of range";
+                        return false;
+                    }
                     void *addr=static_cast<char *>(slot->native_ptr)+fd.offset;
                     if(!WriteHostGlobal(fd.type.kind,addr,value))
                     {
@@ -3708,6 +3746,20 @@ namespace hgl::devil
                     return fail("function not found: "+name);
                 if(pc>=func->code.size() || base>new_stack.size())
                     return fail("frame pc/base out of range: "+name);
+                // D12：帧局部区 [base, base+local_count) 必须完整落在恢复栈内，且与前一帧
+                // （调用序=保存序，base 单调不减）不重叠——否则 Resume 后局部写跨帧别名。
+                if(func->local_count<0)
+                    return fail("frame negative local_count: "+name);
+                const uint64_t locals_end=base+static_cast<uint64_t>(func->local_count);
+                if(locals_end>new_stack.size())
+                    return fail("frame locals out of range: "+name);
+                if(!new_callstack.empty())
+                {
+                    const Frame &prev=new_callstack.back();
+                    const uint64_t prev_end=prev.base+static_cast<uint64_t>(prev.func->local_count);
+                    if(prev_end>base)
+                        return fail("frame overlap: "+name);
+                }
                 new_callstack.push_back(Frame{func,static_cast<size_t>(pc),static_cast<size_t>(base)});
             }
 
