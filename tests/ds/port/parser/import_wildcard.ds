@@ -1,0 +1,2 @@
+// @expect-reject
+package test; import other.*; int main(){ return 0; }

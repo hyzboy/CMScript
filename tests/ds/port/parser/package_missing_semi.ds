@@ -1,0 +1,2 @@
+// @expect-reject
+package test int main(){ return 0; }

@@ -1,0 +1,2 @@
+// @expect-reject
+package test; native int f(); native int f(); int main(){ return 0; }

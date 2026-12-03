@@ -7,6 +7,8 @@
 //                                   默认流程强制 Serialize→Deserialize→Verify 往返（X1 教训）
 //   @expect-build-error "substr"    期望编译失败且诊断信息含 substr
 //   @expect-runtime-error "substr"  期望执行失败且 vm 错误信息含 substr
+//   @expect-parse                   仅要求解析/编译通过（不执行；Parser 驱动使用）
+//   @expect-reject                  仅要求解析拒绝（不校验消息；Parser 驱动使用）
 //   @entry pkg::func                覆盖入口（默认 demo::main）
 //   @known-fail <ID>                预期失败 XFAIL：套件仍绿；修复后若意外通过报 XPASS（提醒摘除标记）
 //   @host-bind                      需要宿主函数（print 默认已绑定，此标记为语义声明）
@@ -63,6 +65,8 @@ namespace deviltest
         long long expected = 0;
         std::string build_err;      // 非空 = 期望编译失败且含此子串
         std::string runtime_err;    // 非空 = 期望运行失败且含此子串
+        bool parse_only = false;    // @expect-parse
+        bool reject = false;        // @expect-reject
         std::string known_fail;     // 非空 = XFAIL 标记（记录发现 ID）
         bool host_bind = false;
         std::string entry = "demo::main";
@@ -103,6 +107,14 @@ namespace deviltest
             {
                 std::istringstream vs(body.substr(11));
                 if(!(vs >> d.known_fail)) { error = "@known-fail needs an ID"; return false; }
+            }
+            else if(body.rfind("@expect-parse", 0) == 0)
+            {
+                d.parse_only = true;
+            }
+            else if(body.rfind("@expect-reject", 0) == 0)
+            {
+                d.reject = true;
             }
             else if(body.rfind("@host-bind", 0) == 0)
             {

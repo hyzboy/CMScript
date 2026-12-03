@@ -1,0 +1,3 @@
+// @expect-reject
+package test;
+enum E{A,B}; int main(){ return 0; }

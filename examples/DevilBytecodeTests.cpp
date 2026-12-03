@@ -1,33 +1,34 @@
-﻿#include <hgl/devil/DevilModule.h>
+// DevilBytecodeTests —— BytecodeBuilder 手工构码 + 反汇编冒烟。
+// 脚本已迁出至 tests/ds/port/bytecode_module.ds（t02）。
+
+#include <hgl/devil/DevilModule.h>
 #include <hgl/devil/DevilBytecode.h>
+#include "DevilTestKit.h"
 #include "DevilBytecodeBuilder.h"
 #include "DevilFunc.h"
 #include <iostream>
+#include <string>
+
+#ifndef DEVIL_DS_DIR
+#define DEVIL_DS_DIR "../tests/ds"
+#endif
 
 using namespace hgl::devil;
 
 int main(int,char **)
 {
+    std::string script;
+    if(!deviltest::ReadFileToString(deviltest::fs::path(DEVIL_DS_DIR)/"port"/"bytecode_module.ds",script))
+    {
+        std::cout<<"bytecode test: cannot load port/bytecode_module.ds"<<std::endl;
+        return -1;
+    }
+
     Module module;
     BytecodeModule bc_module;
     BytecodeBuilder builder(&module,&bc_module);
 
-    const char *script=
-        "package demo; "
-        "int main() { "
-        "int a=1; int b=2; "
-        "if(a<b){ b=b+1; } else { b=b-1; } "
-        "return add(a,b); "
-        "} "
-        "int looptest() { "
-        "int x=0; "
-        "do { x=x+1; } while(x<3); "
-        "switch(x){ case 3: x=7; break; default: x=9; } "
-        "return x; "
-        "} "
-        "int add(int x,int y){ return x+y; }";
-
-    if(!module.AddScript(script,-1))
+    if(!module.AddScript(script.c_str(),-1))
     {
         std::cout<<"bytecode test: AddScript failed"<<std::endl;
         return -1;

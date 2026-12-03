@@ -1,0 +1,2 @@
+// @expect-return 9
+package test; int main(){ return test::helper(); } int helper(){ return 9; }

@@ -1,0 +1,3 @@
+// @expect-reject
+package test;
+const int A=1; int main(){ return 0; }

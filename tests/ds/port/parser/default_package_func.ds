@@ -1,0 +1,2 @@
+// @expect-return 6
+package test; int main(){ return 6; }

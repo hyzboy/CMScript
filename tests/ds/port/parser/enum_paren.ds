@@ -1,0 +1,2 @@
+// @expect-return 9
+package test; int main(){ enum E:int{A=9}; return (E.A); }

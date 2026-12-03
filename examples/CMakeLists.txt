@@ -26,6 +26,12 @@ cm_example_project("" DevilBytecodeTests DevilBytecodeTests.cpp)
 cm_example_project("" DevilParserTests DevilParserTests.cpp)
 cm_example_project("" DevilCompilerTests DevilCompilerTests.cpp)
 
+# 测试脚本已迁出至 ../tests/ds/port/（t02 起），exe 经 DEVIL_DS_DIR 编译期定位、复用 DevilTestKit 加载。
+foreach(t DevilSyntaxTests DevilParserTests DevilBytecodeTests DevilCompilerTests)
+    target_compile_definitions(${t} PRIVATE DEVIL_DS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../tests/ds")
+    target_include_directories(${t} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../tests")
+endforeach()
+
 # 阶段11：devil_vm 独立链接证明 —— 只链接运行时库 devil_vm（不链接 CMScript/devil_compiler）。
 if(TARGET devil_vm)
     cm_example_project_base(

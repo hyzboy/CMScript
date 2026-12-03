@@ -1,0 +1,3 @@
+// @expect-return 0
+package test;
+int main(){ string s="a\nb\tc\\d\"e\x41"; return 0; }

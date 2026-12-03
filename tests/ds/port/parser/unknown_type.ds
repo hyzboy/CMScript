@@ -1,0 +1,3 @@
+// @expect-reject
+package test;
+long main(){ return 0; }

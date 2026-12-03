@@ -1,0 +1,2 @@
+// @expect-return 2
+package a.b.c; int main(){ return 2; }

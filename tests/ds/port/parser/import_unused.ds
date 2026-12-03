@@ -1,0 +1,2 @@
+// @expect-return 0
+package test; import other.pkg; int main(){ return 0; }

@@ -1,0 +1,3 @@
+// @expect-reject
+package test;
+enum E:float{A}; int main(){ return 0; }

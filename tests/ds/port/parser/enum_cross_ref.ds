@@ -1,0 +1,3 @@
+// @expect-return 5
+package test;
+enum A:int{X=5}; enum B:int{Y=A.X}; int main(){ return B.Y; }

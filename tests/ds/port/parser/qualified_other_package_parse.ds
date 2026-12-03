@@ -1,0 +1,2 @@
+// @expect-parse
+package test; int main(){ return other::f(); } int f(){ return 0; }

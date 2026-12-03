@@ -1,0 +1,5 @@
+// @expect-return 3
+package test;
+// line comment
+int main(){ /* block
+comment */ return 3; }

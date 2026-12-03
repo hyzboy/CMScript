@@ -1,0 +1,3 @@
+// @expect-reject
+package test;
+int main(){ string s="abc; return 0; }

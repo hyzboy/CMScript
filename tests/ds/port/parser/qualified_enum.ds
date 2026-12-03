@@ -1,0 +1,2 @@
+// @expect-return 7
+package test; enum E:int{A=7}; int main(){ return test::E.A; }

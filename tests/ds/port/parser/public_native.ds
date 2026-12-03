@@ -1,0 +1,2 @@
+// @expect-return 0
+package test; public native int print_int(int x); int main(){ print_int(1); return 0; }

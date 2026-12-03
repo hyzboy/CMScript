@@ -1,0 +1,2 @@
+// @expect-reject
+int main(){ return 0; } package test;

@@ -1,0 +1,3 @@
+// @expect-return 65
+package test;
+int main(){ return 'A'; }

@@ -1,0 +1,3 @@
+// @expect-return 0
+package test;
+enum E:uint{A=4000000000,B}; int main(){ return 0; }

@@ -1,0 +1,3 @@
+// @expect-return 10
+package test;
+int main(){ return '\n'; }

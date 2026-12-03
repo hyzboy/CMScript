@@ -1,0 +1,2 @@
+// @expect-reject
+import other; package test; int main(){ return 0; }
