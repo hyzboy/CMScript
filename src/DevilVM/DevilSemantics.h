@@ -303,6 +303,24 @@ namespace hgl::devil
             }
         }
 
+        //A1：UInt 参与时按 C 通常算术转换走无符号域（Int 按位型转 UInt，-1<1u 为假）；
+        //旧实现一律 ToInt，>INT_MAX 的 uint 被误判为负数（4000000000u>1 误为 false）。
+        if(lhs.type==TokenType::UInt || rhs.type==TokenType::UInt)
+        {
+            const unsigned ua=lhs.ToUInt();
+            const unsigned ub=rhs.ToUInt();
+            switch(op)
+            {
+                case OpCode::Eq: return AstValue::MakeBool(ua==ub);
+                case OpCode::Ne: return AstValue::MakeBool(ua!=ub);
+                case OpCode::Lt: return AstValue::MakeBool(ua<ub);
+                case OpCode::Le: return AstValue::MakeBool(ua<=ub);
+                case OpCode::Gt: return AstValue::MakeBool(ua>ub);
+                case OpCode::Ge: return AstValue::MakeBool(ua>=ub);
+                default: return AstValue::MakeBool(false);
+            }
+        }
+
         const int ia=lhs.ToInt();
         const int ib=rhs.ToInt();
         switch(op)

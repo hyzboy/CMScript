@@ -1548,7 +1548,13 @@ namespace hgl::devil
                         default: return FSlot{0.0,TokenType::Int};
                     }
                 };
-                //镜像 CompareValues（子集内无 64 位/String）：Double>Float>Int32（有符号）域。
+                //镜像 CompareValues（子集内无 64 位/String）：Double>Float>UInt>Int32 域。
+                const auto to_u32=[&](TokenType t,double v)->uint32_t
+                {
+                    if(t==TokenType::UInt||t==TokenType::UInt8||t==TokenType::UInt16)
+                        return static_cast<uint32_t>(v);
+                    return static_cast<uint32_t>(static_cast<int32_t>(v));
+                };
                 const auto compare=[&](TokenType lt,double lv,TokenType rt,double rv,OpCode op)->bool
                 {
                     if(lt==TokenType::Double||rt==TokenType::Double)
@@ -1578,6 +1584,21 @@ namespace hgl::devil
                             default: return false;
                         }
                     }
+                    if(lt==TokenType::UInt||rt==TokenType::UInt)
+                    {
+                        //A1：UInt 参与按无符号域（与通用 CompareValues/融合跳转统一，按 C 通常算术转换）
+                        const uint32_t ua=to_u32(lt,lv),ub=to_u32(rt,rv);
+                        switch(op)
+                        {
+                            case OpCode::Eq: return ua==ub;
+                            case OpCode::Ne: return ua!=ub;
+                            case OpCode::Lt: return ua<ub;
+                            case OpCode::Le: return ua<=ub;
+                            case OpCode::Gt: return ua>ub;
+                            case OpCode::Ge: return ua>=ub;
+                            default: return false;
+                        }
+                    }
                     const int32_t ia=to_int(lt,lv),ib=to_int(rt,rv);
                     switch(op)
                     {
@@ -1590,10 +1611,9 @@ namespace hgl::devil
                         default: return false;
                     }
                 };
-                //镜像通用「融合跳转」JumpIfLocal* 的非 64 位/String 分支：直接按 ToDouble 比较。
-                //注意：这与栈式比较（CompareValues，32 位 UInt 按有符号 ToInt）不同——通用路径
-                //本身对 UInt 的两处比较语义不一致，此处忠实镜像各自行为，不做「统一」。
-                //子集内无 Int64/UInt64/String（args_ok 与常量白名单已排除），故融合跳转恒走 double
+                //镜像通用「融合跳转」JumpIfLocal* 的非 64 位/String 分支：UInt 参与走无符号域（to_u32），
+                //其余按 ToDouble 比较。A1 已统一栈式（CompareValues）与融合路径语义：UInt 参与恒为 C 无符号比较。
+                //子集内无 Int64/UInt64/String（args_ok 与常量白名单已排除），故非 UInt 融合跳转恒走 double
                 //域；存储不变量保证 FSlot.v≡ToDouble()，直接比较 v 即等价通用 lv<rv。
                 const auto jump_cmp=[](double lv,double rv,OpCode op)->bool
                 {
@@ -1950,7 +1970,13 @@ namespace hgl::devil
                                 default: break;
                             }
                             const FSlot lhs=fstack[index];
-                            if(jump_cmp(lhs.v,rhs.v,cmp))
+                            //A1：UInt 参与走无符号域（镜像通用融合跳转的 UInt 分支；
+                            //uint32 ≤ 4294967295 在 double 中精确表示，复用 jump_cmp 安全）
+                            const bool taken=(lhs.t==TokenType::UInt||rhs.t==TokenType::UInt)
+                                ? jump_cmp(static_cast<double>(to_u32(lhs.t,lhs.v)),
+                                           static_cast<double>(to_u32(rhs.t,rhs.v)),cmp)
+                                : jump_cmp(lhs.v,rhs.v,cmp);
+                            if(taken)
                                 frame.pc=static_cast<size_t>(ins.c);
                             break;
                         }
@@ -3054,6 +3080,23 @@ namespace hgl::devil
                     if(!error.empty())
                         return false;
                     cond=cv.ToBool();
+                }
+                else if(lhs.type==TokenType::UInt || rhs.type==TokenType::UInt)
+                {
+                    //A1：与 CompareValues 对齐——UInt 参与按 C 无符号域比较；
+                    //旧实现走 ToDouble，与栈式比较的有符号 ToInt 语义不一致。
+                    const unsigned ua=lhs.ToUInt();
+                    const unsigned ub=rhs.ToUInt();
+                    switch(ins.op)
+                    {
+                        case OpCode::JumpIfLocalGeConst: case OpCode::JumpIfLocalGeLocal: cond=ua>=ub; break;
+                        case OpCode::JumpIfLocalGtConst: case OpCode::JumpIfLocalGtLocal: cond=ua>ub; break;
+                        case OpCode::JumpIfLocalLeConst: case OpCode::JumpIfLocalLeLocal: cond=ua<=ub; break;
+                        case OpCode::JumpIfLocalLtConst: case OpCode::JumpIfLocalLtLocal: cond=ua<ub; break;
+                        case OpCode::JumpIfLocalEqConst: case OpCode::JumpIfLocalEqLocal: cond=ua==ub; break;
+                        case OpCode::JumpIfLocalNeConst: case OpCode::JumpIfLocalNeLocal: cond=ua!=ub; break;
+                        default: break;
+                    }
                 }
                 else
                 {

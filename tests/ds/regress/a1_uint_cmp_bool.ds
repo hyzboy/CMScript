@@ -1,6 +1,6 @@
 // @expect-return 7
-// @known-fail A1
-// Review A1(High)：uint 与 int 字面量比较按有符号回绕（4000000000u > 1 误为 false）。
+// Review A1(High，已修复)：uint 与 int 比较按 C 通常算术转换走无符号域，
+// 4000000000u > 1 为 true（旧实现 ToInt 回绕误为 false）。
 package demo;
 public int main(){
     uint u = (uint)4000000000L;

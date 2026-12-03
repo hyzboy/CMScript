@@ -2128,21 +2128,29 @@ int main()
             {-1.0f},
             [](const AstValue &v){ return v.type==TokenType::Bool && v.ToBool()==false; });
 
-        // (4a) 栈式比较：32 位 UInt 按有符号 ToInt 回绕（CompareValues）：4000000000u<1u → true。
-        //      旧 fast_float 无标签 double 栈得 false（0.0f），新路径镜像 CompareValues 得 1.0f。
+        // (4a) 栈式比较：A1 修复后 UInt 参与按 C 无符号域（CompareValues）：4000000000u<1u → false。
+        //      旧行为按有符号 ToInt 回绕误得 true；fast_float 与通用路径已统一为无符号语义。
         //      a<b 作为返回值子表达式 → 栈式 Lt（非融合跳转）；+0.0f 引入 Float 常量确保走 fast_float。
-        check("uint stack signed compare",
+        check("uint stack unsigned compare",
             "package app; public float f(uint a,uint b){ return (float)(a<b)+0.0f; }",
             "package app; public float f(uint a,uint b){ string s=\"u\"; return (float)(a<b)+0.0f; }",
             {4000000000u,1u},
-            [](const AstValue &v){ return v.type==TokenType::Float && v.ToFloat()==1.0f; });
+            [](const AstValue &v){ return v.type==TokenType::Float && v.ToFloat()==0.0f; });
 
-        // (4b) 融合跳转：通用 JumpIfLocal* 非 64 位/String 分支按 ToDouble 比较（与栈式不一致，
-        //      系通用路径既有行为）：4000000000u<1u → false → 0.0f。fast_float 须忠实镜像此 double 域。
-        check("uint fused-jump double compare",
+        // (4b) 融合跳转：A1 后与栈式一致——UInt 参与按无符号域比较：4000000000u<1u → false → 0.0f。
+        //      旧通用路径此处按 ToDouble 恰好同值，但混合符号 Int 参与时与栈式不一致，现已统一。
+        check("uint fused-jump unsigned compare",
             "package app; public float f(uint a,uint b){ if(a<b){ return 1.0f; } return 0.0f; }",
             "package app; public float f(uint a,uint b){ string s=\"u\"; if(a<b){ return 1.0f; } return 0.0f; }",
             {4000000000u,1u},
+            [](const AstValue &v){ return v.type==TokenType::Float && v.ToFloat()==0.0f; });
+
+        // (4c) A1 混合符号：int 与 uint 比较按 C 规则提升为 UInt → -1<1u 为 false
+        //      （旧栈式按有符号回绕、旧融合按 double 各得 true/false 不一致，现统一为 false）。
+        check("int/uint mixed unsigned compare",
+            "package app; public float f(int a,uint b){ return (float)(a<b)+0.0f; }",
+            "package app; public float f(int a,uint b){ string s=\"u\"; return (float)(a<b)+0.0f; }",
+            {-1,1u},
             [](const AstValue &v){ return v.type==TokenType::Float && v.ToFloat()==0.0f; });
 
         // (5) 整数取负溢出回绕：-INT_MIN → INT_MIN（旧 double 取负得 +2147483648）
