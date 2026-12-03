@@ -23,11 +23,12 @@ cm_example_project("" DevilVM_Set set_devilvm.cpp)
 cm_example_project("" DevilVM_Foreach foreach_devilvm.cpp)
 cm_example_project("" DevilSyntaxTests DevilSyntaxTests.cpp)
 cm_example_project("" DevilBytecodeTests DevilBytecodeTests.cpp)
+cm_example_project("" DevilBlobTests DevilBlobTests.cpp)
 cm_example_project("" DevilParserTests DevilParserTests.cpp)
 cm_example_project("" DevilCompilerTests DevilCompilerTests.cpp)
 
 # 测试/样例脚本已迁出至 ../tests/ds/（t02/t03 起），exe 经 DEVIL_DS_DIR 编译期定位、复用 DevilTestKit 加载。
-foreach(t DevilSyntaxTests DevilParserTests DevilBytecodeTests DevilCompilerTests
+foreach(t DevilSyntaxTests DevilParserTests DevilBytecodeTests DevilBlobTests DevilCompilerTests
         DevilVM_Hello DevilVM_Goto DevilVM_Struct DevilVM_Array DevilVM_Map DevilVM_Set DevilVM_Foreach)
     target_compile_definitions(${t} PRIVATE DEVIL_DS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../tests/ds")
     target_include_directories(${t} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../tests")

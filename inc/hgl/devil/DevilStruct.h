@@ -161,6 +161,11 @@ namespace hgl::devil
         // C2：统一实例堆——Managed/原生 struct 槽 + Array/Map/Set 容器槽共用同一句柄空间。
         enum class SlotKind : uint8_t { Managed=0, Native=1, Array=2, Map=3, Set=4 };
 
+        // D2：DBCS blob 恢复的槽索引上限（防恶意 blob 触发 slots 无界 resize）。
+        // 槽表由 AcquireSlot 稠密增长（空闲链复用），合法存档的 index 恒 <= 历史峰值槽数，
+        // 4M 对脚本实例规模已是极大余量；超过即视为损坏数据。
+        static constexpr uint32_t kMaxRestoreSlot=1u<<22;
+
         struct Slot
         {
             uint32_t type_id=0;
@@ -196,6 +201,7 @@ namespace hgl::devil
         StructHeap &operator=(const StructHeap &)=delete;
 
         void SetAllocator(IStructAllocator *a){alloc=a;}   // 不接管所有权
+        IStructAllocator *GetAllocator() const{return alloc;}   // 外部分配器（null=内置 crt）
         void SetCapSlots(size_t cap){cap_slots=cap;}
         size_t GetCapSlots() const{return cap_slots;}
         size_t GetLiveCount() const{return live_count;}
@@ -222,6 +228,11 @@ namespace hgl::devil
                             int32_t field_count,const AstValue *fields);
         // 重建空闲表（所有非存活槽），供恢复后继续分配复用。
         void FinishRestore();
+        // D3（事务化恢复）：接管另一临时堆的全部槽。先销毁本堆旧实例，再搬移槽表/空闲表，
+        // 并把容器回指针（ArrayData/HashData 的 heap/alloc）修正到本堆。src 之后为空堆。
+        // 用法：LoadState 先把 blob 全部 Restore* 到临时堆，全部成功后一次性 MoveFrom，
+        // 中途任何失败都不影响本堆原有状态。
+        void MoveFrom(StructHeap &&src);
 
         // ── C2：容器实例（统一句柄空间；type_id=容器注册表 id）──
         uint64_t AllocArray(int32_t type_id);   // 空数组；失败/超限 0

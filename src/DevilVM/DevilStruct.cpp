@@ -55,6 +55,7 @@ namespace hgl::devil
                                     int32_t field_count,const AstValue *fields)
     {
         if(field_count<0||generation==0)return false;
+        if(index>=kMaxRestoreSlot)return false;   // D2：防恶意索引撑爆槽表
         if(live_count>=cap_slots)return false;
         if(index>=slots.size())slots.resize(static_cast<size_t>(index)+1);
         Slot &s=slots[index];
@@ -96,6 +97,36 @@ namespace hgl::devil
         free_list.clear();
         for(uint32_t i=0;i<slots.size();++i)
             if(!slots[i].live)free_list.push_back(i);
+    }
+
+    void StructHeap::MoveFrom(StructHeap &&src)
+    {
+        // D3：事务化接管。调用方已在临时堆上完成全部 Restore*（任何失败都不会走到这里），
+        // 此处销毁本堆旧实例并整体搬入新槽表；容器存储持 heap/alloc 回指针，必须逐槽修正。
+        // 分配器语义：外部分配器取本堆 alloc（调用方保证临时堆用同一分配器构建实例）；
+        // 双方均为内置 crt 时跨实例安全（CrtStructAllocator 统一走 malloc/free）。
+        ClearForRestore();
+        slots=std::move(src.slots);
+        free_list=std::move(src.free_list);
+        live_count=src.live_count;
+        src.live_count=0;
+        src.slots.clear();
+        src.free_list.clear();
+        for(uint32_t i=0;i<slots.size();++i)
+        {
+            Slot &s=slots[i];
+            if(!s.live||!s.container)continue;
+            if(s.kind==SlotKind::Array)
+            {
+                ArrayData *a=static_cast<ArrayData *>(s.container);
+                a->heap=this;a->alloc=Allocator();
+            }
+            else   // Map/Set
+            {
+                HashData *h=static_cast<HashData *>(s.container);
+                h->heap=this;h->alloc=Allocator();
+            }
+        }
     }
 
     uint32_t StructHeap::AcquireSlot()
@@ -757,6 +788,7 @@ namespace hgl::devil
     bool StructHeap::RestoreArray(uint32_t index,uint32_t generation,uint32_t type_id,uint32_t refcount,size_t count,const AstValue *elems)
     {
         if(generation==0)return false;
+        if(index>=kMaxRestoreSlot)return false;   // D2
         if(live_count>=cap_slots)return false;
         if(index>=slots.size())slots.resize(static_cast<size_t>(index)+1);
         Slot &s=slots[index];
@@ -785,6 +817,7 @@ namespace hgl::devil
     bool StructHeap::RestoreMap(uint32_t index,uint32_t generation,uint32_t type_id,uint32_t refcount,size_t n,const DevilKey *keys,const AstValue *vals)
     {
         if(generation==0)return false;
+        if(index>=kMaxRestoreSlot)return false;   // D2
         if(live_count>=cap_slots)return false;
         if(index>=slots.size())slots.resize(static_cast<size_t>(index)+1);
         Slot &s=slots[index];
@@ -803,6 +836,7 @@ namespace hgl::devil
     bool StructHeap::RestoreSet(uint32_t index,uint32_t generation,uint32_t type_id,uint32_t refcount,size_t n,const DevilKey *keys)
     {
         if(generation==0)return false;
+        if(index>=kMaxRestoreSlot)return false;   // D2
         if(live_count>=cap_slots)return false;
         if(index>=slots.size())slots.resize(static_cast<size_t>(index)+1);
         Slot &s=slots[index];

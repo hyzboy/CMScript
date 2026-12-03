@@ -1,0 +1,28 @@
+// t11 DevilBlobTests 配套脚本：全局 map 由 EnsureGlobals 惰性分配（2 个 live 容器槽），
+// 供 D3 事务化 LoadState 用例做“失败后堆仍可用 / 成功后句柄仍有效”的双向验证。
+// 仅供 DevilBlobTests.exe 加载（DevilDSTests 只扫 features/edge/regress，不受影响）。
+package blob;
+
+map<int, int> g1;
+map<int, int> g2;
+
+public int main()
+{
+    g1.set(1, 2);
+    g1.set(2, 3);
+    g2.set(5, 6);
+    if (g1.length() != 2) { return 1; }
+    if (g2.get(5, 0) != 6) { return 2; }
+    return 0;
+}
+
+public int check()
+{
+    return g1.length();
+}
+
+public int bump()
+{
+    g1.set(9, 9);
+    return g1.length();
+}

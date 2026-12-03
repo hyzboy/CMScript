@@ -3634,235 +3634,278 @@ namespace hgl::devil
         if(!module)
             return fail("module not set");
 
-        size_t offset=0;
-        uint32_t magic=0;
-        uint32_t version=0;
-        uint64_t fingerprint=0;
-        if(!io::ReadBytes(data,offset,&magic,sizeof(magic))
-            || !io::ReadBytes(data,offset,&version,sizeof(version)))
-            return fail("truncated header");
-        if(magic!=0x53434244 || (version!=2 && version!=3))
-            return fail("bad magic/version");
-        if(!io::ReadBytes(data,offset,&fingerprint,sizeof(fingerprint)))
-            return fail("truncated fingerprint");
-
-        // 程序一致性：状态只对同一份字节码有效（防止恢复到重编译后的不同程序）。
-        const uint64_t current=module->ComputeFingerprint();
-        if(current==0 || fingerprint!=current)
-            return fail("program fingerprint mismatch");
-
-        // 先解析到临时量，全部成功才提交；失败加载不破坏现有状态。
-        std::vector<AstValue> new_stack;
-        uint32_t vs_count=0;
-        if(!io::ReadBytes(data,offset,&vs_count,sizeof(vs_count)))
-            return fail("truncated value_stack count");
-        new_stack.reserve(vs_count);
-        for(uint32_t i=0;i<vs_count;++i)
+        // D1 兜底：预检之外的分配失败（恶意 blob 触发 reserve/resize bad_alloc 等）
+        // 在此统一转为“加载失败”，既不崩溃，也不留下半提交状态（临时量随栈展开析构）。
+        try
         {
-            AstValue v;
-            if(!io::ReadValue(data,offset,v))
-                return fail("bad value_stack entry");
-            new_stack.push_back(std::move(v));
-        }
+            size_t offset=0;
+            uint32_t magic=0;
+            uint32_t version=0;
+            uint64_t fingerprint=0;
+            if(!io::ReadBytes(data,offset,&magic,sizeof(magic))
+                || !io::ReadBytes(data,offset,&version,sizeof(version)))
+                return fail("truncated header");
+            if(magic!=0x53434244 || (version!=2 && version!=3))
+                return fail("bad magic/version");
+            if(!io::ReadBytes(data,offset,&fingerprint,sizeof(fingerprint)))
+                return fail("truncated fingerprint");
 
-        std::vector<Frame> new_callstack;
-        uint32_t cs_count=0;
-        if(!io::ReadBytes(data,offset,&cs_count,sizeof(cs_count)))
-            return fail("truncated callstack count");
-        new_callstack.reserve(cs_count);
-        for(uint32_t i=0;i<cs_count;++i)
-        {
-            std::string name;
-            uint64_t pc=0;
-            uint64_t base=0;
-            if(!io::ReadString(data,offset,name))
-                return fail("bad frame function name");
-            if(!io::ReadBytes(data,offset,&pc,sizeof(pc))
-                || !io::ReadBytes(data,offset,&base,sizeof(base)))
-                return fail("truncated frame");
+            // 程序一致性：状态只对同一份字节码有效（防止恢复到重编译后的不同程序）。
+            const uint64_t current=module->ComputeFingerprint();
+            if(current==0 || fingerprint!=current)
+                return fail("program fingerprint mismatch");
 
-            BytecodeFunction *func=module->GetFunction(name);   // 指针重解析
-            if(!func)
-                return fail("function not found: "+name);
-            if(pc>=func->code.size() || base>new_stack.size())
-                return fail("frame pc/base out of range: "+name);
-            new_callstack.push_back(Frame{func,static_cast<size_t>(pc),static_cast<size_t>(base)});
-        }
-
-        std::vector<AstValue> new_globals;
-        uint32_t gl_count=0;
-        if(!io::ReadBytes(data,offset,&gl_count,sizeof(gl_count)))
-            return fail("truncated global count");
-        // count=0：保存时全局尚未惰性初始化，恢复后由 EnsureGlobals 按需初始化。
-        if(gl_count!=0 && gl_count!=module->GetGlobals().size())
-            return fail("global count mismatch");
-        new_globals.reserve(gl_count);
-        for(uint32_t i=0;i<gl_count;++i)
-        {
-            AstValue v;
-            if(!io::ReadValue(data,offset,v))
-                return fail("bad global entry");
-            new_globals.push_back(std::move(v));
-        }
-
-        AstValue new_result;
-        if(!io::ReadValue(data,offset,new_result))
-            return fail("bad last_result");
-
-        uint32_t state=0;
-        if(!io::ReadBytes(data,offset,&state,sizeof(state)))
-            return fail("truncated state");
-        if(state>static_cast<uint32_t>(dvsStop))
-            return fail("bad state value");
-
-        std::string saved_error;
-        if(!io::ReadString(data,offset,saved_error))
-            return fail("bad error field");
-
-        // [7] instance heap：解析到临时记录（全部成功才提交）。v3 带 kind 分支；v2 恒 Managed。
-        struct HeapRec
-        {
-            uint32_t index=0,generation=0,type_id=0,refcount=0;
-            uint32_t kind=0;                  // SlotKind（v2 恒 Managed）
-            int32_t field_count=0;            // Managed 字段数
-            std::vector<AstValue> fields;     // Managed 字段 / Array 元素
-            std::vector<DevilKey> keys;       // Map/Set 键
-            std::vector<AstValue> vals;       // Map 值
-        };
-        std::vector<HeapRec> heap_recs;
-        uint32_t heap_count=0;
-        if(!io::ReadBytes(data,offset,&heap_count,sizeof(heap_count)))
-            return fail("truncated heap count");
-        heap_recs.reserve(heap_count);
-        std::vector<uint8_t> seen_index;   // 槽索引唯一性校验（防损坏重复槽）
-        ankerl::unordered_dense::set<uint64_t> valid_handles;
-        const uint32_t kManaged=static_cast<uint32_t>(StructHeap::SlotKind::Managed);
-        const uint32_t kNative=static_cast<uint32_t>(StructHeap::SlotKind::Native);
-        const uint32_t kArray=static_cast<uint32_t>(StructHeap::SlotKind::Array);
-        const uint32_t kMap=static_cast<uint32_t>(StructHeap::SlotKind::Map);
-        const uint32_t kSet=static_cast<uint32_t>(StructHeap::SlotKind::Set);
-        for(uint32_t i=0;i<heap_count;++i)
-        {
-            HeapRec r;
-            if(!io::ReadBytes(data,offset,&r.index,sizeof(r.index))
-                || !io::ReadBytes(data,offset,&r.generation,sizeof(r.generation))
-                || !io::ReadBytes(data,offset,&r.type_id,sizeof(r.type_id))
-                || !io::ReadBytes(data,offset,&r.refcount,sizeof(r.refcount)))
-                return fail("truncated heap slot");
-            if(version>=3)
+            // D1：恶意 blob 预检。每个“条目数”字段须同时满足：
+            //   ① 不超过绝对上限 kBlobCountCap；② 不超过剩余字节 ÷ 该段单条最小编码长度。
+            //   最小长度：value 段 4（tag u32）；frame 20（name 长度域 4 + pc 8 + base 8）；
+            //   heap 记录 20（四个 u32 头；v3 实际 24 起）；array/字段条目 4；
+            //   map 条目 12（key>=8 + value>=4）；set 条目 8（key>=4+4）。
+            //   reserve/resize 由此被限制在输入规模的线性倍数内；残余 bad_alloc 由函数尾部 catch 兜底。
+            constexpr uint32_t kBlobCountCap=1u<<24;   // 任何条目数绝对上限（16M）
+            const size_t total=data.size();
+            auto rem=[&]()->size_t{return offset<=total?total-offset:0;};
+            auto count_ok=[&](uint32_t cnt,size_t min_entry)->bool
             {
-                if(!io::ReadBytes(data,offset,&r.kind,sizeof(r.kind)))
-                    return fail("truncated heap kind");
-                if(r.kind>kSet || r.kind==kNative)
-                    return fail("bad heap kind");
+                return cnt<=kBlobCountCap && min_entry>0 && static_cast<size_t>(cnt)<=rem()/min_entry;
+            };
+
+            // 先解析到临时量，全部成功才提交；失败加载不破坏现有状态。
+            std::vector<AstValue> new_stack;
+            uint32_t vs_count=0;
+            if(!io::ReadBytes(data,offset,&vs_count,sizeof(vs_count)))
+                return fail("truncated value_stack count");
+            if(!count_ok(vs_count,4))
+                return fail("value_stack count out of range");
+            new_stack.reserve(vs_count);
+            for(uint32_t i=0;i<vs_count;++i)
+            {
+                AstValue v;
+                if(!io::ReadValue(data,offset,v))
+                    return fail("bad value_stack entry");
+                new_stack.push_back(std::move(v));
             }
-            else
-                r.kind=kManaged;
-            if(r.generation==0)
-                return fail("bad heap slot header");
-            if(r.index>=seen_index.size())seen_index.resize(static_cast<size_t>(r.index)+1,0);
-            if(seen_index[r.index])return fail("duplicate heap slot index");
-            seen_index[r.index]=1;
-            if(r.kind==kManaged)
+
+            std::vector<Frame> new_callstack;
+            uint32_t cs_count=0;
+            if(!io::ReadBytes(data,offset,&cs_count,sizeof(cs_count)))
+                return fail("truncated callstack count");
+            if(!count_ok(cs_count,20))
+                return fail("callstack count out of range");
+            new_callstack.reserve(cs_count);
+            for(uint32_t i=0;i<cs_count;++i)
             {
-                if(!io::ReadBytes(data,offset,&r.field_count,sizeof(r.field_count)))
-                    return fail("truncated heap field count");
-                if(r.field_count<0)
-                    return fail("bad heap slot header");
-                r.fields.resize(static_cast<size_t>(r.field_count));
-                for(int32_t f=0;f<r.field_count;++f)
-                    if(!io::ReadValue(data,offset,r.fields[static_cast<size_t>(f)]))
-                        return fail("bad heap field");
+                std::string name;
+                uint64_t pc=0;
+                uint64_t base=0;
+                if(!io::ReadString(data,offset,name))
+                    return fail("bad frame function name");
+                if(!io::ReadBytes(data,offset,&pc,sizeof(pc))
+                    || !io::ReadBytes(data,offset,&base,sizeof(base)))
+                    return fail("truncated frame");
+
+                BytecodeFunction *func=module->GetFunction(name);   // 指针重解析
+                if(!func)
+                    return fail("function not found: "+name);
+                if(pc>=func->code.size() || base>new_stack.size())
+                    return fail("frame pc/base out of range: "+name);
+                new_callstack.push_back(Frame{func,static_cast<size_t>(pc),static_cast<size_t>(base)});
             }
-            else
+
+            std::vector<AstValue> new_globals;
+            uint32_t gl_count=0;
+            if(!io::ReadBytes(data,offset,&gl_count,sizeof(gl_count)))
+                return fail("truncated global count");
+            // count=0：保存时全局尚未惰性初始化，恢复后由 EnsureGlobals 按需初始化。
+            if(gl_count!=0 && gl_count!=module->GetGlobals().size())
+                return fail("global count mismatch");
+            if(!count_ok(gl_count,4))
+                return fail("global count out of range");
+            new_globals.reserve(gl_count);
+            for(uint32_t i=0;i<gl_count;++i)
             {
-                uint32_t cnt=0;
-                if(!io::ReadBytes(data,offset,&cnt,sizeof(cnt)))
-                    return fail("truncated container count");
-                if(r.kind==kArray)
+                AstValue v;
+                if(!io::ReadValue(data,offset,v))
+                    return fail("bad global entry");
+                new_globals.push_back(std::move(v));
+            }
+
+            AstValue new_result;
+            if(!io::ReadValue(data,offset,new_result))
+                return fail("bad last_result");
+
+            uint32_t state=0;
+            if(!io::ReadBytes(data,offset,&state,sizeof(state)))
+                return fail("truncated state");
+            if(state>static_cast<uint32_t>(dvsStop))
+                return fail("bad state value");
+
+            std::string saved_error;
+            if(!io::ReadString(data,offset,saved_error))
+                return fail("bad error field");
+
+            // [7] instance heap：解析到临时记录（全部成功才提交）。v3 带 kind 分支；v2 恒 Managed。
+            struct HeapRec
+            {
+                uint32_t index=0,generation=0,type_id=0,refcount=0;
+                uint32_t kind=0;                  // SlotKind（v2 恒 Managed）
+                int32_t field_count=0;            // Managed 字段数
+                std::vector<AstValue> fields;     // Managed 字段 / Array 元素
+                std::vector<DevilKey> keys;       // Map/Set 键
+                std::vector<AstValue> vals;       // Map 值
+            };
+            std::vector<HeapRec> heap_recs;
+            uint32_t heap_count=0;
+            if(!io::ReadBytes(data,offset,&heap_count,sizeof(heap_count)))
+                return fail("truncated heap count");
+            if(!count_ok(heap_count,20))
+                return fail("heap count out of range");
+            heap_recs.reserve(heap_count);
+            std::vector<uint8_t> seen_index;   // 槽索引唯一性校验（防损坏重复槽）
+            ankerl::unordered_dense::set<uint64_t> valid_handles;
+            const uint32_t kManaged=static_cast<uint32_t>(StructHeap::SlotKind::Managed);
+            const uint32_t kNative=static_cast<uint32_t>(StructHeap::SlotKind::Native);
+            const uint32_t kArray=static_cast<uint32_t>(StructHeap::SlotKind::Array);
+            const uint32_t kMap=static_cast<uint32_t>(StructHeap::SlotKind::Map);
+            const uint32_t kSet=static_cast<uint32_t>(StructHeap::SlotKind::Set);
+            for(uint32_t i=0;i<heap_count;++i)
+            {
+                HeapRec r;
+                if(!io::ReadBytes(data,offset,&r.index,sizeof(r.index))
+                    || !io::ReadBytes(data,offset,&r.generation,sizeof(r.generation))
+                    || !io::ReadBytes(data,offset,&r.type_id,sizeof(r.type_id))
+                    || !io::ReadBytes(data,offset,&r.refcount,sizeof(r.refcount)))
+                    return fail("truncated heap slot");
+                if(version>=3)
                 {
-                    r.fields.resize(cnt);
-                    for(uint32_t e=0;e<cnt;++e)
-                        if(!io::ReadValue(data,offset,r.fields[e]))
-                            return fail("bad array element");
+                    if(!io::ReadBytes(data,offset,&r.kind,sizeof(r.kind)))
+                        return fail("truncated heap kind");
+                    if(r.kind>kSet || r.kind==kNative)
+                        return fail("bad heap kind");
                 }
-                else if(r.kind==kMap)
+                else
+                    r.kind=kManaged;
+                if(r.generation==0)
+                    return fail("bad heap slot header");
+                if(r.index>=StructHeap::kMaxRestoreSlot)   // D2：与 StructHeap::Restore* 双重防线
+                    return fail("heap slot index too large");
+                if(r.index>=seen_index.size())seen_index.resize(static_cast<size_t>(r.index)+1,0);
+                if(seen_index[r.index])return fail("duplicate heap slot index");
+                seen_index[r.index]=1;
+                if(r.kind==kManaged)
                 {
-                    r.keys.resize(cnt);
-                    r.vals.resize(cnt);
-                    for(uint32_t e=0;e<cnt;++e)
+                    if(!io::ReadBytes(data,offset,&r.field_count,sizeof(r.field_count)))
+                        return fail("truncated heap field count");
+                    if(r.field_count<0)
+                        return fail("bad heap slot header");
+                    if(static_cast<size_t>(r.field_count)>rem()/4)   // D1
+                        return fail("heap field count out of range");
+                    r.fields.resize(static_cast<size_t>(r.field_count));
+                    for(int32_t f=0;f<r.field_count;++f)
+                        if(!io::ReadValue(data,offset,r.fields[static_cast<size_t>(f)]))
+                            return fail("bad heap field");
+                }
+                else
+                {
+                    uint32_t cnt=0;
+                    if(!io::ReadBytes(data,offset,&cnt,sizeof(cnt)))
+                        return fail("truncated container count");
+                    const size_t entry_min=(r.kind==kMap)?12:((r.kind==kSet)?8:4);   // D1
+                    if(static_cast<size_t>(cnt)>rem()/entry_min)
+                        return fail("container count out of range");
+                    if(r.kind==kArray)
                     {
-                        if(!ReadKey(data,offset,r.keys[e]))
-                            return fail("bad map key");
-                        if(!io::ReadValue(data,offset,r.vals[e]))
-                            return fail("bad map value");
+                        r.fields.resize(cnt);
+                        for(uint32_t e=0;e<cnt;++e)
+                            if(!io::ReadValue(data,offset,r.fields[e]))
+                                return fail("bad array element");
+                    }
+                    else if(r.kind==kMap)
+                    {
+                        r.keys.resize(cnt);
+                        r.vals.resize(cnt);
+                        for(uint32_t e=0;e<cnt;++e)
+                        {
+                            if(!ReadKey(data,offset,r.keys[e]))
+                                return fail("bad map key");
+                            if(!io::ReadValue(data,offset,r.vals[e]))
+                                return fail("bad map value");
+                        }
+                    }
+                    else   // Set
+                    {
+                        r.keys.resize(cnt);
+                        for(uint32_t e=0;e<cnt;++e)
+                            if(!ReadKey(data,offset,r.keys[e]))
+                                return fail("bad set key");
                     }
                 }
-                else   // Set
-                {
-                    r.keys.resize(cnt);
-                    for(uint32_t e=0;e<cnt;++e)
-                        if(!ReadKey(data,offset,r.keys[e]))
-                            return fail("bad set key");
-                }
+                valid_handles.insert((static_cast<uint64_t>(r.generation)<<32)|r.index);
+                heap_recs.push_back(std::move(r));
             }
-            valid_handles.insert((static_cast<uint64_t>(r.generation)<<32)|r.index);
-            heap_recs.push_back(std::move(r));
+
+            // 完整性：所有非 null struct/容器句柄（栈/全局/结果/嵌套字段/元素/值）必须指向已记录的 live 槽。
+            auto handle_valid=[&](const AstValue &v)->bool
+            {
+                if(v.type!=TokenType::Struct && !v.IsContainer())return true;
+                const uint64_t h=(v.type==TokenType::Struct)?v.ToStructHandle():v.ToContainerHandle();
+                return h==0 || valid_handles.find(h)!=valid_handles.end();
+            };
+            for(const AstValue &v:new_stack)if(!handle_valid(v))return fail("dangling handle in stack");
+            for(const AstValue &v:new_globals)if(!handle_valid(v))return fail("dangling handle in globals");
+            if(!handle_valid(new_result))return fail("dangling handle in result");
+            for(const HeapRec &r:heap_recs)
+            {
+                for(const AstValue &v:r.fields)
+                    if(!handle_valid(v))return fail("dangling handle in heap field");
+                for(const AstValue &v:r.vals)
+                    if(!handle_valid(v))return fail("dangling handle in map value");
+            }
+
+            if(offset!=data.size())   // 尾部多余字节视为损坏
+                return fail("trailing bytes");
+
+            // 提交（D3 事务化）：堆先在临时堆上完整重建（任何失败原堆都保持完好），
+            // 全部成功后 MoveFrom 一次性接管并修正容器回指针；再移交栈/帧/全局/结果。
+            StructHeap tmp_heap;
+            tmp_heap.SetAllocator(struct_heap.GetAllocator());
+            tmp_heap.SetCapSlots(struct_heap.GetCapSlots());
+            for(const HeapRec &r:heap_recs)
+            {
+                bool ok=false;
+                if(r.kind==kManaged)
+                    ok=tmp_heap.RestoreManaged(r.index,r.generation,r.type_id,r.refcount,
+                                               r.field_count,r.fields.data());
+                else if(r.kind==kArray)
+                    ok=tmp_heap.RestoreArray(r.index,r.generation,r.type_id,r.refcount,
+                                              r.fields.size(),r.fields.data());
+                else if(r.kind==kMap)
+                    ok=tmp_heap.RestoreMap(r.index,r.generation,r.type_id,r.refcount,
+                                            r.keys.size(),r.keys.data(),r.vals.data());
+                else   // Set
+                    ok=tmp_heap.RestoreSet(r.index,r.generation,r.type_id,r.refcount,
+                                           r.keys.size(),r.keys.data());
+                if(!ok)
+                    return fail("heap restore failed");   // 原堆未被触碰
+            }
+            tmp_heap.FinishRestore();
+            struct_heap.MoveFrom(std::move(tmp_heap));
+
+            value_stack=std::move(new_stack);
+            callstack=std::move(new_callstack);
+            global_values=std::move(new_globals);
+            //L1：恢复的非空全局快照即权威值，标记来源防止 EnsureGlobals 用初值覆盖；
+            //count=0 表示保存时尚未惰性初始化，置空来源以便下次按需初始化。
+            globals_source=(gl_count!=0)?module:nullptr;
+            last_result=std::move(new_result);
+            error=std::move(saved_error);
+            arg_buffer.clear();
+            string_list.clear();
+            return true;
         }
-
-        // 完整性：所有非 null struct/容器句柄（栈/全局/结果/嵌套字段/元素/值）必须指向已记录的 live 槽。
-        auto handle_valid=[&](const AstValue &v)->bool
+        catch(const std::exception &)
         {
-            if(v.type!=TokenType::Struct && !v.IsContainer())return true;
-            const uint64_t h=(v.type==TokenType::Struct)?v.ToStructHandle():v.ToContainerHandle();
-            return h==0 || valid_handles.find(h)!=valid_handles.end();
-        };
-        for(const AstValue &v:new_stack)if(!handle_valid(v))return fail("dangling handle in stack");
-        for(const AstValue &v:new_globals)if(!handle_valid(v))return fail("dangling handle in globals");
-        if(!handle_valid(new_result))return fail("dangling handle in result");
-        for(const HeapRec &r:heap_recs)
-        {
-            for(const AstValue &v:r.fields)
-                if(!handle_valid(v))return fail("dangling handle in heap field");
-            for(const AstValue &v:r.vals)
-                if(!handle_valid(v))return fail("dangling handle in map value");
+            error="bytecode state load: allocation failed (corrupt blob)";
+            return false;
         }
-
-        if(offset!=data.size())   // 尾部多余字节视为损坏
-            return fail("trailing bytes");
-
-        // 提交：先精确重建堆（句柄保持不变），再移交栈/帧/全局/结果。按 kind 分发恢复原语。
-        struct_heap.ClearForRestore();
-        for(const HeapRec &r:heap_recs)
-        {
-            bool ok=false;
-            if(r.kind==kManaged)
-                ok=struct_heap.RestoreManaged(r.index,r.generation,r.type_id,r.refcount,
-                                              r.field_count,r.fields.data());
-            else if(r.kind==kArray)
-                ok=struct_heap.RestoreArray(r.index,r.generation,r.type_id,r.refcount,
-                                            r.fields.size(),r.fields.data());
-            else if(r.kind==kMap)
-                ok=struct_heap.RestoreMap(r.index,r.generation,r.type_id,r.refcount,
-                                          r.keys.size(),r.keys.data(),r.vals.data());
-            else   // Set
-                ok=struct_heap.RestoreSet(r.index,r.generation,r.type_id,r.refcount,
-                                          r.keys.size(),r.keys.data());
-            if(!ok)
-                return fail("heap restore failed");
-        }
-        struct_heap.FinishRestore();
-
-        value_stack=std::move(new_stack);
-        callstack=std::move(new_callstack);
-        global_values=std::move(new_globals);
-        //L1：恢复的非空全局快照即权威值，标记来源防止 EnsureGlobals 用初值覆盖；
-        //count=0 表示保存时尚未惰性初始化，置空来源以便下次按需初始化。
-        globals_source=(gl_count!=0)?module:nullptr;
-        last_result=std::move(new_result);
-        error=std::move(saved_error);
-        arg_buffer.clear();
-        string_list.clear();
-        return true;
     }
 }
