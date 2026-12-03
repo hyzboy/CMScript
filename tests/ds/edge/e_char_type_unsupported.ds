@@ -1,0 +1,7 @@
+// @expect-build-error "unexpected identifier"
+// 固化限制：char 不能作为类型使用（无 char 类型声明/签名）。
+package demo;
+
+public char f() { return 65; }
+
+public int main() { return f(); }

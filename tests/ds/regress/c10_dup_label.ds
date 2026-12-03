@@ -1,0 +1,17 @@
+// @expect-build-error "label"
+// @known-fail C10
+// Review C10(Low)：嵌套顶层块中的重名 label 绕过重复检查
+// （Frontend.cpp:592-601 只扫描直接子节点），builder 的 label 表
+// 静默覆盖。修复后应报 duplicate label 错误。
+package demo;
+
+public int main()
+{
+    {
+        L: goto END;
+    }
+    {
+        L: return 7;
+    }
+    END: return 1;
+}

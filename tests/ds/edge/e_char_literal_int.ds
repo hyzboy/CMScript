@@ -1,0 +1,13 @@
+// @expect-return 0
+// 特性：'x' 字符字面量可用，按整数值（ASCII）参与运算。
+package demo;
+
+public int main()
+{
+    int bad = 0;
+    if ('x' != 120) { bad = bad + 1; }
+    if ('a' + 1 != 'b') { bad = bad + 1; }
+    string s = "code=" + itos('0');
+    if (s != "code=48") { bad = bad + 1; }
+    return bad;
+}

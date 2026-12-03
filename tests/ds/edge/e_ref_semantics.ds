@@ -1,0 +1,32 @@
+// @expect-return 0
+// 固化设计：struct 与容器赋值均为引用别名（非拷贝），
+// 与宿主端句柄语义一致；GC 场景依赖此引用语义。
+package demo;
+
+public struct P { int x; }
+
+public int main()
+{
+    int bad = 0;
+
+    // 容器别名
+    array<int> a = {1, 2};
+    array<int> c = a;
+    c.push(3);
+    if (a.length() != 3) { bad = bad + 1; }
+
+    // map 别名
+    map<string, int> m = {{"k", 1}};
+    map<string, int> m2 = m;
+    m2.set("k", 9);
+    if (m.get("k") != 9) { bad = bad + 1; }
+
+    // struct 别名
+    P p;
+    p.x = 1;
+    P q = p;
+    q.x = 2;
+    if (p.x != 2) { bad = bad + 1; }
+
+    return bad;
+}

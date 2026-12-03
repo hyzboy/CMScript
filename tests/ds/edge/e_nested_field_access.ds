@@ -1,0 +1,16 @@
+// @expect-build-error "invalid name path"
+// 固化限制：暂不支持嵌套结构体字段的链式访问（a.b.c），
+// 需先取字段到临时变量再访问（见 features/struct_basic.ds 写法）。
+// 若未来支持链式访问导致本用例 XPASS，请改写此用例为特性测试。
+package demo;
+
+public struct Vec2 { int x; int y; }
+public struct Rect { Vec2 lo; Vec2 hi; int tag; }
+
+public int main()
+{
+    Rect r;
+    Vec2 h = Vec2(2, 3);
+    r.hi = h;
+    return r.hi.x;
+}

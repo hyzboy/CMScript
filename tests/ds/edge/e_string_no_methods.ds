@@ -1,0 +1,10 @@
+// @expect-build-error "non-container"
+// 固化限制：string 没有内置方法（length/substr 等均不可用），
+// 字符串仅支持拼接(+)、比较(== != < 等)与 itos 等自由函数。
+package demo;
+
+public int main()
+{
+    string s = "abc";
+    return s.length();
+}

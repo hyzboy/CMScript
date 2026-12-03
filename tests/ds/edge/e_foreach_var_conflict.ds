@@ -1,0 +1,15 @@
+// @expect-build-error "foreach variable type conflict"
+// 固化设计：foreach 元素/键变量是函数作用域局部量，
+// 同一函数内多个 foreach 复用同名但元素类型不同时冲突。
+// 类型相同可复用（见 features/foreach_all.ds 的多循环写法）。
+package demo;
+
+public int main()
+{
+    array<int> a = {1, 2, 3};
+    array<string> b = {"x"};
+    int s = 0;
+    for (v: a) { s = s + v; }
+    for (v: b) { s = s + 3; }
+    return s;
+}

@@ -1,0 +1,16 @@
+// @expect-return 9
+// 固化设计：foreach 期间向容器追加元素是容错行为（游标沿序链前进），
+// 允许提前 break 结束；不会崩溃。注意：无 break 的持续追加理论上
+// 可无限延长遍历（B5 游标语义，见 t15 修复项）。
+package demo;
+
+public int main()
+{
+    array<int> a = {1, 2, 3};
+    for (x: a)
+    {
+        a.push(0);
+        if (a.length() > 8) { break; }
+    }
+    return a.length();
+}

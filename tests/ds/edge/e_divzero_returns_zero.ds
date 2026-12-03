@@ -1,0 +1,20 @@
+// @expect-return 0
+// 固化设计：除零不报错、返回 0（字面量折叠路径与运行时路径一致；
+// double 除零结果转整也为 0）。
+package demo;
+
+public int main()
+{
+    int bad = 0;
+
+    if (7 / 0 != 0) { bad = bad + 1; }
+
+    int z = 0;
+    if (7 / z != 0) { bad = bad + 1; }
+    if (7 % z != 0) { bad = bad + 1; }
+
+    double d = 0.0;
+    if ((int)(7.0 / d) != 0) { bad = bad + 1; }
+
+    return bad;
+}
