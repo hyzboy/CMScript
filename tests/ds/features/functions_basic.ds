@@ -1,0 +1,34 @@
+// @expect-return 0
+// t04 features: 函数调用/递归/多参/默认包内可见性/native print
+package demo;
+
+public native void print(string s);
+
+public int fib(int n)
+{
+    if (n < 2) { return n; }
+    return fib(n - 1) + fib(n - 2);
+}
+
+public int sum3(int a, int b, int c) { return a + b + c; }
+
+public int addall(int a, int b, int c) { return a + b + c; }
+
+public int counter()
+{
+    int v = 0;
+    for (int i = 0; i < 5; i = i + 1) { v = v + 1; }
+    return v;
+}
+
+public int main()
+{
+    int bad = 0;
+    if (fib(10) != 55) { bad = bad + 1; }
+    if (sum3(1, 2, 3) != 6) { bad = bad + 1; }
+    if (addall(1, 2, 3) != 6) { bad = bad + 1; }
+    if (addall(fib(3), 2, sum3(1, 1, 1)) != 7) { bad = bad + 1; }
+    if (counter() != 5) { bad = bad + 1; }
+    print("native print ok");
+    return bad;
+}

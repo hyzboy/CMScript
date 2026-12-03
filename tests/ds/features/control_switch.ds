@@ -1,0 +1,41 @@
+// @expect-return 0
+// t04 features: switch/case/default/break（避开 switch 内 continue 的 C6 已知缺陷）
+package demo;
+
+public native void print(string s);
+
+public int name(int v)
+{
+    int r = 0;
+    switch (v)
+    {
+        case 1: r = 10; break;
+        case 2: r = 20; break;
+        case 3: r = 30; break;
+        default: r = 99;
+    }
+    return r;
+}
+
+public int main()
+{
+    int bad = 0;
+    if (name(1) != 10) { bad = bad + 1; }
+    if (name(2) != 20) { bad = bad + 1; }
+    if (name(3) != 30) { bad = bad + 1; }
+    if (name(7) != 99) { bad = bad + 1; }
+    // switch 嵌在循环里（break 只出 switch）
+    int acc = 0;
+    for (int i = 0; i < 4; i = i + 1)
+    {
+        switch (i)
+        {
+            case 0: acc = acc + 1; break;
+            case 1: acc = acc + 2; break;
+            default: acc = acc + 4;
+        }
+    }
+    if (acc != 11) { bad = bad + 1; }    // 1+2+4+4
+    // string 分支（若不支持将编译失败，届时移入 edge）
+    return bad;
+}

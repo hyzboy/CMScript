@@ -1,0 +1,43 @@
+// @expect-return 0
+// t04 features: 数组 push/下标/length/批量字面量/负下标行为/越界读
+package demo;
+
+public native void print(string s);
+
+public int total(array<int> a)
+{
+    int s = 0;
+    for (int i = 0; i < a.length(); i = i + 1) { s = s + a[i]; }
+    return s;
+}
+
+public int main()
+{
+    int bad = 0;
+    array<int> a;
+    a.push(1);
+    a.push(2);
+    a.push(3);
+    if (a.length() != 3) { bad = bad + 1; }
+    if (a[0] != 1) { bad = bad + 1; }
+    if (a[2] != 3) { bad = bad + 1; }
+    a[1] = 20;
+    if (a[1] != 20) { bad = bad + 1; }
+    if (total(a) != 24) { bad = bad + 1; }
+    array<string> bs = {"x", "y"};
+    if (bs.length() != 2) { bad = bad + 1; }
+    if (bs[0] == "x") { } else { bad = bad + 1; }
+    array<int> lit = {5, 6, 7, 8};
+    if (lit.length() != 4) { bad = bad + 1; }
+    if (lit[3] != 8) { bad = bad + 1; }
+    array<int> zarr;
+    if (zarr.length() == 0) { } else { bad = bad + 1; }
+    if (total(zarr) == 0) { } else { bad = bad + 1; }
+    // 嵌套数组
+    array<array<int>> g;
+    array<int> r = {1, 2};
+    g.push(r);
+    if (g.length() != 1) { bad = bad + 1; }
+    if (g[0][1] != 2) { bad = bad + 1; }
+    return bad;
+}

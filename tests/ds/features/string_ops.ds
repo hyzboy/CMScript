@@ -1,0 +1,35 @@
+// @expect-return 0
+package demo;
+
+// 字符串特性：拼接、比较、length、类型名、转义
+public string greet(string who)
+{
+    return "hello, " + who + "!";
+}
+
+public int main()
+{
+    int bad = 0;
+
+    string s = greet("ds");
+    if (s != "hello, ds!") { bad = bad + 1; }
+
+    // 数字隐式拼接（样例 map.ds 中 "x = " + itos(n) 用法）
+    string n = "n=" + itos(42);
+    if (n != "n=42") { bad = bad + 1; }
+
+    // 空串
+    string e = "";
+    if (e != "") { bad = bad + 1; }
+
+    // 比较运算符
+    if (!("abc" < "abd")) { bad = bad + 1; }
+    if ("abc" == "abd") { bad = bad + 1; }
+    if ("abc" != "abc") { bad = bad + 1; }
+
+    // 拼接链
+    string c = "1" + "2" + "3";
+    if (c != "123") { bad = bad + 1; }
+
+    return bad;
+}

@@ -1,0 +1,29 @@
+// @expect-return 0
+// t04 features: set add/去重/has/remove/length/字面量
+package demo;
+
+public native void print(string s);
+
+public int main()
+{
+    int bad = 0;
+    set<int> s;
+    s.add(7);
+    s.add(3);
+    s.add(7);                            // 重复无效
+    if (s.length() != 2) { bad = bad + 1; }
+    if (s.has(7)) { } else { bad = bad + 1; }
+    if (!s.has(5)) { } else { bad = bad + 1; }
+    if (s.remove(3)) { } else { bad = bad + 1; }
+    if (s.length() != 1) { bad = bad + 1; }
+    s.remove(99);                        // 不存在元素：长度不变
+    if (s.length() != 1) { bad = bad + 1; }
+    set<int> lit = {4, 5, 4};
+    if (lit.length() != 2) { bad = bad + 1; }
+    set<string> ss = {"a", "b"};
+    if (ss.length() != 2) { bad = bad + 1; }
+    if (ss.has("a")) { } else { bad = bad + 1; }
+    ss.clear();
+    if (ss.length() == 0) { } else { bad = bad + 1; }
+    return bad;
+}

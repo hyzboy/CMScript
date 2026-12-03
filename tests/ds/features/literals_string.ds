@@ -1,0 +1,36 @@
+// @expect-return 0
+// t04 features: 字符串字面量与拼接、转义、相等比较
+package demo;
+
+public native void print(string s);
+
+public string greet(string name) { return "hi " + name; }
+
+public int main()
+{
+    int bad = 0;
+    string s = "abc";
+    if (s == "abc") { } else { bad = bad + 1; }
+    if (s != "abd") { } else { bad = bad + 1; }
+    string c = s + "def";
+    if (c == "abcdef") { } else { bad = bad + 1; }
+    string q = "a\"b";
+    if (q == "a\"b") { } else { bad = bad + 1; }
+    string n = "l1\nl2";
+    if (n == "l1\nl2") { } else { bad = bad + 1; }
+    string t = "a\tb";
+    if (t == "a\tb") { } else { bad = bad + 1; }
+    string bs = "a\\b";
+    if (bs == "a\\b") { } else { bad = bad + 1; }
+    if (greet("x") == "hi x") { } else { bad = bad + 1; }
+    string empty = "";
+    if (empty == "") { } else { bad = bad + 1; }
+    string num = itos(123);
+    if (num == "123") { } else { bad = bad + 1; }
+    string mix = itos(1) + "-" + itos(2);
+    if (mix == "1-2") { } else { bad = bad + 1; }
+    string rep = "";
+    for (int i = 0; i < 3; i = i + 1) { rep = rep + "ab"; }
+    if (rep == "ababab") { } else { bad = bad + 1; }
+    return bad;
+}

@@ -1,0 +1,45 @@
+// @expect-return 0
+// t04 features: if/else-if/else、逻辑运算、比较运算、嵌套
+package demo;
+
+public native void print(string s);
+
+public int grade(int v)
+{
+    int r = 0;
+    if (v >= 90) { r = 4; }
+    else if (v >= 60) { r = 3; }
+    else { r = 1; }
+    return r;
+}
+
+public int main()
+{
+    int bad = 0;
+    if (grade(95) != 4) { bad = bad + 1; }
+    if (grade(70) != 3) { bad = bad + 1; }
+    if (grade(10) != 1) { bad = bad + 1; }
+    bool t = true;
+    bool f = false;
+    if (t && !f) { } else { bad = bad + 1; }
+    if (t || f) { } else { bad = bad + 1; }
+    if (t && f) { bad = bad + 1; }
+    int x = 5;
+    if (x > 1 && x < 10 && x != 6) { } else { bad = bad + 1; }
+    if (x <= 5) { } else { bad = bad + 1; }
+    if (x >= 5) { } else { bad = bad + 1; }
+    if (x < 5 || x == 5) { } else { bad = bad + 1; }
+    // 嵌套 if/else 链（单 return 结尾风格，避开 X1 双 return 模式）
+    int n = 0;
+    if (x > 0)
+    {
+        if (x % 2 == 1) { n = n + 1; } else { n = n + 2; }
+        if (x > 3) { n = n + 10; }
+    }
+    else
+    {
+        n = 100;
+    }
+    if (n != 11) { bad = bad + 1; }
+    return bad;
+}

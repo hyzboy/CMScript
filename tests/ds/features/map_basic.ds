@@ -1,0 +1,37 @@
+// @expect-return 0
+// t04 features: map set/get/has/remove/clear/length/keys/字面量/覆盖
+package demo;
+
+public native void print(string s);
+
+public int main()
+{
+    int bad = 0;
+    map<int, string> m;
+    m.set(1, "a");
+    m.set(2, "b");
+    if (m.length() != 2) { bad = bad + 1; }
+    if (m.get(1) == "a") { } else { bad = bad + 1; }
+    if (m.has(2)) { } else { bad = bad + 1; }
+    if (!m.has(99)) { } else { bad = bad + 1; }
+    m.set(1, "z");                      // 覆盖更新，长度不变
+    if (m.length() != 2) { bad = bad + 1; }
+    if (m.get(1) == "z") { } else { bad = bad + 1; }
+    if (m.remove(1)) { } else { bad = bad + 1; }
+    if (m.length() != 1) { bad = bad + 1; }
+    if (m.get(3, "dflt") == "dflt") { } else { bad = bad + 1; }
+    m[2] = "bb";                         // 下标写
+    if (m[2] == "bb") { } else { bad = bad + 1; }
+    map<string, int> lit = {{"x", 1}, {"y", 2}};
+    if (lit.length() != 2) { bad = bad + 1; }
+    if (lit.get("y") != 2) { bad = bad + 1; }
+    array<string> ks = lit.keys();
+    if (ks.length() != 2) { bad = bad + 1; }
+    if (ks[0] == "x") { } else { bad = bad + 1; }  // 插入序
+    lit.clear();
+    if (lit.length() == 0) { } else { bad = bad + 1; }
+    map<int, int> em;
+    if (em.length() == 0) { } else { bad = bad + 1; }
+    if (em.has(1)) { bad = bad + 1; }
+    return bad;
+}

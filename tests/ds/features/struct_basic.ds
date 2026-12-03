@@ -1,0 +1,50 @@
+// @expect-return 0
+// t04 features: struct 声明/构造/字段读写/函数传参/容器字段
+package demo;
+
+public native void print(string s);
+
+public struct Vec2 { int x; int y; }
+
+public struct Rect { Vec2 lo; Vec2 hi; int tag; }
+
+public int sumv(Vec2 v) { return v.x + v.y; }
+
+public Vec2 mk(int a, int b)
+{
+    Vec2 v;
+    v.x = a;
+    v.y = b;
+    return v;
+}
+
+public int main()
+{
+    int bad = 0;
+    Vec2 p = Vec2(3, 4);
+    if (p.x != 3) { bad = bad + 1; }
+    if (p.y != 4) { bad = bad + 1; }
+    if (sumv(p) != 7) { bad = bad + 1; }
+    p.x = 10;
+    if (p.x + p.y != 14) { bad = bad + 1; }
+    Vec2 q = mk(1, 2);
+    if (sumv(q) != 3) { bad = bad + 1; }
+    // 嵌套 struct 字段（经临时变量中转：暂不直接链式 r.hi.x）
+    Rect r;
+    r.lo = Vec2(0, 0);
+    Vec2 hi = Vec2(2, 3);
+    r.hi = hi;
+    r.tag = 9;
+    if (hi.x + hi.y + r.tag != 14) { bad = bad + 1; }
+    if (sumv(r.lo) != 0) { bad = bad + 1; }
+    // 容器元素为 struct
+    array<Vec2> pts;
+    pts.push(Vec2(1, 1));
+    pts.push(Vec2(2, 4));
+    if (pts.length() != 2) { bad = bad + 1; }
+    if (sumv(pts[1]) != 6) { bad = bad + 1; }
+    map<int, Vec2> mm;
+    mm.set(1, Vec2(5, 5));
+    if (sumv(mm.get(1)) != 10) { bad = bad + 1; }
+    return bad;
+}

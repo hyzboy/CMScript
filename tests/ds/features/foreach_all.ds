@@ -1,0 +1,59 @@
+// @expect-return 0
+// t04 features: foreach 三容器 + 双变量 + break/continue + 嵌套
+package demo;
+
+public native void print(string s);
+
+public int main()
+{
+    int bad = 0;
+    array<int> a = {1, 2, 3, 4};
+    int sum = 0;
+    for (v: a) { sum = sum + v; }
+    if (sum != 10) { bad = bad + 1; }
+    int idxsum = 0;
+    int elsum = 0;
+    for (i, e: a) { idxsum = idxsum + i; elsum = elsum + e; }
+    if (idxsum != 6) { bad = bad + 1; }
+    if (elsum != 10) { bad = bad + 1; }
+    // break / continue
+    int odd = 0;
+    for (v: a)
+    {
+        if (v % 2 == 0) { continue; }
+        if (v > 3) { break; }
+        odd = odd + v;
+    }
+    if (odd != 4) { bad = bad + 1; }
+    // map 双变量：插入序
+    map<int, int> m = {{7, 1}, {3, 2}};
+    int kfirst = 0;
+    int ms = 0;
+    for (k, v: m)
+    {
+        if (kfirst == 0) { kfirst = k; }
+        ms = ms + k * v;
+    }
+    if (kfirst != 7) { bad = bad + 1; }
+    if (ms != 13) { bad = bad + 1; }
+    // set 单变量
+    set<int> s = {2, 4, 6};
+    int ss = 0;
+    for (x: s) { ss = ss + x; }
+    if (ss != 12) { bad = bad + 1; }
+    // 空容器不进入
+    array<int> zarr;
+    int hits = 0;
+    for (v: zarr) { hits = hits + 1; }
+    if (hits != 0) { bad = bad + 1; }
+    // 嵌套 foreach
+    array<array<int>> g;
+    array<int> r1 = {1, 2};
+    array<int> r2 = {3};
+    g.push(r1);
+    g.push(r2);
+    int cells = 0;
+    for (row: g) { for (c: row) { cells = cells + c; } }
+    if (cells != 6) { bad = bad + 1; }
+    return bad;
+}
