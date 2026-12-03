@@ -25,13 +25,31 @@ namespace hgl::devil
             return IsIntegerType(t)||t.kind==TokenType::Float||t.kind==TokenType::Double;
         }
         bool IsUnknownType(TypeRef t){return t.kind==TokenType::Void;}
-        // C3：编译期类型相容——未知→跳过（不误报）；数值族允许隐式加宽；其余须精确相等。
+        // C3：编译期类型相容——未知→跳过（不误报）；数值/bool 族允许隐式转换；其余须精确相等。
         bool TypesCompatible(TypeRef expect,TypeRef actual)
         {
             if(IsUnknownType(expect)||IsUnknownType(actual)) return true;
             if(expect==actual) return true;
             if(IsNumericType(expect)&&IsNumericType(actual)) return true;
+            const bool eb=expect.kind==TokenType::Bool,ab=actual.kind==TokenType::Bool;
+            if((eb&&IsNumericType(actual))||(ab&&IsNumericType(expect))) return true;
             return false;
+        }
+        // C3：声明/赋值/return 的相容判定。复合类型（容器/结构）只按大类比较，
+        // 避免跨包 container_id/struct_id 本地化差异造成误报；标量走 TypesCompatible。
+        bool TypesAssignable(TypeRef want,TypeRef got)
+        {
+            if(IsUnknownType(want)||IsUnknownType(got)) return true;
+            const bool wc=want.IsContainer()||want.IsStruct();
+            const bool gc=got.IsContainer()||got.IsStruct();
+            if(wc!=gc) return false;
+            if(wc) return want.kind==got.kind;
+            return TypesCompatible(want,got);
+        }
+        // C4：容器入元素数值收窄——实参与声明元素同为数值族且不同型时需要自动 Cast。
+        bool NeedsNumericNarrow(TypeRef want,TypeRef got)
+        {
+            return IsNumericType(want)&&IsNumericType(got)&&!(want==got);
         }
         TypeRef PromoteNumeric(TypeRef a,TypeRef b)
         {
@@ -397,8 +415,10 @@ namespace hgl::devil
                 case TokenType::Equal: case TokenType::NotEqual:
                 case TokenType::LessThan: case TokenType::LessThanOrEqual:
                 case TokenType::GreaterThan: case TokenType::GreaterThanOrEqual:
-                case TokenType::And: case TokenType::Or:
                     return TypeRef(TokenType::Bool);
+                case TokenType::And: case TokenType::Or:
+                    // C7：短路结果值为尾表达式实值（bool 或 rhs 原值），静态不可判定 → 未知，跳过检查。
+                    return unknown;
                 case TokenType::Plus:
                 {
                     const TypeRef lt=InferType(b->GetLeft()),rt=InferType(b->GetRight());
@@ -506,6 +526,12 @@ namespace hgl::devil
             return true;
         };
         auto build_arg=[&](size_t i)->bool{return BuildExpr(func,args[i].get());};
+        // C4：实参已压栈后，按声明类型发射数值收窄 Cast（bool→bool 不转换，保持原值）。
+        auto cast_num=[&](TypeRef want,size_t i)
+        {
+            if(NeedsNumericNarrow(want,argtype(i)))
+                Emit(func,OpCode::Cast,static_cast<int32_t>(want.kind));
+        };
 
         // 无参方法：length / clear / keys / array.pop
         if(method=="length"||method=="clear"||method=="keys"||(kind==ContainerKind::Array&&method=="pop"))
@@ -535,6 +561,7 @@ namespace hgl::devil
                 if(!need(1)||!check_val(0)) return false;
                 Emit(func,load_op,load_arg);
                 if(!build_arg(0)) return false;
+                cast_num(def.elem,0);   // C4
                 Emit(func,OpCode::ArrayPush);
                 return true;
             }
@@ -550,7 +577,9 @@ namespace hgl::devil
             {
                 if(!need(2)||!check_int(0)||!check_val(1)) return false;
                 Emit(func,load_op,load_arg);
-                if(!build_arg(0)||!build_arg(1)) return false;
+                if(!build_arg(0)) return false;
+                if(!build_arg(1)) return false;
+                cast_num(def.elem,1);   // C4
                 Emit(func,OpCode::ArrayInsert);
                 return true;
             }
@@ -563,7 +592,9 @@ namespace hgl::devil
             {
                 if(!need(2)||!check_key(0)||!check_val(1)) return false;
                 Emit(func,load_op,load_arg);
-                if(!build_arg(0)||!build_arg(1)) return false;
+                if(!build_arg(0)) return false;
+                if(!build_arg(1)) return false;
+                cast_num(def.value,1);   // C4：仅值侧收窄，键侧保持原值（哈希一致性）
                 Emit(func,OpCode::MapSet);
                 return true;
             }
@@ -581,7 +612,9 @@ namespace hgl::devil
                 {
                     if(!check_key(0)||!check_val(1)) return false;
                     Emit(func,load_op,load_arg);
-                    if(!build_arg(0)||!build_arg(1)) return false;
+                    if(!build_arg(0)) return false;
+                    if(!build_arg(1)) return false;
+                    cast_num(def.value,1);   // C4：默认值按 V 收窄
                     Emit(func,OpCode::MapGetDefault);
                     return true;
                 }
@@ -605,6 +638,7 @@ namespace hgl::devil
             if(!need(1)||!check_key(0)) return false;
             Emit(func,load_op,load_arg);
             if(!build_arg(0)) return false;
+            if(method=="add") cast_num(def.elem,0);   // C4：仅入集时收窄
             Emit(func,method=="add"?OpCode::SetAdd:method=="has"?OpCode::SetHas:OpCode::SetRemove);
             return true;
         }
@@ -820,6 +854,14 @@ namespace hgl::devil
             const int32_t local=GetLocal(assign->GetName());
             if(local>=0)
             {
+                // C3：与 AssignStmt 同标准的局部赋值检查。
+                const auto lt=local_types.find(assign->GetName());
+                if(lt!=local_types.end()
+                    &&!TypesAssignable(lt->second,InferType(assign->GetValue())))
+                {
+                    error="assignment type mismatch: "+assign->GetName();
+                    return false;
+                }
                 if(!BuildExpr(func,assign->GetValue()))
                     return false;
                 Emit(func,OpCode::StoreLocal,local);
@@ -833,6 +875,13 @@ namespace hgl::devil
                 const int32_t g=ResolveGlobal(gpkg,assign->GetName());
                 if(g>=0)
                 {
+                    // C3：全局赋值类型检查（同 AssignStmt）。
+                    const TypeRef gt=LocalizeType(bytecode_module->GetGlobals()[static_cast<size_t>(g)].type);
+                    if(!TypesAssignable(gt,InferType(assign->GetValue())))
+                    {
+                        error="assignment type mismatch: "+assign->GetName();
+                        return false;
+                    }
                     if(!BuildExpr(func,assign->GetValue()))
                         return false;
                     Emit(func,OpCode::StoreGlobal,g);
@@ -995,6 +1044,8 @@ namespace hgl::devil
                     Emit(func,OpCode::LoadLocal,tmp);
                     if(!BuildExpr(func,args[i].get())) return false;
                     if(!BuildExpr(func,args[i+1].get())) return false;
+                    if(NeedsNumericNarrow(def->value,vt))
+                        Emit(func,OpCode::Cast,static_cast<int32_t>(def->value.kind));   // C4
                     Emit(func,OpCode::MapSet);
                     Emit(func,OpCode::Pop);   // 丢弃 set 返回的值，保留句柄
                 }
@@ -1012,6 +1063,8 @@ namespace hgl::devil
                     if(!IsUnknownType(et)&&!TypesCompatible(def->elem,et)){error="set element type mismatch";return false;}
                     Emit(func,OpCode::LoadLocal,tmp);
                     if(!BuildExpr(func,args[i].get())) return false;
+                    if(NeedsNumericNarrow(def->elem,et))
+                        Emit(func,OpCode::Cast,static_cast<int32_t>(def->elem.kind));   // C4
                     Emit(func,OpCode::SetAdd);
                     Emit(func,OpCode::Pop);   // 丢弃 add 的 bool 结果，保留句柄
                 }
@@ -1022,10 +1075,13 @@ namespace hgl::devil
             Emit(func,OpCode::StoreLocal,tmp);
             for(size_t i=0;i<args.size();++i)
             {
-                if(!TypesCompatible(def->elem,InferType(args[i].get())))
+                const TypeRef et=InferType(args[i].get());
+                if(!TypesCompatible(def->elem,et))
                 {error="array element type mismatch";return false;}
                 Emit(func,OpCode::LoadLocal,tmp);
                 if(!BuildExpr(func,args[i].get())) return false;
+                if(NeedsNumericNarrow(def->elem,et))
+                    Emit(func,OpCode::Cast,static_cast<int32_t>(def->elem.kind));   // C4
                 Emit(func,OpCode::ArrayPush);
                 Emit(func,OpCode::Pop);   // 丢弃 push 的新长度
             }
@@ -1079,6 +1135,12 @@ namespace hgl::devil
             if(!BuildExpr(func,ia->GetBase())) return false;
             if(!BuildExpr(func,ia->GetIndex())) return false;
             if(!BuildExpr(func,ia->GetValue())) return false;
+            // C4：值侧数值收窄（ArraySet/MapSet 保留原值语义，故栈顶被替换为收窄值后结果一致）。
+            {
+                const TypeRef want=(def->kind==ContainerKind::Array)?def->elem:def->value;
+                if(NeedsNumericNarrow(want,vt))
+                    Emit(func,OpCode::Cast,static_cast<int32_t>(want.kind));
+            }
             // ArraySet/MapSet 栈效果 (h,i/k,v)→v，赋值表达式值保留，无需临时局部。
             Emit(func,def->kind==ContainerKind::Array?OpCode::ArraySet:OpCode::MapSet);
             return true;
@@ -1123,6 +1185,11 @@ namespace hgl::devil
                 return false;
             }
             const TypeRef vt=var->GetType();
+            if(var->HasInit()&&!TypesAssignable(vt,InferType(var->GetInit())))
+            {
+                error="declaration type mismatch: "+var->GetName();
+                return false;
+            }
             const int32_t local=AddLocal(var->GetName(),vt);
             if(var->HasInit())
             {
@@ -1155,6 +1222,14 @@ namespace hgl::devil
             const int32_t local=GetLocal(assign->GetName());
             if(local>=0)
             {
+                // C3：局部赋值须与声明类型相容（未知类型跳过；复合类型仅比大类）。
+                const auto lt=local_types.find(assign->GetName());
+                if(lt!=local_types.end()
+                    &&!TypesAssignable(lt->second,InferType(assign->GetValue())))
+                {
+                    error="assignment type mismatch: "+assign->GetName();
+                    return false;
+                }
                 if(!BuildExpr(func,assign->GetValue()))
                     return false;
                 Emit(func,OpCode::StoreLocal,local);
@@ -1166,6 +1241,13 @@ namespace hgl::devil
                 const int32_t g=ResolveGlobal(gpkg,assign->GetName());
                 if(g>=0)
                 {
+                    // C3：全局赋值与声明类型比较（输出表类型先本地化，RHS 推断本处于局部 id 空间）。
+                    const TypeRef gt=LocalizeType(bytecode_module->GetGlobals()[static_cast<size_t>(g)].type);
+                    if(!TypesAssignable(gt,InferType(assign->GetValue())))
+                    {
+                        error="assignment type mismatch: "+assign->GetName();
+                        return false;
+                    }
                     if(!BuildExpr(func,assign->GetValue()))
                         return false;
                     Emit(func,OpCode::StoreGlobal,g);
@@ -1190,6 +1272,12 @@ namespace hgl::devil
         {
             if(ret->HasExpr())
             {
+                // C3：返回值须与函数声明返回类型相容（void/未知跳过；复合类型仅比大类）。
+                if(!TypesAssignable(cur_return_type,InferType(ret->GetExpr())))
+                {
+                    error="return type mismatch in function";
+                    return false;
+                }
                 if(!BuildExpr(func,ret->GetExpr()))
                     return false;
             }
@@ -1582,6 +1670,7 @@ namespace hgl::devil
         labels.clear();
         pending_gotos.clear();
         param_local_count=0;
+        cur_return_type=func->GetReturnType();   // C3：return 类型检查依据
         error.clear();
 
         out_func=BytecodeFunction{};

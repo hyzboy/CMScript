@@ -39,6 +39,7 @@ namespace hgl::devil
 
         std::vector<LoopContext> loop_stack;
         int32_t param_local_count=0;   // F3：本函数形参占用的局部槽数（循环变量不得遮蔽形参）
+        TypeRef cur_return_type;       // C3：当前函数声明返回类型（BuildFunction 进入时设置）
         bool switch_auto_break=false;
         bool qualify_calls=false;   // 编译器产物：调用操作数用限定名 pkg::name（默认旧引擎裸名）
         // 全程序 native 限定名集合（跨包 native 也走 CallNative）；为空时仅按宿主裸名判定。

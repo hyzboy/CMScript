@@ -370,8 +370,10 @@ namespace hgl::devil
         // 仅除零/模零保留构建期错误；string↔数值混合 '+' 复用运行时受控错误文案。
         bool EvalConstBinary(TokenType op,const AstValue &l,const AstValue &r,AstValue &out,std::string &err)
         {
-            if(op==TokenType::And){out=AstValue::MakeBool(l.ToBool()&&r.ToBool());return true;}
-            if(op==TokenType::Or){out=AstValue::MakeBool(l.ToBool()||r.ToBool());return true;}
+            // C7：与构建期短路值语义一致——And 左侧假取 bool(false) 否则取 rhs 原值；
+            //     Or 左侧真取 bool(true) 否则取 rhs 原值（不再折叠为纯布尔）。
+            if(op==TokenType::And){out=l.ToBool()?r:AstValue::MakeBool(false);return true;}
+            if(op==TokenType::Or){out=l.ToBool()?AstValue::MakeBool(true):r;return true;}
 
             OpCode bop;
             switch(op)
@@ -508,6 +510,17 @@ namespace hgl::devil
             {
                 Error(loc,err+": "+name);
                 return false;
+            }
+            // C3：全局初始化器标量族校验——数值/bool 族互转保持原行为，string↔非string 报错。
+            if(!resolved.IsContainer()&&!resolved.IsStruct())
+            {
+                const bool want_str=(resolved.kind==TokenType::String);
+                const bool got_str=(v.type==TokenType::String);
+                if(want_str!=got_str)
+                {
+                    Error(loc,"global initializer type mismatch: "+name);
+                    return false;
+                }
             }
             decl.init_value=ConstCastValue(v,resolved);
         }

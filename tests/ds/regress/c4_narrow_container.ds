@@ -1,6 +1,5 @@
 // @expect-return 1
-// @known-fail C4
-// Review C4(High)：容器元素窄化（array<int> 存 1.9）目前类型洞；修复后期望截断为 1。
+// Review C4(High)：容器元素窄化（array<int> 存 1.9）编译期自动 Cast 收窄为 1（t09 已修复）。
 package demo;
 public int main(){
     array<int> a = {1.9};
